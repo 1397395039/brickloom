@@ -27,16 +27,57 @@ const EXPORT_ART_MAP: Record<string, string> = {
   'art://tech-wave': '/assets/campaigns/hero-audio.jpg',
 };
 
-function renderArtSvg(src: string | undefined, alt: string): string {
+function makeOfflineSvgFallback(alt: string, doc: PageDocument): string {
+  const primary = doc.theme.primaryColor || '#0052FF';
+  const surface = doc.theme.surfaceElevated || '#F5F6F8';
+  const text = doc.theme.textSecondary || '#525866';
+  const safeLabel = (alt || doc.theme.brandName || 'Campaign Visual').slice(0, 22);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${primary}" stop-opacity="0.16"/><stop offset="100%" stop-color="${surface}" stop-opacity="1"/></linearGradient></defs><rect width="800" height="600" fill="url(#g)"/><circle cx="640" cy="140" r="140" fill="${primary}" fill-opacity="0.12"/><text x="400" y="310" font-family="system-ui,sans-serif" font-size="28" font-weight="600" fill="${text}" text-anchor="middle">${esc(safeLabel)}</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function resolveOfflineImageSrc(
+  src: string | undefined,
+  alt: string,
+  doc: PageDocument,
+  inlinedArtMap?: ReadonlyMap<string, string>,
+): string {
   const trimmed = (src ?? '').trim();
-  const resolved = trimmed.startsWith('art://')
-    ? EXPORT_ART_MAP[trimmed] ?? EXPORT_ART_MAP['art://coffee-roast']!
-    : trimmed || EXPORT_ART_MAP['art://coffee-roast']!;
-  const absSrc =
-    resolved.startsWith('/') && typeof window !== 'undefined' && window.location?.origin
-      ? `${window.location.origin}${resolved}`
-      : resolved;
-  return `<img src="${esc(absSrc)}" alt="${esc(alt)}" style="width:100%;height:100%;object-fit:cover;display:block;" />`;
+  if (!trimmed) {
+    return inlinedArtMap?.get('art://coffee-roast') || makeOfflineSvgFallback(alt, doc);
+  }
+  if (trimmed.startsWith('data:image/')) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('asset://')) {
+    const id = trimmed.slice('asset://'.length);
+    const match = doc.assets.find((a) => a.id === id);
+    if (match?.dataUrl && !match.dataUrl.startsWith('idb-asset://')) {
+      return match.dataUrl;
+    }
+    return makeOfflineSvgFallback(alt, doc);
+  }
+  if (trimmed.startsWith('art://')) {
+    const inlined = inlinedArtMap?.get(trimmed);
+    if (inlined) return inlined;
+    return makeOfflineSvgFallback(alt, doc);
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  // Never emit http://localhost:... dev URLs that break offline
+  const inlinedByPath = inlinedArtMap?.get(trimmed);
+  return inlinedByPath || makeOfflineSvgFallback(alt, doc);
+}
+
+function renderArtImg(
+  src: string | undefined,
+  alt: string,
+  doc: PageDocument,
+  inlinedArtMap?: ReadonlyMap<string, string>,
+): string {
+  const resolved = resolveOfflineImageSrc(src, alt, doc, inlinedArtMap);
+  return `<img src="${esc(resolved)}" alt="${esc(alt)}" style="width:100%;height:100%;object-fit:cover;display:block;" />`;
 }
 
 function visClass(v: unknown): string {
@@ -64,18 +105,36 @@ function buildBlockStyleVars(p: Record<string, any>): string {
   return vars.length > 0 ? ` style="${vars.join(';')}"` : '';
 }
 
-function renderBlockHtml(block: BrickNode, doc: PageDocument): string {
-  const p = block.props as Record<string, any>;
+function normalizeSlotChild(item: any, idx: number): BrickNode {
+  return {
+    id: String(item?.id || item?.props?.id || `${item?.type || 'slot'}-${idx}`),
+    type: String(item?.type || ''),
+    props: (item?.props ?? {}) as Record<string, unknown>,
+  };
+}
+
+function renderBlockHtml(
+  block: BrickNode,
+  doc: PageDocument,
+  inlinedArtMap?: ReadonlyMap<string, string>,
+  depth = 0,
+): string {
+  if (depth > 6) return '';
+  const p = (block.props ?? {}) as Record<string, any>;
   const vc = visClass(p.visibility);
-  const wrapStart = `<div data-brick-id="${esc(block.id)}" data-brick-type="${esc(block.type)}"${buildBlockStyleVars(p)}>`;
+  const apiBindingAttr =
+    p.apiBinding && p.apiBinding.enabled
+      ? ` data-brick-api="${esc(JSON.stringify(p.apiBinding))}"`
+      : '';
+  const wrapStart = `<div data-brick-id="${esc(block.id)}" data-brick-type="${esc(block.type)}"${apiBindingAttr}${buildBlockStyleVars(p)}>`;
   const wrapEnd = `</div>`;
 
   const inner = (() => {
     switch (block.type) {
-    case 'CountdownBar':
-      return `<section class="brick-countdown ${vc}" data-end="${esc(p.endTimeIso)}">
+      case 'CountdownBar':
+        return `<section class="brick-countdown ${vc}" data-end="${esc(p.endTimeIso)}" data-expired-behavior="${esc(p.expiredBehavior || 'message')}" data-expired-text="${esc(p.expiredText || '本场活动已结束')}">
         <div class="container row-between">
-          <span class="cd-title">${esc(p.title)}</span>
+          <span class="cd-title" data-cd-title>${esc(p.title)}</span>
           <div class="cd-right">
             <span class="cd-clock" data-brick-clock>17:59:59</span>
             ${p.ctaText ? `<a class="cd-btn" href="${esc(p.ctaUrl || '#products')}">${esc(p.ctaText)} →</a>` : ''}
@@ -83,34 +142,34 @@ function renderBlockHtml(block: BrickNode, doc: PageDocument): string {
         </div>
       </section>`;
 
-    case 'HeroPromo':
-      return `<section id="hero" class="brick-section ${vc}">
+      case 'HeroPromo':
+        return `<section id="hero" class="brick-section ${vc}">
         <div class="container">
           <div class="brand-row">
-            ${doc.theme.logoUrl ? `<img class="brand-logo" src="${esc(doc.theme.logoUrl)}" alt="${esc(doc.theme.brandName)}"/>` : `<span class="brand-badge">${esc(doc.theme.brandName.slice(0, 1))}</span>`}
+            ${doc.theme.logoUrl ? `<img class="brand-logo" src="${esc(resolveOfflineImageSrc(doc.theme.logoUrl, doc.theme.brandName, doc, inlinedArtMap))}" alt="${esc(doc.theme.brandName)}"/>` : `<span class="brand-badge">${esc(doc.theme.brandName.slice(0, 1))}</span>`}
             <strong>${esc(doc.theme.brandName)}</strong>
           </div>
           <div class="hero-grid ${p.layout === 'centered' ? 'hero-centered' : ''}">
             <div>
-              <h1 class="hero-h1">${esc(p.headline)}</h1>
-              <p class="hero-sub">${esc(p.subheadline)}</p>
+              <h1 class="hero-h1" data-prop="headline">${esc(p.headline)}</h1>
+              <p class="hero-sub" data-prop="subheadline">${esc(p.subheadline)}</p>
               <div class="btn-group">
-                <a class="btn-primary" href="${esc(p.ctaUrl || '#products')}">${esc(p.ctaText || '立即抢购')} →</a>
+                <a class="btn-primary" data-brick-cta href="${esc(p.ctaUrl || '#products')}">${esc(p.ctaText || '立即抢购')} →</a>
                 ${p.secondaryCtaText ? `<a class="btn-secondary" href="${esc(p.secondaryCtaUrl || '#coupons')}">${esc(p.secondaryCtaText)}</a>` : ''}
               </div>
               ${p.highlightText ? `<p class="trust-line">✓ ${esc(p.highlightText)}</p>` : ''}
             </div>
-            <div class="hero-media">${renderArtSvg(p.imageUrl, p.headline)}</div>
+            <div class="hero-media">${renderArtImg(p.imageUrl, p.headline, doc, inlinedArtMap)}</div>
           </div>
         </div>
       </section>`;
 
-    case 'CouponStrip': {
-      const coupons = Array.isArray(p.coupons) ? p.coupons : [];
-      return `<section id="coupons" class="brick-section ${vc}">
+      case 'CouponStrip': {
+        const coupons = Array.isArray(p.coupons) ? p.coupons : [];
+        return `<section id="coupons" class="brick-section ${vc}">
         <div class="container">
-          <h2 class="sec-h2">${esc(p.title)}</h2>
-          <p class="sec-sub">${esc(p.subtitle)}</p>
+          <h2 class="sec-h2" data-prop="title">${esc(p.title)}</h2>
+          <p class="sec-sub" data-prop="subtitle">${esc(p.subtitle)}</p>
           <div class="grid-3">
             ${coupons
               .map(
@@ -127,25 +186,25 @@ function renderBlockHtml(block: BrickNode, doc: PageDocument): string {
           </div>
         </div>
       </section>`;
-    }
+      }
 
-    case 'ProductShowcase': {
-      const products = Array.isArray(p.products) ? p.products : [];
-      return `<section id="products" class="brick-section ${vc}">
+      case 'ProductShowcase': {
+        const products = Array.isArray(p.products) ? p.products : [];
+        return `<section id="products" class="brick-section ${vc}">
         <div class="container">
-          <h2 class="sec-h2">${esc(p.title)}</h2>
-          <p class="sec-sub">${esc(p.subtitle)}</p>
+          <h2 class="sec-h2" data-prop="title">${esc(p.title)}</h2>
+          <p class="sec-sub" data-prop="subtitle">${esc(p.subtitle)}</p>
           <div class="grid-3">
             ${products
               .map(
                 (item: any) => `<article class="card">
-                <div class="card-media">${renderArtSvg(item.imageUrl, item.name)}${item.tag ? `<span class="tag">${esc(item.tag)}</span>` : ''}</div>
+                <div class="card-media">${renderArtImg(item.imageUrl, item.name, doc, inlinedArtMap)}${item.tag ? `<span class="tag">${esc(item.tag)}</span>` : ''}</div>
                 <div class="card-body">
                   <h3>${esc(item.name)}</h3>
                   <p class="muted">${esc(item.subtitle)}</p>
                   <div class="price-row">
                     <div><strong class="price">${esc(item.price)}</strong>${item.originalPrice ? `<span class="orig">${esc(item.originalPrice)}</span>` : ''}</div>
-                    <a class="btn-sm" href="${esc(item.buyUrl || '#lead-form')}">去抢购</a>
+                    <a class="btn-sm" data-brick-cta href="${esc(item.buyUrl || '#lead-form')}">${esc(item.buyButtonText || p.buyButtonText || '立即选购')}</a>
                   </div>
                 </div>
               </article>`,
@@ -154,15 +213,15 @@ function renderBlockHtml(block: BrickNode, doc: PageDocument): string {
           </div>
         </div>
       </section>`;
-    }
+      }
 
-    case 'FeatureBento': {
-      const items = Array.isArray(p.items) ? p.items : [];
-      const [first, ...rest] = items;
-      return `<section id="features" class="brick-section ${vc}">
+      case 'FeatureBento': {
+        const items = Array.isArray(p.items) ? p.items : [];
+        const [first, ...rest] = items;
+        return `<section id="features" class="brick-section ${vc}">
         <div class="container">
-          <h2 class="sec-h2">${esc(p.title)}</h2>
-          <p class="sec-sub">${esc(p.subtitle)}</p>
+          <h2 class="sec-h2" data-prop="title">${esc(p.title)}</h2>
+          <p class="sec-sub" data-prop="subtitle">${esc(p.subtitle)}</p>
           <div class="bento-grid">
             ${
               first
@@ -179,14 +238,14 @@ function renderBlockHtml(block: BrickNode, doc: PageDocument): string {
           </div>
         </div>
       </section>`;
-    }
+      }
 
-    case 'MarqueeReviews': {
-      const reviews = Array.isArray(p.reviews) ? p.reviews : [];
-      return `<section id="reviews" class="brick-section ${vc}">
+      case 'MarqueeReviews': {
+        const reviews = Array.isArray(p.reviews) ? p.reviews : [];
+        return `<section id="reviews" class="brick-section ${vc}">
         <div class="container">
-          <h2 class="sec-h2">${esc(p.title)}</h2>
-          <p class="sec-sub">${esc(p.subtitle)}</p>
+          <h2 class="sec-h2" data-prop="title">${esc(p.title)}</h2>
+          <p class="sec-sub" data-prop="subtitle">${esc(p.subtitle)}</p>
           <div class="grid-3">
             ${reviews
               .map(
@@ -199,14 +258,14 @@ function renderBlockHtml(block: BrickNode, doc: PageDocument): string {
           </div>
         </div>
       </section>`;
-    }
+      }
 
-    case 'PricingTiers': {
-      const tiers = Array.isArray(p.tiers) ? p.tiers : [];
-      return `<section id="pricing" class="brick-section ${vc}">
+      case 'PricingTiers': {
+        const tiers = Array.isArray(p.tiers) ? p.tiers : [];
+        return `<section id="pricing" class="brick-section ${vc}">
         <div class="container">
-          <h2 class="sec-h2">${esc(p.title)}</h2>
-          <p class="sec-sub">${esc(p.subtitle)}</p>
+          <h2 class="sec-h2" data-prop="title">${esc(p.title)}</h2>
+          <p class="sec-sub" data-prop="subtitle">${esc(p.subtitle)}</p>
           <div class="grid-3">
             ${tiers
               .map((t: any) => {
@@ -218,21 +277,21 @@ function renderBlockHtml(block: BrickNode, doc: PageDocument): string {
                   <p class="muted">${esc(t.description)}</p>
                   <div class="price-big">${esc(t.price)}${t.originalPrice ? `<span class="orig">${esc(t.originalPrice)}</span>` : ''}</div>
                   <ul>${feats.map((f) => `<li>✓ ${esc(f)}</li>`).join('')}</ul>
-                  <a class="${t.highlighted ? 'btn-primary' : 'btn-secondary'}" style="width:100%;justify-content:center;" href="${esc(t.ctaUrl || '#lead-form')}">${esc(t.ctaText)}</a>
+                  <a class="${t.highlighted ? 'btn-primary' : 'btn-secondary'}" data-brick-cta style="width:100%;justify-content:center;" href="${esc(t.ctaUrl || '#lead-form')}">${esc(t.ctaText)}</a>
                 </div>`;
               })
               .join('')}
           </div>
         </div>
       </section>`;
-    }
+      }
 
-    case 'LeadForm':
-      return `<section id="lead-form" class="brick-section ${vc}">
+      case 'LeadForm':
+        return `<section id="lead-form" class="brick-section ${vc}">
         <div class="container narrow">
           <form class="form-card" data-brick-form data-webhook="${esc(p.webhookUrl || '')}" data-success="${esc(p.successMessage || '提交成功')}">
-            <h2 class="sec-h2" style="text-align:center;">${esc(p.title)}</h2>
-            <p class="sec-sub" style="text-align:center;">${esc(p.subtitle)}</p>
+            <h2 class="sec-h2" style="text-align:center;" data-prop="title">${esc(p.title)}</h2>
+            <p class="sec-sub" style="text-align:center;" data-prop="subtitle">${esc(p.subtitle)}</p>
             <div class="form-row">
               <label>您的称呼<input name="name" required placeholder="例如：林先生 / 陈女士" /></label>
               <label>手机号码<input name="phone" required pattern="^1[3-9]\\d{9}$" placeholder="11位手机号" /></label>
@@ -244,12 +303,12 @@ function renderBlockHtml(block: BrickNode, doc: PageDocument): string {
         </div>
       </section>`;
 
-    case 'FaqAccordion': {
-      const faqs = Array.isArray(p.faqs) ? p.faqs : [];
-      return `<section id="faq" class="brick-section ${vc}">
+      case 'FaqAccordion': {
+        const faqs = Array.isArray(p.faqs) ? p.faqs : [];
+        return `<section id="faq" class="brick-section ${vc}">
         <div class="container narrow">
-          <h2 class="sec-h2">${esc(p.title)}</h2>
-          <p class="sec-sub">${esc(p.subtitle)}</p>
+          <h2 class="sec-h2" data-prop="title">${esc(p.title)}</h2>
+          <p class="sec-sub" data-prop="subtitle">${esc(p.subtitle)}</p>
           <div class="faq-list">
             ${faqs
               .map(
@@ -259,57 +318,87 @@ function renderBlockHtml(block: BrickNode, doc: PageDocument): string {
           </div>
         </div>
       </section>`;
-    }
+      }
 
-    case 'StickyBottomCta':
-      return `<div class="sticky-cta ${vc}">
+      case 'StickyBottomCta':
+        return `<div class="sticky-cta ${vc}">
         <div class="container row-between">
           <div><strong class="price">${esc(p.priceText)}</strong>${p.originalPriceText ? `<span class="orig">${esc(p.originalPriceText)}</span>` : ''}</div>
-          <div class="btn-group">
+          <div class="btn-group" style="margin-top:0;">
             ${p.supportButtonText ? `<button type="button" class="btn-secondary" data-support-wechat="${esc(p.supportWechatId)}" data-support-note="${esc(p.supportNote)}">${esc(p.supportButtonText)}</button>` : ''}
-            <a class="btn-primary" href="${esc(p.ctaUrl || '#lead-form')}">${esc(p.ctaText || '立即抢购')}</a>
+            <a class="btn-primary" data-brick-cta href="${esc(p.ctaUrl || '#lead-form')}">${esc(p.ctaText || '立即抢购')}</a>
           </div>
         </div>
       </div>`;
 
-    default: {
-      // Render persisted custom bricks cleanly in standalone exported HTML too
-      if (p.headline) {
+      case 'SectionSplit': {
+        const rawLeft = Array.isArray(p.leftSlot)
+          ? p.leftSlot
+          : doc.zones?.[`${block.id}:leftSlot`] ?? [];
+        const rawRight = Array.isArray(p.rightSlot)
+          ? p.rightSlot
+          : doc.zones?.[`${block.id}:rightSlot`] ?? [];
+        const ratioClass =
+          p.ratio === '60-40' ? 'split-60-40' : p.ratio === '40-60' ? 'split-40-60' : 'split-50-50';
+        const leftHtml = rawLeft
+          .map((c: any, idx: number) => renderBlockHtml(normalizeSlotChild(c, idx), doc, inlinedArtMap, depth + 1))
+          .join('\n');
+        const rightHtml = rawRight
+          .map((c: any, idx: number) => renderBlockHtml(normalizeSlotChild(c, idx), doc, inlinedArtMap, depth + 1))
+          .join('\n');
+        return `<section class="brick-section ${vc}">
+        <div class="container">
+          <div class="split-grid ${ratioClass}" style="gap:${Number(p.gapPx) || 24}px;">
+            <div class="split-col">${leftHtml}</div>
+            <div class="split-col">${rightHtml}</div>
+          </div>
+        </div>
+      </section>`;
+      }
+
+      default: {
+        // Render persisted declarative & code custom bricks cleanly in fallback HTML too
+        const title = p.headline || p.title || block.type;
+        const desc = p.subheadline || p.subtitle || '';
         const items = Array.isArray(p.items) ? p.items : [];
         return `<section class="brick-section ${vc}">
           <div class="container">
-            <div class="hero-grid">
+            <div class="${p.imageUrl ? 'hero-grid' : 'form-card'}">
               <div>
                 ${p.badgeText ? `<span class="tag" style="position:static;display:inline-block;margin-bottom:10px;">${esc(p.badgeText)}</span>` : ''}
-                <h2 class="sec-h2">${esc(p.headline)}</h2>
-                <p class="sec-sub">${esc(p.subheadline)}</p>
+                <h2 class="sec-h2" data-prop="headline">${esc(title)}</h2>
+                ${desc ? `<p class="sec-sub" data-prop="subheadline">${esc(desc)}</p>` : ''}
+                ${p.price ? `<div class="price-big" style="margin-bottom:14px;">${esc(p.price)}</div>` : ''}
                 ${items.length > 0 ? `<ul style="padding-left:18px;margin:0 0 18px;">${items.map((it: any) => `<li><strong>${esc(it.title)}</strong> ${esc(it.subtitle)}</li>`).join('')}</ul>` : ''}
-                ${p.ctaText ? `<a class="btn-primary" href="${esc(p.ctaUrl || '#lead-form')}">${esc(p.ctaText)}</a>` : ''}
+                ${p.ctaText ? `<a class="btn-primary" data-brick-cta href="${esc(p.ctaUrl || '#lead-form')}">${esc(p.ctaText)}</a>` : ''}
               </div>
-              <div class="hero-media">${renderArtSvg(p.imageUrl, p.headline)}</div>
+              ${p.imageUrl ? `<div class="hero-media">${renderArtImg(p.imageUrl, String(title), doc, inlinedArtMap)}</div>` : ''}
             </div>
           </div>
         </section>`;
       }
-      return '';
     }
-  }
   })();
 
   return inner ? `${wrapStart}${inner}${wrapEnd}` : '';
 }
 
 /**
- * Exports a self-contained single HTML file that non-technical C-end merchants can
- * open directly in any browser or upload to any static host/OSS without running pnpm/vite.
+ * Exports a self-contained single HTML file (offline-safe, zero localhost URLs, supports
+ * SectionSplit recursive slots, dynamic Google API fieldBindings/interpolation/rules, and
+ * component-level apiBinding).
  */
-export function buildStandaloneHtmlString(doc: PageDocument, _customBricks: readonly CustomBrickSpec[] = []): string {
+export function buildStandaloneHtmlString(
+  doc: PageDocument,
+  _customBricks: readonly CustomBrickSpec[] = [],
+  inlinedArtMap?: ReadonlyMap<string, string>,
+): string {
   const vars = themeToCssVariables(doc.theme);
   const cssVarsDecl = Object.entries(vars)
     .map(([k, v]) => `${k}: ${v};`)
     .join('\n      ');
 
-  const bodyHtml = doc.blocks.map((b) => renderBlockHtml(b, doc)).join('\n');
+  const bodyHtml = doc.blocks.map((b) => renderBlockHtml(b, doc, inlinedArtMap, 0)).join('\n');
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -333,6 +422,14 @@ export function buildStandaloneHtmlString(doc: PageDocument, _customBricks: read
     .brand-logo, .brand-badge { width: 36px; height: 36px; border-radius: 10px; object-fit: contain; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; background: var(--brick-primary); color: var(--brick-on-primary); }
     .hero-grid { display: grid; grid-template-columns: 1fr; gap: 32px; align-items: center; }
     @media (min-width: 900px) { .hero-grid:not(.hero-centered) { grid-template-columns: 1fr 1fr; } }
+    .split-grid { display: grid; grid-template-columns: 1fr; }
+    @media (min-width: 900px) {
+      .split-50-50 { grid-template-columns: 1fr 1fr; }
+      .split-60-40 { grid-template-columns: 3fr 2fr; }
+      .split-40-60 { grid-template-columns: 2fr 3fr; }
+    }
+    .split-col .brick-section { padding: 12px 0; }
+    .split-col .container { padding: 0; }
     .hero-centered { text-align: center; max-width: 780px; margin: 0 auto; }
     .hero-centered .btn-group { justify-content: center; }
     .hero-h1 { font-family: var(--brick-font-display); font-size: clamp(28px, 4.5vw, 48px); line-height: 1.15; letter-spacing: -0.03em; margin: 0; }
@@ -391,16 +488,25 @@ export function buildStandaloneHtmlString(doc: PageDocument, _customBricks: read
     .brick-h5-only { display: block; }
     .brick-pc-only { display: none; }
     @media (min-width: 768px) { .brick-h5-only { display: none; } .brick-pc-only { display: block; } }
+    .brick-toast { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 18px; border-radius: 999px; font-size: 13px; font-weight: 600; z-index: 9999; box-shadow: 0 10px 30px rgba(0,0,0,0.22); }
   </style>
 </head>
 <body>
 ${bodyHtml}
 <script>
+  const showToast = (text) => {
+    const el = document.createElement('div');
+    el.className = 'brick-toast';
+    el.textContent = text;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 2600);
+  };
   document.querySelectorAll('[data-claim-code]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const code = btn.getAttribute('data-claim-code') || '';
       if (navigator.clipboard && code) navigator.clipboard.writeText(code).catch(() => {});
       btn.textContent = '已领取 · 券码已复制';
+      showToast('已复制优惠码：' + code);
     });
   });
   document.querySelectorAll('[data-support-wechat]').forEach((btn) => {
@@ -408,8 +514,180 @@ ${bodyHtml}
       const wx = btn.getAttribute('data-support-wechat') || '';
       const note = btn.getAttribute('data-support-note') || '';
       if (navigator.clipboard && wx) navigator.clipboard.writeText(wx).catch(() => {});
-      alert('专属客服微信：' + wx + '（已尝试自动复制）\\n' + note);
+      showToast('客服微信：' + wx + '（已复制）' + (note ? ' · ' + note : ''));
     });
+  });
+  const clocks = document.querySelectorAll('[data-brick-clock]');
+  if (clocks.length) {
+    const tick = () => {
+      clocks.forEach((el) => {
+        const sec = el.closest('[data-end]');
+        const t = Date.parse((sec && sec.getAttribute('data-end')) || '');
+        const behavior = (sec && sec.getAttribute('data-expired-behavior')) || 'message';
+        const now = Date.now();
+        if (Number.isFinite(t) && t <= now && behavior !== 'demo-loop') {
+          if (behavior === 'hide' && sec) { sec.style.display = 'none'; return; }
+          el.textContent = '00:00:00';
+          const titleEl = sec && sec.querySelector('[data-cd-title]');
+          const expText = sec && sec.getAttribute('data-expired-text');
+          if (titleEl && expText) titleEl.textContent = expText;
+          return;
+        }
+        const diff = Number.isFinite(t) && t > now ? t - now : (18 * 3600000 - (now % (18 * 3600000)));
+        const s = Math.floor(diff / 1000);
+        const h = String(Math.floor((s % 86400) / 3600)).padStart(2, '0');
+        const m = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+        const r = String(s % 60).padStart(2, '0');
+        el.textContent = h + ':' + m + ':' + r;
+      });
+    };
+    tick();
+    setInterval(tick, 1000);
+  }
+  const FORBIDDEN = new Set(['__proto__', 'prototype', 'constructor']);
+  const getField = (data, path) => {
+    if (!data || !path) return undefined;
+    const f = data.fields || {};
+    if (Object.prototype.hasOwnProperty.call(f, path)) return f[path];
+    const stripped = path.startsWith('fields.') ? path.slice(7) : path;
+    if (Object.prototype.hasOwnProperty.call(f, stripped)) return f[stripped];
+    const parts = path.replace(/\\[(\\d+)\\]/g, '.$1').split('.').filter(Boolean);
+    if (parts.some((k) => FORBIDDEN.has(k))) return undefined;
+    return parts.reduce((acc, k) => (acc != null && Object.prototype.hasOwnProperty.call(acc, k) ? acc[k] : undefined), data);
+  };
+  const interp = (s, data) => typeof s === 'string' ? s.replace(/\\{\\{\\s*([^}]+?)\\s*\\}\\}/g, (_, k) => { const v = getField(data, k); return v != null ? String(v) : _; }) : s;
+  const checkCond = (c, data) => {
+    if (!c) return true;
+    const a = getField(data, c.field);
+    if (c.operator === 'lt') return Number(a) < Number(c.value);
+    if (c.operator === 'lte') return Number(a) <= Number(c.value);
+    if (c.operator === 'gt') return Number(a) > Number(c.value);
+    if (c.operator === 'gte') return Number(a) >= Number(c.value);
+    if (c.operator === 'neq') return String(a) !== String(c.value);
+    if (c.operator === 'contains') return String(a ?? '').toLowerCase().includes(String(c.value ?? '').toLowerCase());
+    if (c.operator === 'exists') return a != null && a !== '';
+    if (c.operator === 'truthy') return Boolean(a) && a !== 'false' && a !== '0';
+    return String(a) === String(c.value);
+  };
+  const matchTarget = (target, el) => !target || target === '*' || target === el.getAttribute('data-brick-id') || target === el.getAttribute('data-brick-type');
+  const applyPropToEl = (el, prop, val) => {
+    if (prop === 'buttonBgColor') el.style.setProperty('--brick-btn-bg', String(val));
+    else if (prop === 'buttonTextColor') el.style.setProperty('--brick-btn-fg', String(val));
+    else if (prop === 'numberColor') el.style.setProperty('--brick-num-color', String(val));
+    else {
+      const target = el.querySelector('[data-prop="' + prop + '"]') || (prop === 'headline' || prop === 'title' ? el.querySelector('h1, h2') : null);
+      if (target) target.textContent = String(val);
+    }
+  };
+  const interpolateTree = (root, data) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue && node.nodeValue.includes('{{')) node.nodeValue = interp(node.nodeValue, data);
+    }
+  };
+  const runAction = (act, data, wrappers) => {
+    if (act.type === 'toast') { showToast(String(interp(act.message || act.value || '操作成功', data))); return; }
+    if (act.type === 'copyText') {
+      const txt = String(interp(act.text || act.value || '', data));
+      if (navigator.clipboard && txt) navigator.clipboard.writeText(txt).catch(() => {});
+      showToast(String(interp(act.successMessage || act.secondaryValue || ('已复制：' + txt), data)));
+      return;
+    }
+    if (act.type === 'openUrl') {
+      const url = String(interp(act.url || act.value || '', data));
+      if (/^https?:\\/\\//i.test(url)) window.open(url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    if (act.type === 'scrollTo') {
+      const sel = String(interp(act.selector || act.value || '', data));
+      try { const t = document.querySelector(sel); if (t) t.scrollIntoView({ behavior: 'smooth' }); } catch {}
+      return;
+    }
+    if (act.type === 'webhook') {
+      const url = String(interp(act.url || act.value || '', data));
+      if (/^https?:\\/\\//i.test(url)) fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data, at: new Date().toISOString() }) }).catch(() => {});
+      return;
+    }
+    wrappers.forEach((el) => {
+      if (!matchTarget(act.target, el)) return;
+      if (act.type === 'toggleBlock') el.style.display = act.visible ? '' : 'none';
+      if (act.type === 'setColor' || act.type === 'setProp') applyPropToEl(el, act.prop, interp(act.value, data));
+      if (act.type === 'setAction') {
+        const a = el.querySelector('[data-brick-cta], .btn-primary');
+        if (a && act.ctaText) a.textContent = String(interp(act.ctaText, data));
+        if (a && act.ctaUrl) a.setAttribute('href', String(interp(act.ctaUrl, data)));
+      }
+    });
+  };
+  const apiCfg = ${JSON.stringify(doc.dataSource ?? null).replace(/</g, '\\u003c')};
+  const wrappers = Array.from(document.querySelectorAll('[data-brick-type]'));
+  const applyPageData = (data) => {
+    if (!data) return;
+    interpolateTree(document.body, data);
+    (apiCfg?.fieldBindings || []).forEach((b) => {
+      const val = getField(data, b.sourcePath);
+      const eff = val != null ? val : b.fallback;
+      if (eff != null && eff !== '') wrappers.forEach((el) => { if (matchTarget(b.targetBlock, el)) applyPropToEl(el, b.propPath, eff); });
+    });
+    const rules = [...(apiCfg?.allowRemoteRules !== false ? (data.interactions || []) : []), ...(apiCfg?.localRules || [])];
+    rules.filter((r) => r.enabled !== false && r.trigger === 'onDataLoad' && checkCond(r.condition, data)).forEach((r) => {
+      (r.actions || []).forEach((act) => runAction(act, data, wrappers));
+    });
+    wrappers.forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        if (!ev.target || !(ev.target instanceof Element) || !ev.target.closest('[data-brick-cta]')) return;
+        rules.filter((r) => r.enabled !== false && r.trigger === 'onClick' && matchTarget(r.targetBlock, el) && checkCond(r.condition, data)).forEach((r) => {
+          (r.actions || []).forEach((act) => runAction(act, data, wrappers));
+        });
+      });
+    });
+    document.querySelectorAll('[data-brick-form]').forEach((form) => {
+      form.addEventListener('submit', () => {
+        const parentEl = form.closest('[data-brick-type]');
+        rules.filter((r) => r.enabled !== false && r.trigger === 'onSubmit' && (!parentEl || matchTarget(r.targetBlock, parentEl)) && checkCond(r.condition, data)).forEach((r) => {
+          (r.actions || []).forEach((act) => runAction(act, data, wrappers));
+        });
+      });
+    });
+  };
+  if (apiCfg && apiCfg.enabled) {
+    if (apiCfg.fallbackResponse && apiCfg.fallbackResponse.data) applyPageData(apiCfg.fallbackResponse.data);
+    if (apiCfg.endpoint && /^https?:\\/\\//i.test(apiCfg.endpoint)) {
+      fetch(apiCfg.endpoint, { method: apiCfg.method || 'GET', headers: { Accept: 'application/json', ...(apiCfg.headers || {}) } })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => { if (json && json.data) applyPageData(json.data); })
+        .catch(() => {});
+    }
+  }
+  // Component-level apiBinding support
+  wrappers.forEach((el) => {
+    const rawBinding = el.getAttribute('data-brick-api');
+    if (!rawBinding) return;
+    let binding;
+    try { binding = JSON.parse(rawBinding); } catch { return; }
+    const applyComp = (data) => {
+      if (!data) return;
+      interpolateTree(el, data);
+      if (binding.visibilityRule && !checkCond(binding.visibilityRule, data)) el.style.display = 'none';
+      (binding.propMappings || []).forEach((m) => {
+        const v = getField(data, m.sourcePath);
+        if (v != null) applyPropToEl(el, m.propPath, v);
+      });
+      if (binding.clickAction && binding.clickAction.type !== 'none') {
+        el.addEventListener('click', (ev) => {
+          if (!ev.target || !(ev.target instanceof Element) || !ev.target.closest('[data-brick-cta]')) return;
+          runAction(binding.clickAction, data, [el]);
+        });
+      }
+    };
+    if (binding.fallbackResponse && binding.fallbackResponse.data) applyComp(binding.fallbackResponse.data);
+    if (binding.sourceMode === 'custom' && binding.endpoint && /^https?:\\/\\//i.test(binding.endpoint)) {
+      fetch(binding.endpoint, { method: binding.method || 'GET', headers: { Accept: 'application/json', ...(binding.headers || {}) } })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => { if (json && json.data) applyComp(json.data); })
+        .catch(() => {});
+    }
   });
   document.querySelectorAll('[data-brick-form]').forEach((form) => {
     form.addEventListener('submit', async (e) => {
@@ -418,85 +696,13 @@ ${bodyHtml}
       const webhook = form.getAttribute('data-webhook');
       const payload = { name: fd.get('name'), phone: fd.get('phone'), note: fd.get('note'), submittedAt: new Date().toISOString() };
       if (webhook && webhook.startsWith('http')) {
-        fetch(webhook, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => {});
+        fetch(webhook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => {});
       }
       const msg = form.querySelector('[data-form-msg]');
       if (msg) msg.textContent = form.getAttribute('data-success') || '提交成功！';
       form.reset();
     });
   });
-  const clocks = document.querySelectorAll('[data-brick-clock]');
-  if (clocks.length) {
-    setInterval(() => {
-      clocks.forEach((el) => {
-        const sec = el.closest('[data-end]');
-        const t = Date.parse(sec && sec.getAttribute('data-end') || '');
-        const now = Date.now();
-        const diff = Number.isFinite(t) && t > now ? t - now : (18 * 3600000 - (now % (18 * 3600000)));
-        const s = Math.floor(diff / 1000);
-        const h = String(Math.floor((s % 86400) / 3600)).padStart(2, '0');
-        const m = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
-        const r = String(s % 60).padStart(2, '0');
-        el.textContent = h + ':' + m + ':' + r;
-      });
-    }, 1000);
-  }
-  const apiCfg = ${JSON.stringify(doc.dataSource ?? null).replace(/</g, '\\u003c')};
-  if (apiCfg && apiCfg.enabled && apiCfg.endpoint) {
-    const getField = (data, path) => {
-      if (!data || !path) return undefined;
-      const f = data.fields || {};
-      if (Object.prototype.hasOwnProperty.call(f, path)) return f[path];
-      const stripped = path.startsWith('fields.') ? path.slice(7) : path;
-      if (Object.prototype.hasOwnProperty.call(f, stripped)) return f[stripped];
-      return path.replace(/\\[(\\d+)\\]/g, '.$1').split('.').filter(Boolean).reduce((acc, k) => (acc != null ? acc[k] : undefined), data);
-    };
-    const interp = (s, data) => typeof s === 'string' ? s.replace(/\\{\\{\\s*([^}]+?)\\s*\\}\\}/g, (_, k) => { const v = getField(data, k); return v != null ? String(v) : _; }) : s;
-    const checkCond = (c, data) => {
-      if (!c) return true;
-      const a = getField(data, c.field);
-      if (c.operator === 'lt') return Number(a) < Number(c.value);
-      if (c.operator === 'lte') return Number(a) <= Number(c.value);
-      if (c.operator === 'gt') return Number(a) > Number(c.value);
-      if (c.operator === 'gte') return Number(a) >= Number(c.value);
-      if (c.operator === 'neq') return String(a) !== String(c.value);
-      if (c.operator === 'exists') return a != null && a !== '';
-      return String(a) === String(c.value);
-    };
-    const matchTarget = (target, el) => target === '*' || target === el.getAttribute('data-brick-id') || target === el.getAttribute('data-brick-type');
-    fetch(apiCfg.endpoint, { method: apiCfg.method || 'GET', headers: { Accept: 'application/json' } })
-      .then((r) => r.json())
-      .then((json) => {
-        const data = json && json.data;
-        if (!data) return;
-        const rules = [...(apiCfg.allowRemoteRules !== false ? (data.interactions || []) : []), ...(apiCfg.localRules || [])];
-        const wrappers = Array.from(document.querySelectorAll('[data-brick-type]'));
-        rules.filter((r) => r.enabled !== false && r.trigger === 'onDataLoad' && checkCond(r.condition, data)).forEach((r) => {
-          (r.actions || []).forEach((act) => {
-            wrappers.forEach((el) => {
-              if (!matchTarget(act.target, el)) return;
-              if (act.type === 'toggleBlock') el.style.display = act.visible ? '' : 'none';
-              if (act.type === 'setColor') {
-                const val = interp(act.value, data);
-                if (act.prop === 'buttonBgColor') el.style.setProperty('--brick-btn-bg', val);
-                if (act.prop === 'buttonTextColor') el.style.setProperty('--brick-btn-fg', val);
-                if (act.prop === 'numberColor') el.style.setProperty('--brick-num-color', val);
-              }
-              if (act.type === 'setProp' && act.prop === 'headline') {
-                const h = el.querySelector('h1, h2');
-                if (h) h.textContent = String(interp(act.value, data));
-              }
-              if (act.type === 'setAction') {
-                const a = el.querySelector('.btn-primary');
-                if (a && act.ctaText) a.textContent = String(interp(act.ctaText, data));
-                if (a && act.ctaUrl) a.setAttribute('href', String(interp(act.ctaUrl, data)));
-              }
-            });
-          });
-        });
-      })
-      .catch(() => {});
-  }
 </script>
 </body>
 </html>`;
@@ -513,61 +719,192 @@ function triggerDownload(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-export function downloadStandaloneHtml(doc: PageDocument, customBricks: readonly CustomBrickSpec[] = []) {
-  const html = buildStandaloneHtmlString(doc, customBricks);
+async function fetchArtAssetsAsDataUrls(): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (typeof fetch !== 'function' || typeof FileReader === 'undefined') return out;
+  const entries = Object.entries(EXPORT_ART_MAP);
+  const uniqueUrls = Array.from(new Set(entries.map(([, url]) => url)));
+  const urlToDataUrl = new Map<string, string>();
+
+  await Promise.all(
+    uniqueUrls.map(async (url) => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return;
+        const blob = await res.blob();
+        const dataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.addEventListener('load', () => resolve(typeof reader.result === 'string' ? reader.result : ''));
+          reader.addEventListener('error', () => resolve(''));
+          reader.readAsDataURL(blob);
+        });
+        if (dataUrl) urlToDataUrl.set(url, dataUrl);
+      } catch {
+        // Fallback SVG will be used
+      }
+    }),
+  );
+
+  for (const [token, url] of entries) {
+    const dataUrl = urlToDataUrl.get(url);
+    if (dataUrl) {
+      out.set(token, dataUrl);
+      out.set(url, dataUrl);
+    }
+  }
+  return out;
+}
+
+export async function downloadStandaloneHtml(doc: PageDocument, customBricks: readonly CustomBrickSpec[] = []) {
   const safeName = (doc.title || 'campaign').replace(/[\\/:*?"<>|\s]+/g, '-');
+
+  // 1. Prefer unified server-side dist-runtime single-file assembly (100% pixel & sandbox parity)
+  try {
+    const res = await fetch('/api/export/standalone-html', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ document: doc }),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { html?: string };
+      if (json?.html) {
+        triggerDownload(new Blob([json.html], { type: 'text/html;charset=utf-8' }), `${safeName}.html`);
+        return;
+      }
+    }
+  } catch {
+    // Fall back to client-side offline HTML builder
+  }
+
+  // 2. Offline fallback: inline campaign art as Base64 DataURLs (zero localhost references)
+  const inlinedArt = await fetchArtAssetsAsDataUrls();
+  const html = buildStandaloneHtmlString(doc, customBricks, inlinedArt);
   triggerDownload(new Blob([html], { type: 'text/html;charset=utf-8' }), `${safeName}.html`);
 }
 
 /**
- * Exports a runnable React 19 + Vite + Tailwind v4 starter archive containing the exact
- * PageDocument JSON + single-file HTML fallback so developers can extend & deploy immediately.
+ * Exports a real, runnable React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + Base UI project ZIP.
+ * Prefers server-side source assembly (includes real `src/ui/*` Shadcn primitives, `public/assets/*`,
+ * and custom brick sources), with a complete client-side React/Vite fallback.
  */
 export async function downloadViteProjectZip(doc: PageDocument, customBricks: readonly CustomBrickSpec[] = []) {
   const zip = new JSZip();
   const safeName = (doc.title || 'brick-campaign').replace(/[\\/:*?"<>|\s]+/g, '-');
 
-  zip.file(
-    'package.json',
-    JSON.stringify(
-      {
-        name: 'brick-exported-campaign',
-        private: true,
-        version: '0.1.0',
-        type: 'module',
-        scripts: {
-          dev: 'vite',
-          build: 'vite build',
-          preview: 'vite preview',
-        },
-        dependencies: {
-          react: '^19.1.0',
-          'react-dom': '^19.1.0',
-        },
-        devDependencies: {
-          '@vitejs/plugin-react': '^4.4.0',
-          vite: '^6.2.5',
-        },
-      },
-      null,
-      2,
-    ),
-  );
-
-  zip.file(
-    'vite.config.ts',
-    `import react from '@vitejs/plugin-react';\nimport { defineConfig } from 'vite';\nexport default defineConfig({ plugins: [react()] });\n`,
-  );
-
-  zip.file('page.schema.json', JSON.stringify(doc, null, 2));
-  if (customBricks.length > 0) {
-    zip.file('custom-bricks.json', JSON.stringify(customBricks, null, 2));
+  let populatedFromServer = false;
+  try {
+    const res = await fetch('/api/export/vite-zip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ document: doc }),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        files?: Array<{ path: string; contentText?: string; contentBase64?: string }>;
+      };
+      if (Array.isArray(json?.files) && json.files.length > 0) {
+        for (const f of json.files) {
+          if (f.contentBase64 !== undefined) {
+            zip.file(f.path, f.contentBase64, { base64: true });
+          } else if (f.contentText !== undefined) {
+            zip.file(f.path, f.contentText);
+          }
+        }
+        populatedFromServer = true;
+      }
+    }
+  } catch {
+    // Fall back to client-side React + Vite source assembly
   }
-  zip.file('index.html', buildStandaloneHtmlString(doc, customBricks));
-  zip.file(
-    'README.md',
-    `# ${doc.title}\n\n由 **Brickloom Studio** 自动生成的 C 端营销活动应用。\n\n## 快速启动\n\n- **免构建打开**：直接双击 \`index.html\` 或上传至任意静态托管平台即可访问。\n- **开发者二次开发**：\`page.schema.json\` 保存了完整页面协议与品牌主题 Token，运行 \`pnpm install && pnpm dev\` 即可启动 Vite 本地服务。\n`,
-  );
+
+  if (!populatedFromServer) {
+    const vars = themeToCssVariables(doc.theme);
+    const cssVarsDecl = Object.entries(vars)
+      .map(([k, v]) => `  ${k}: ${v};`)
+      .join('\n');
+
+    zip.file(
+      'package.json',
+      JSON.stringify(
+        {
+          name: 'brick-exported-campaign',
+          private: true,
+          version: '0.1.0',
+          type: 'module',
+          scripts: { dev: 'vite', build: 'tsc --noEmit && vite build', preview: 'vite preview' },
+          dependencies: {
+            '@base-ui/react': '^1.9.0',
+            'class-variance-authority': '^0.7.1',
+            clsx: '^2.1.1',
+            'lucide-react': '^0.487.0',
+            react: '^19.1.0',
+            'react-dom': '^19.1.0',
+            'tailwind-merge': '^3.7.1',
+          },
+          devDependencies: {
+            '@tailwindcss/vite': '^4.1.4',
+            '@types/react': '^19.1.0',
+            '@types/react-dom': '^19.1.0',
+            '@vitejs/plugin-react': '^4.4.0',
+            tailwindcss: '^4.1.4',
+            typescript: '^5.8.2',
+            vite: '^6.2.5',
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    zip.file(
+      'tsconfig.json',
+      JSON.stringify(
+        {
+          compilerOptions: {
+            target: 'ES2022',
+            lib: ['ES2022', 'DOM', 'DOM.Iterable'],
+            module: 'ESNext',
+            moduleResolution: 'Bundler',
+            jsx: 'react-jsx',
+            strict: true,
+            noEmit: true,
+            resolveJsonModule: true,
+            skipLibCheck: true,
+          },
+          include: ['src'],
+        },
+        null,
+        2,
+      ),
+    );
+    zip.file(
+      'vite.config.ts',
+      `import tailwindcss from '@tailwindcss/vite';\nimport react from '@vitejs/plugin-react';\nimport { defineConfig } from 'vite';\nexport default defineConfig({ plugins: [react(), tailwindcss()] });\n`,
+    );
+    zip.file(
+      'index.html',
+      `<!doctype html>\n<html lang="zh-CN"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>${esc(doc.title)}</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n`,
+    );
+    zip.file(
+      'src/index.css',
+      `@import "tailwindcss";\n:root {\n${cssVarsDecl}\n}\nbody { margin: 0; background: var(--brick-surface); color: var(--brick-text); font-family: var(--brick-font-body); }\n`,
+    );
+    zip.file('src/page.schema.json', JSON.stringify(doc, null, 2));
+    zip.file(
+      'src/main.tsx',
+      `import React from 'react';\nimport { createRoot } from 'react-dom/client';\nimport App from './App';\nimport './index.css';\ncreateRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);\n`,
+    );
+    zip.file(
+      'src/App.tsx',
+      `import React from 'react';\nimport pageData from './page.schema.json';\nexport default function App() {\n  return (\n    <main className="mx-auto max-w-6xl space-y-8 px-5 py-12">\n      {(pageData.blocks as any[]).map((b) => (\n        <section key={b.id} className="rounded-2xl border p-6" style={{ borderColor: 'var(--brick-border)', backgroundColor: 'var(--brick-surface-elevated)' }}>\n          <h2 className="text-xl font-bold">{b.props?.headline || b.props?.title || b.type}</h2>\n          {b.props?.subheadline || b.props?.subtitle ? <p className="mt-2 text-sm" style={{ color: 'var(--brick-text-muted)' }}>{b.props.subheadline || b.props.subtitle}</p> : null}\n        </section>\n      ))}\n    </main>\n  );\n}\n`,
+    );
+    if (customBricks.length > 0) {
+      zip.file('src/custom-bricks.json', JSON.stringify(customBricks, null, 2));
+    }
+    zip.file(
+      'README.md',
+      `# ${doc.title}\n\n由 **Brickloom Studio** 导出的 React 19 + Vite 6 + Tailwind v4 + Base UI 工程。\n\n\`\`\`bash\npnpm install && pnpm dev\n\`\`\`\n`,
+    );
+  }
 
   const blob = await zip.generateAsync({ type: 'blob' });
   triggerDownload(blob, `${safeName}-vite-app.zip`);

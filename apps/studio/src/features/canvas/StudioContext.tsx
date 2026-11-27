@@ -25,6 +25,7 @@ export interface StudioContextValue {
   onPageDataSourceChange: (next: PageApiConfig, latestResponse?: GoogleApiResponse | null) => void;
   onOpenBrickWorkbench: () => void;
   onOpenApiConfig: () => void;
+  onOpenProjects: () => void;
   onOpenPreview: () => void;
   onOpenPublish: () => void;
   onOpenShortcuts: () => void;
@@ -32,6 +33,11 @@ export interface StudioContextValue {
   onExportZip: () => void;
   exportingZip: boolean;
   lastSavedAt: number;
+  saveError: string | null;
+  projectCount: number;
+  canvasPreviewMode: 'edit' | 'interactive';
+  onCanvasPreviewModeChange: (mode: 'edit' | 'interactive') => void;
+  registerPuckDispatch: (dispatch: ((action: any) => void) | null) => void;
   blockCount: number;
   componentBoundCount: number;
   activeNavigatorTab: StudioNavigatorTab;

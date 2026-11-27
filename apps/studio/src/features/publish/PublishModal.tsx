@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { QRCode } from 'antd';
 import {
   AlertTriangle,
   Check,
@@ -29,6 +28,8 @@ import type {
   PreflightCategory,
   PreflightReport,
 } from '@brick/spec';
+import { QrCodeCanvas } from './QrCodeCanvas.js';
+import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 
 interface PublishModalProps {
   open: boolean;
@@ -64,10 +65,17 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   const [rollingBackId, setRollingBackId] = useState('');
   const [restoringKey, setRestoringKey] = useState('');
   const [activeResultSite, setActiveResultSite] = useState<DeployedSite | null>(null);
+  const [pendingDeleteSite, setPendingDeleteSite] = useState<DeployedSite | null>(null);
+  const [deletingSite, setDeletingSite] = useState(false);
 
   const [errorMsg, setErrorMsg] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
   const qrWrapRef = useRef<HTMLDivElement | null>(null);
+  const activeResultSiteRef = useRef<DeployedSite | null>(activeResultSite);
+
+  useEffect(() => {
+    activeResultSiteRef.current = activeResultSite;
+  }, [activeResultSite]);
 
   const runAudit = useCallback(
     async (providerId: DeployProviderId) => {
@@ -106,7 +114,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         if (Array.isArray(d?.sites)) {
           const list = d.sites as DeployedSite[];
           setSites(list);
-          if (list.length > 0 && !activeResultSite) {
+          if (list.length > 0 && !activeResultSiteRef.current) {
             setActiveResultSite(list[0]!);
           }
         }
@@ -114,23 +122,32 @@ export const PublishModal: React.FC<PublishModalProps> = ({
     } catch {
       // Ignore transient load errors
     }
-  }, [activeResultSite]);
+  }, []);
 
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !pendingDeleteSite) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose, pendingDeleteSite]);
+
+  useEffect(() => {
+    if (!open) return undefined;
     const timer = window.setTimeout(() => {
       void loadDeployMeta();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [open, loadDeployMeta]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const timer = window.setTimeout(() => {
       void runAudit(selectedProvider);
     }, 0);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.clearTimeout(timer);
-    };
-  }, [open, onClose, loadDeployMeta, runAudit, selectedProvider]);
+    return () => window.clearTimeout(timer);
+  }, [open, selectedProvider, runAudit]);
 
   const currentProviderInfo = useMemo(
     () => providers.find((p) => p.id === selectedProvider),
@@ -245,9 +262,17 @@ export const PublishModal: React.FC<PublishModalProps> = ({
     }
   };
 
-  const handleDeleteSite = async (siteId: string) => {
-    const res = await fetch(`/api/deploy/sites/${encodeURIComponent(siteId)}`, { method: 'DELETE' });
-    if (res.ok) {
+  const handleConfirmDeleteSite = async () => {
+    if (!pendingDeleteSite || deletingSite) return;
+    const siteId = pendingDeleteSite.siteId;
+    setDeletingSite(true);
+    setErrorMsg('');
+    try {
+      const res = await fetch(`/api/deploy/sites/${encodeURIComponent(siteId)}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || '删除站点失败');
+      }
       const data = await res.json();
       const next = (data.sites ?? []) as DeployedSite[];
       setSites(next);
@@ -255,6 +280,11 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         setActiveResultSite(next[0] ?? null);
       }
       if (targetSiteId === siteId) setTargetSiteId('');
+      setPendingDeleteSite(null);
+    } catch (err: any) {
+      setErrorMsg(err?.message || '删除站点失败');
+    } finally {
+      setDeletingSite(false);
     }
   };
 
@@ -565,7 +595,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                     {/* QR Code for instant H5 mobile scan */}
                     <div className="flex flex-col items-center rounded-lg border border-[#e5e7eb] bg-[#fafbfc] p-4">
                       <div ref={qrWrapRef} className="rounded-lg bg-white p-2 shadow-xs">
-                        <QRCode value={activeResultSite.qrUrl} size={152} bordered={false} />
+                        <QrCodeCanvas value={activeResultSite.qrUrl} size={152} />
                       </div>
                       <p className="mt-2.5 text-center text-[11px] font-medium text-[#374151]">
                         手机扫码即可真机体验 H5 活动页
@@ -693,7 +723,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => void handleDeleteSite(site.siteId)}
+                          onClick={() => setPendingDeleteSite(site)}
                           className="cursor-pointer rounded-md border border-[#e5e7eb] p-1.5 text-[#6b7280] hover:border-[#fecaca] hover:bg-[#fef2f2] hover:text-[#dc2626]"
                           title="下线并删除站点"
                         >
@@ -774,6 +804,20 @@ export const PublishModal: React.FC<PublishModalProps> = ({
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteSite)}
+        title="下线并删除已发布站点？"
+        description={
+          pendingDeleteSite
+            ? `确定要永久下线并删除站点「${pendingDeleteSite.title}」(${pendingDeleteSite.slug}) 及其 ${pendingDeleteSite.versions.length} 个历史快照吗？此操作不可撤销。`
+            : ''
+        }
+        confirmLabel="确认下线并删除"
+        busy={deletingSite}
+        onConfirm={handleConfirmDeleteSite}
+        onCancel={() => setPendingDeleteSite(null)}
+      />
     </div>
   );
 };

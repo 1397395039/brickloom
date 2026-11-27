@@ -31,6 +31,7 @@ import {
   type ThemePresetId,
 } from '@brick/spec';
 import { readFileAsOptimizedDataUrl } from '../brand/colorExtractor.js';
+import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import { CodeBrickUploadPanel } from './CodeBrickUploadPanel.js';
 
 interface CustomBrickWorkbenchProps {
@@ -82,6 +83,8 @@ export const CustomBrickWorkbench: React.FC<CustomBrickWorkbenchProps> = ({
   const [previewTab, setPreviewTab] = useState<'canvas' | 'code'>('canvas');
   const [previewPreset, setPreviewPreset] = useState<ThemePresetId>(brandTheme.preset);
   const [rightTab, setRightTab] = useState<'props' | 'library'>('props');
+  const [pendingDeleteBrick, setPendingDeleteBrick] = useState<CustomBrickSpec | null>(null);
+  const [deletingBrick, setDeletingBrick] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -127,11 +130,11 @@ export const CustomBrickWorkbench: React.FC<CustomBrickWorkbenchProps> = ({
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !pendingDeleteBrick) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, pendingDeleteBrick]);
 
   if (!open) return null;
 
@@ -232,12 +235,25 @@ export const CustomBrickWorkbench: React.FC<CustomBrickWorkbenchProps> = ({
     }
   };
 
-  const handleDeleteSaved = async (id: string) => {
-    const res = await fetch(`/api/custom-bricks/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    if (res.ok) {
+  const handleConfirmDeleteSaved = async () => {
+    if (!pendingDeleteBrick || deletingBrick) return;
+    const targetId = pendingDeleteBrick.id;
+    setDeletingBrick(true);
+    setErrorMsg('');
+    try {
+      const res = await fetch(`/api/custom-bricks/${encodeURIComponent(targetId)}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || '删除自定义组件失败');
+      }
       const data = await res.json();
       onSavedCustomBricks(data.items as CustomBrickSpec[]);
-      if (draft?.id === id) setDraft(null);
+      if (draft?.id === targetId) setDraft(null);
+      setPendingDeleteBrick(null);
+    } catch (err: any) {
+      setErrorMsg(err?.message || '删除自定义组件失败');
+    } finally {
+      setDeletingBrick(false);
     }
   };
 
@@ -799,7 +815,7 @@ export const CustomBrickWorkbench: React.FC<CustomBrickWorkbenchProps> = ({
                         </div>
                         <button
                           type="button"
-                          onClick={() => void handleDeleteSaved(item.id)}
+                          onClick={() => setPendingDeleteBrick(item)}
                           className="cursor-pointer rounded p-1 text-[#6b7280] hover:bg-[#fee2e2] hover:text-[#dc2626]"
                           title="删除"
                         >
@@ -868,6 +884,20 @@ export const CustomBrickWorkbench: React.FC<CustomBrickWorkbenchProps> = ({
         </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteBrick)}
+        title="删除自定义组件？"
+        description={
+          pendingDeleteBrick
+            ? `确定要从组件库中永久删除「${pendingDeleteBrick.label}」(${pendingDeleteBrick.name}) 吗？已使用该组件的页面草稿将无法继续加载该模块。`
+            : ''
+        }
+        confirmLabel="确认删除"
+        busy={deletingBrick}
+        onConfirm={handleConfirmDeleteSaved}
+        onCancel={() => setPendingDeleteBrick(null)}
+      />
     </div>
   );
 };

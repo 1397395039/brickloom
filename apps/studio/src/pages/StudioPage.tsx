@@ -1,11 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Puck, type Plugin } from '@puckeditor/core';
 import { Sparkles } from 'lucide-react';
 import { buildPuckConfig, StudioApiBridgeContext } from '@brick/bricks';
 import {
   createDefaultPageApiConfig,
+  createEmptyPageDocument,
   pageDocumentToPuckData,
   puckDataToPageDocument,
+  reconcileBrickVersions,
+  walkPageBlocks,
   type BrandThemeTokens,
   type CustomBrickSpec,
   type GoogleApiResponse,
@@ -16,16 +19,23 @@ import {
   type UploadedAsset,
 } from '@brick/spec';
 import { AgentChatPanel } from '../features/agent-chat/AgentChatPanel.js';
+import { hydrateDocumentBlobsFromIndexedDb } from '../features/canvas/assetDb.js';
 import { StudioContext, type StudioNavigatorTab } from '../features/canvas/StudioContext.js';
 import {
   loadCachedCustomBricks,
-  loadSavedPageDocument,
   saveCachedCustomBricks,
   savePageDocument,
 } from '../features/canvas/storage.js';
 import { CustomBrickWorkbench } from '../features/custom-bricks/CustomBrickWorkbench.js';
 import { PageApiConfigModal } from '../features/data-source/PageApiConfigModal.js';
 import { downloadStandaloneHtml, downloadViteProjectZip } from '../features/exporter/exporters.js';
+import { ProjectsModal } from '../features/projects/ProjectsModal.js';
+import {
+  createProjectRecord,
+  loadStudioProjects,
+  saveProjectState,
+  type StudioProjectRecord,
+} from '../features/projects/projectStore.js';
 import { PublishModal } from '../features/publish/PublishModal.js';
 import { ShortcutsDialog } from '../features/studio-shell/ShortcutsDialog.js';
 import { StudioHeader } from '../features/studio-shell/StudioHeader.js';
@@ -38,7 +48,17 @@ interface StudioPageProps {
 }
 
 export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
-  const initialDoc = useMemo(() => loadSavedPageDocument(), []);
+  const initialProjectBundle = useMemo(() => loadStudioProjects(), []);
+  const initialDoc = useMemo(
+    () =>
+      initialProjectBundle.projects.find((p) => p.id === initialProjectBundle.activeId)?.document ??
+      initialProjectBundle.projects[0]!.document,
+    [initialProjectBundle],
+  );
+  const [projects, setProjects] = useState<StudioProjectRecord[]>(initialProjectBundle.projects);
+  const [activeProjectId, setActiveProjectId] = useState<string>(initialProjectBundle.activeId);
+  const [projectsModalOpen, setProjectsModalOpen] = useState(false);
+
   const [currentDoc, setCurrentDoc] = useState<PageDocument>(initialDoc);
   const [brandTheme, setBrandTheme] = useState<BrandThemeTokens>(initialDoc.theme);
   const [uploadedAssets, setUploadedAssets] = useState<UploadedAsset[]>(initialDoc.assets);
@@ -56,11 +76,74 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [exportingZip, setExportingZip] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState(0);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [canvasPreviewMode, setCanvasPreviewMode] = useState<'edit' | 'interactive'>('edit');
   const [activeNavigatorTab, setActiveNavigatorTab] = useState<StudioNavigatorTab>('blocks');
   const [aiChatFocusSignal, setAiChatFocusSignal] = useState(0);
   const [blockSearchFocusSignal, setBlockSearchFocusSignal] = useState(0);
   const [puckVersionKey, setPuckVersionKey] = useState(0);
   const [puckDataForMount, setPuckDataForMount] = useState(() => pageDocumentToPuckData(initialDoc));
+
+  const currentDocRef = useRef(currentDoc);
+  const activeProjectIdRef = useRef(activeProjectId);
+  const puckDispatchRef = useRef<((action: any) => void) | null>(null);
+  useEffect(() => {
+    currentDocRef.current = currentDoc;
+  }, [currentDoc]);
+  useEffect(() => {
+    activeProjectIdRef.current = activeProjectId;
+  }, [activeProjectId]);
+
+  const registerPuckDispatch = useCallback((fn: ((action: any) => void) | null) => {
+    puckDispatchRef.current = fn;
+  }, []);
+
+  const persistDoc = useCallback((doc: PageDocument) => {
+    const res = savePageDocument(doc);
+    setProjects((prev) => saveProjectState(prev, activeProjectIdRef.current, doc));
+    if (res.ok) {
+      setSaveError(null);
+      setLastSavedAt(Date.now());
+    } else {
+      setSaveError(res.message);
+    }
+  }, []);
+
+  const loadDocumentIntoStudio = useCallback(
+    (doc: PageDocument, options?: { remountCanvas?: boolean }) => {
+      setBrandTheme(doc.theme);
+      setUploadedAssets(doc.assets ?? []);
+      setMerchantLinks(doc.links ?? []);
+      const ds = doc.dataSource ?? createDefaultPageApiConfig();
+      setPageDataSource(ds);
+      setLiveApiResponse(ds.fallbackResponse ?? null);
+      currentDocRef.current = doc;
+      setCurrentDoc(doc);
+      const nextPuckData = pageDocumentToPuckData(doc);
+      if (!options?.remountCanvas && puckDispatchRef.current) {
+        puckDispatchRef.current({ type: 'setData', data: nextPuckData });
+      } else {
+        setPuckDataForMount(nextPuckData);
+        setPuckVersionKey((k) => k + 1);
+      }
+    },
+    [],
+  );
+
+  // Hydrate any IndexedDB-offloaded image blobs on startup
+  useEffect(() => {
+    let active = true;
+    void hydrateDocumentBlobsFromIndexedDb(initialDoc).then((hydrated) => {
+      if (!active || hydrated === initialDoc) return;
+      setUploadedAssets(hydrated.assets);
+      setCurrentDoc(hydrated);
+      setPuckDataForMount(pageDocumentToPuckData(hydrated));
+      setPuckVersionKey((k) => k + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, [initialDoc]);
 
   // Sync persisted custom components from backend store on mount
   useEffect(() => {
@@ -97,52 +180,65 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       buildPuckConfig(brandTheme, customBricks, {
         dataSource: pageDataSource,
         initialApiResponse: liveApiResponse,
-        editMode: true,
+        editMode: canvasPreviewMode === 'edit',
       }),
-    [brandTheme, customBricks, pageDataSource, liveApiResponse],
+    [brandTheme, customBricks, pageDataSource, liveApiResponse, canvasPreviewMode],
   );
 
   const handlePuckChange = (nextData: any) => {
-    const synced = puckDataToPageDocument(nextData as PuckCompatibleData, {
+    const baseSynced = puckDataToPageDocument(nextData as PuckCompatibleData, {
       theme: brandTheme,
       assets: uploadedAssets,
       links: merchantLinks,
       dataSource: pageDataSource,
+      brickVersions: currentDocRef.current.brickVersions,
     });
+    const reconciledVersions = reconcileBrickVersions(
+      baseSynced,
+      customBricks,
+      currentDocRef.current.brickVersions,
+    );
+    const synced: PageDocument = { ...baseSynced, brickVersions: reconciledVersions };
+    currentDocRef.current = synced;
     setCurrentDoc(synced);
-    savePageDocument(synced);
-    setLastSavedAt(Date.now());
+    persistDoc(synced);
   };
 
-  const handleBrandThemeChange = useCallback((nextTheme: BrandThemeTokens) => {
-    setBrandTheme(nextTheme);
-    setCurrentDoc((prev) => {
-      const updated = { ...prev, theme: nextTheme };
-      savePageDocument(updated);
-      return updated;
-    });
-    setLastSavedAt(Date.now());
-  }, []);
+  const handleBrandThemeChange = useCallback(
+    (nextTheme: BrandThemeTokens) => {
+      setBrandTheme(nextTheme);
+      setCurrentDoc((prev) => {
+        const updated = { ...prev, theme: nextTheme };
+        persistDoc(updated);
+        return updated;
+      });
+    },
+    [persistDoc],
+  );
 
-  const handleAssetsChange = useCallback((nextAssets: UploadedAsset[]) => {
-    setUploadedAssets(nextAssets);
-    setCurrentDoc((prev) => {
-      const updated = { ...prev, assets: nextAssets };
-      savePageDocument(updated);
-      return updated;
-    });
-    setLastSavedAt(Date.now());
-  }, []);
+  const handleAssetsChange = useCallback(
+    (nextAssets: UploadedAsset[]) => {
+      setUploadedAssets(nextAssets);
+      setCurrentDoc((prev) => {
+        const updated = { ...prev, assets: nextAssets };
+        persistDoc(updated);
+        return updated;
+      });
+    },
+    [persistDoc],
+  );
 
-  const handleLinksChange = useCallback((nextLinks: MerchantLink[]) => {
-    setMerchantLinks(nextLinks);
-    setCurrentDoc((prev) => {
-      const updated = { ...prev, links: nextLinks };
-      savePageDocument(updated);
-      return updated;
-    });
-    setLastSavedAt(Date.now());
-  }, []);
+  const handleLinksChange = useCallback(
+    (nextLinks: MerchantLink[]) => {
+      setMerchantLinks(nextLinks);
+      setCurrentDoc((prev) => {
+        const updated = { ...prev, links: nextLinks };
+        persistDoc(updated);
+        return updated;
+      });
+    },
+    [persistDoc],
+  );
 
   const handleCustomBricksChange = useCallback((nextItems: CustomBrickSpec[]) => {
     setCustomBricks(nextItems);
@@ -158,8 +254,9 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     });
   }, []);
 
-  const handleInsertCustomBrick = useCallback((spec: CustomBrickSpec) => {
-    setCurrentDoc((prev) => {
+  const handleInsertCustomBrick = useCallback(
+    (spec: CustomBrickSpec) => {
+      const prev = currentDocRef.current;
       const nextBlock = {
         id: `${spec.name.toLowerCase()}-${Date.now()}`,
         type: spec.name,
@@ -180,13 +277,20 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
             ? { ...prev.brickVersions, [spec.name]: spec.codeMeta.activeVersion }
             : prev.brickVersions ?? {},
       };
-      savePageDocument(updated);
-      setPuckDataForMount(pageDocumentToPuckData(updated));
-      return updated;
-    });
-    setLastSavedAt(Date.now());
-    setPuckVersionKey((k) => k + 1);
-  }, []);
+      currentDocRef.current = updated;
+      setCurrentDoc(updated);
+      persistDoc(updated);
+      const nextPuckData = pageDocumentToPuckData(updated);
+      // Dispatch directly into Puck so inserting a custom brick preserves Undo/Redo history!
+      if (puckDispatchRef.current) {
+        puckDispatchRef.current({ type: 'setData', data: nextPuckData });
+      } else {
+        setPuckDataForMount(nextPuckData);
+        setPuckVersionKey((k) => k + 1);
+      }
+    },
+    [persistDoc],
+  );
 
   const handleSaveApiConfig = useCallback(
     (nextConfig: PageApiConfig, latestResponse?: GoogleApiResponse | null) => {
@@ -206,6 +310,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
 
   const openWorkbench = useCallback(() => setWorkbenchOpen(true), []);
   const openApiConfig = useCallback(() => setApiModalOpen(true), []);
+  const openProjectsModal = useCallback(() => setProjectsModalOpen(true), []);
   const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
   const openPreview = useCallback(() => {
     savePageDocument(currentDoc);
@@ -218,7 +323,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   }, [currentDoc]);
 
   const handleExportHtml = useCallback(() => {
-    downloadStandaloneHtml(currentDoc, customBricks);
+    void downloadStandaloneHtml(currentDoc, customBricks);
   }, [currentDoc, customBricks]);
 
   const handleExportZip = useCallback(async () => {
@@ -235,19 +340,123 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     setAiChatFocusSignal((n) => n + 1);
   }, []);
 
-  const handleRestorePublishedDoc = useCallback((doc: PageDocument) => {
-    setBrandTheme(doc.theme);
-    setUploadedAssets(doc.assets ?? []);
-    setMerchantLinks(doc.links ?? []);
-    const ds = doc.dataSource ?? createDefaultPageApiConfig();
-    setPageDataSource(ds);
-    setLiveApiResponse(ds.fallbackResponse ?? null);
-    setCurrentDoc(doc);
-    savePageDocument(doc);
-    setPuckDataForMount(pageDocumentToPuckData(doc));
-    setLastSavedAt(Date.now());
-    setPuckVersionKey((k) => k + 1);
-  }, []);
+  const handleRestorePublishedDoc = useCallback(
+    (doc: PageDocument) => {
+      loadDocumentIntoStudio(doc, { remountCanvas: false });
+      persistDoc(doc);
+    },
+    [loadDocumentIntoStudio, persistDoc],
+  );
+
+  const handleSwitchProject = useCallback(
+    (projectId: string) => {
+      const target = projects.find((p) => p.id === projectId);
+      if (!target) return;
+      activeProjectIdRef.current = projectId;
+      setActiveProjectId(projectId);
+      saveProjectState(projects, projectId, target.document);
+      loadDocumentIntoStudio(target.document, { remountCanvas: true });
+    },
+    [loadDocumentIntoStudio, projects],
+  );
+
+  const handleCreateProjectFromTemplate = useCallback(
+    (templateId: string) => {
+      const created = createProjectRecord(templateId);
+      const nextList = [created, ...projects];
+      activeProjectIdRef.current = created.id;
+      setActiveProjectId(created.id);
+      setProjects(saveProjectState(nextList, created.id, created.document));
+      loadDocumentIntoStudio(created.document, { remountCanvas: true });
+    },
+    [loadDocumentIntoStudio, projects],
+  );
+
+  const handleDuplicateProject = useCallback(
+    (projectId: string) => {
+      const source = projects.find((p) => p.id === projectId);
+      if (!source) return;
+      const now = new Date().toISOString();
+      const copyDoc: PageDocument = structuredClone(source.document);
+      copyDoc.title = `${source.name} (副本)`;
+      const copy: StudioProjectRecord = {
+        id: `proj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        name: copyDoc.title,
+        templateId: source.templateId,
+        createdAt: now,
+        updatedAt: now,
+        document: copyDoc,
+      };
+      const nextList = [copy, ...projects];
+      setProjects(saveProjectState(nextList, activeProjectIdRef.current));
+    },
+    [projects],
+  );
+
+  const handleRenameProject = useCallback(
+    (projectId: string, nextName: string) => {
+      const nextList = projects.map((p) =>
+        p.id === projectId
+          ? { ...p, name: nextName, updatedAt: new Date().toISOString(), document: { ...p.document, title: nextName } }
+          : p,
+      );
+      setProjects(saveProjectState(nextList, activeProjectIdRef.current));
+      if (projectId === activeProjectIdRef.current) {
+        const updated = { ...currentDocRef.current, title: nextName };
+        loadDocumentIntoStudio(updated, { remountCanvas: false });
+      }
+    },
+    [loadDocumentIntoStudio, projects],
+  );
+
+  const handleDeleteProject = useCallback(
+    (projectId: string) => {
+      if (projects.length <= 1) return;
+      const nextList = projects.filter((p) => p.id !== projectId);
+      let nextActive = activeProjectIdRef.current;
+      if (projectId === nextActive) {
+        nextActive = nextList[0]!.id;
+        activeProjectIdRef.current = nextActive;
+        setActiveProjectId(nextActive);
+        loadDocumentIntoStudio(nextList[0]!.document, { remountCanvas: true });
+      }
+      setProjects(saveProjectState(nextList, nextActive));
+    },
+    [loadDocumentIntoStudio, projects],
+  );
+
+  const handleImportProjectDocument = useCallback(
+    (doc: PageDocument) => {
+      const now = new Date().toISOString();
+      const created: StudioProjectRecord = {
+        id: `proj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        name: doc.title || '导入活动页',
+        createdAt: now,
+        updatedAt: now,
+        document: doc,
+      };
+      const nextList = [created, ...projects];
+      activeProjectIdRef.current = created.id;
+      setActiveProjectId(created.id);
+      setProjects(saveProjectState(nextList, created.id, doc));
+      loadDocumentIntoStudio(doc, { remountCanvas: true });
+    },
+    [loadDocumentIntoStudio, projects],
+  );
+
+  const handleResetCurrentCanvas = useCallback(() => {
+    const emptyDoc = createEmptyPageDocument({
+      title: currentDocRef.current.title,
+      description: currentDocRef.current.description,
+      theme: currentDocRef.current.theme,
+      assets: currentDocRef.current.assets,
+      links: currentDocRef.current.links,
+      blocks: [],
+      zones: {},
+    });
+    loadDocumentIntoStudio(emptyDoc, { remountCanvas: false });
+    persistDoc(emptyDoc);
+  }, [loadDocumentIntoStudio, persistDoc]);
 
   // Unified macOS 3-pane Navigator plugin (using Puck's legacy-side-bar slot hides the redundant 68px nav rail on desktop)
   // while keeping the mobile AI plugin accessible on compact screens.
@@ -268,10 +477,13 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     [],
   );
 
-  const componentBoundCount = useMemo(
-    () => currentDoc.blocks.filter((b) => Boolean((b.props as any)?.apiBinding?.enabled)).length,
-    [currentDoc.blocks],
-  );
+  const componentBoundCount = useMemo(() => {
+    let count = 0;
+    walkPageBlocks(currentDoc, (b) => {
+      if ((b.props as any)?.apiBinding?.enabled) count += 1;
+    });
+    return count;
+  }, [currentDoc]);
 
   const studioCtx = useMemo(
     () => ({
@@ -289,6 +501,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       onPageDataSourceChange: handleSaveApiConfig,
       onOpenBrickWorkbench: openWorkbench,
       onOpenApiConfig: openApiConfig,
+      onOpenProjects: openProjectsModal,
       onOpenPreview: openPreview,
       onOpenPublish: openPublishModal,
       onOpenShortcuts: openShortcuts,
@@ -298,6 +511,11 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       },
       exportingZip,
       lastSavedAt,
+      saveError,
+      projectCount: projects.length,
+      canvasPreviewMode,
+      onCanvasPreviewModeChange: setCanvasPreviewMode,
+      registerPuckDispatch,
       blockCount: currentDoc.blocks.length,
       componentBoundCount,
       activeNavigatorTab,
@@ -321,6 +539,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       handleSaveApiConfig,
       openWorkbench,
       openApiConfig,
+      openProjectsModal,
       openPreview,
       openPublishModal,
       openShortcuts,
@@ -328,6 +547,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       handleExportZip,
       exportingZip,
       lastSavedAt,
+      saveError,
+      projects.length,
+      canvasPreviewMode,
+      registerPuckDispatch,
       currentDoc.blocks.length,
       componentBoundCount,
       activeNavigatorTab,
@@ -341,9 +564,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     () => ({
       pageDataSource,
       pageApiResponse: liveApiResponse,
+      uploadedAssets,
       onOpenPageApiModal: openApiConfig,
     }),
-    [pageDataSource, liveApiResponse, openApiConfig],
+    [pageDataSource, liveApiResponse, uploadedAssets, openApiConfig],
   );
 
   const puckOverrides = useMemo(
@@ -424,6 +648,21 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       )}
 
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      <ProjectsModal
+        open={projectsModalOpen}
+        onClose={() => setProjectsModalOpen(false)}
+        projects={projects}
+        activeProjectId={activeProjectId}
+        currentDocument={currentDoc}
+        onSwitchProject={handleSwitchProject}
+        onCreateFromTemplate={handleCreateProjectFromTemplate}
+        onDuplicateProject={handleDuplicateProject}
+        onRenameProject={handleRenameProject}
+        onDeleteProject={handleDeleteProject}
+        onImportDocument={handleImportProjectDocument}
+        onResetCurrentCanvas={handleResetCurrentCanvas}
+      />
     </StudioContext.Provider>
   );
 };

@@ -438,12 +438,13 @@ export const StudioNavigator: React.FC = () => {
         </div>
       )}
 
-      {/* Tab 3: AI Workflow & Conversational Copilot */}
-      {activeNavigatorTab === 'ai' && (
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <AgentChatPanel />
-        </div>
-      )}
+      {/* Tab 3: AI Workflow & Conversational Copilot (kept mounted to preserve chat history, undo snapshots, and form drafts) */}
+      <div
+        className={activeNavigatorTab === 'ai' ? 'min-h-0 flex-1 overflow-hidden' : 'hidden'}
+        aria-hidden={activeNavigatorTab !== 'ai'}
+      >
+        <AgentChatPanel />
+      </div>
     </div>
   );
 };

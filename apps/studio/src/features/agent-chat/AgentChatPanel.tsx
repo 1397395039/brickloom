@@ -604,6 +604,10 @@ export const AgentChatPanel: React.FC = () => {
       }
     };
 
+    const rawVpWidth = Number((appState.ui as any)?.viewports?.current?.width ?? 375);
+    const activeViewport: 'h5' | 'tablet' | 'pc' =
+      rawVpWidth <= 480 ? 'h5' : rawVpWidth <= 1024 ? 'tablet' : 'pc';
+
     try {
       const response = await fetch('/api/agent/run', {
         method: 'POST',
@@ -612,7 +616,7 @@ export const AgentChatPanel: React.FC = () => {
         body: JSON.stringify({
           prompt: text,
           mode: effectiveMode,
-          activeViewport: 'h5',
+          activeViewport,
           brandTheme,
           pageTitle: workingDoc.title,
           pageDescription: workingDoc.description,
@@ -625,8 +629,8 @@ export const AgentChatPanel: React.FC = () => {
           lockedBrickTypes: extra?.lockedBrickTypes ?? [],
           campaignGoal: extra?.campaignGoal ?? '',
           conversationHistory: turns
-            .filter((t) => t.content.trim().length > 0)
-            .slice(-6)
+            .filter((t) => t.content.trim().length > 0 && t.id !== 'welcome')
+            .slice(-10)
             .map((m) => ({ role: m.role, content: m.content })),
         }),
       });

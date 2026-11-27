@@ -8,6 +8,7 @@ import {
   Database,
   Eye,
   FileDown,
+  FolderOpen,
   Keyboard,
   Layers,
   MousePointerClick,
@@ -37,8 +38,13 @@ export const StudioHeader: React.FC = () => {
     componentBoundCount,
     blockCount,
     lastSavedAt,
+    saveError,
+    projectCount,
+    onCanvasPreviewModeChange,
+    registerPuckDispatch,
     exportingZip,
     onOpenApiConfig,
+    onOpenProjects,
     onOpenBrickWorkbench,
     onOpenPreview,
     onOpenPublish,
@@ -55,6 +61,15 @@ export const StudioHeader: React.FC = () => {
   const rightSideBarVisible = usePuckHeader((s) => s.appState.ui.rightSideBarVisible);
   const previewMode = usePuckHeader((s) => s.appState.ui.previewMode);
   const rootTitle = usePuckHeader((s) => String((s.appState.data.root?.props as any)?.title ?? ''));
+
+  useEffect(() => {
+    onCanvasPreviewModeChange(previewMode === 'interactive' ? 'interactive' : 'edit');
+  }, [previewMode, onCanvasPreviewModeChange]);
+
+  useEffect(() => {
+    registerPuckDispatch(dispatch as (action: any) => void);
+    return () => registerPuckDispatch(null);
+  }, [dispatch, registerPuckDispatch]);
 
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportMenuPos, setExportMenuPos] = useState<{ top: number; right: number }>({
@@ -207,6 +222,19 @@ export const StudioHeader: React.FC = () => {
         {/* Interactive Brand & Document Identity */}
         <button
           type="button"
+          onClick={onOpenProjects}
+          title="切换活动项目、套用行业模板或导入导出 Schema JSON"
+          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 text-[11px] font-medium text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:bg-black/[0.03] active:scale-[0.97]"
+        >
+          <FolderOpen className="h-3.5 w-3.5 text-[#6e6e73]" />
+          <span className="hidden xl:inline">项目</span>
+          <span className="rounded bg-black/[0.06] px-1 text-[10px] font-semibold tabular-nums text-[#3a3a3c]">
+            {projectCount}
+          </span>
+        </button>
+
+        <button
+          type="button"
           onClick={focusPageSettings}
           title="点击查看与编辑页面全局设置及品牌主题"
           className="group ml-1 hidden min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left transition hover:bg-black/[0.045] md:flex"
@@ -236,13 +264,16 @@ export const StudioHeader: React.FC = () => {
               </span>
             </div>
             <div className="flex items-center gap-1.5 text-[10px] text-[#86868b] tabular-nums">
-              <span className="inline-flex items-center gap-1">
+              <span
+                className={`inline-flex items-center gap-1 ${saveError ? 'font-medium text-red-600' : ''}`}
+                title={saveError || undefined}
+              >
                 <span
                   className={`inline-block h-1.5 w-1.5 rounded-full transition-colors ${
-                    justSaved ? 'bg-[#34c759]' : 'bg-[#34c759]/60'
+                    saveError ? 'bg-red-500' : justSaved ? 'bg-[#34c759]' : 'bg-[#34c759]/60'
                   }`}
                 />
-                <span>{justSaved ? '刚刚已保存' : '已自动保存'}</span>
+                <span>{saveError ? '本地保存失败（空间不足）' : justSaved ? '刚刚已保存' : '已自动保存'}</span>
               </span>
               <span className="opacity-40">·</span>
               <span>{blockCount} 个区块</span>

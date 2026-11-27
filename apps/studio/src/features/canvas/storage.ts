@@ -7,9 +7,14 @@ import {
   type CustomBrickSpec,
   type PageDocument,
 } from '@brick/spec';
+import { offloadDocumentBlobsToIndexedDb } from './assetDb.js';
 
 const STORAGE_KEY = 'brick_studio_current_page_v2';
 const CUSTOM_BRICKS_CACHE_KEY = 'brick_studio_custom_bricks_v1';
+
+export type SaveDocumentResult =
+  | { ok: true }
+  | { ok: false; reason: 'quota' | 'unknown'; message: string };
 
 export function createStarterCampaignDocument(): PageDocument {
   const theme = generateSafeThemeFromSeed({
@@ -52,6 +57,9 @@ export function loadSavedPageDocument(): PageDocument {
           ...parsed,
           assets: Array.isArray(parsed.assets) ? parsed.assets : [],
           links: Array.isArray(parsed.links) ? parsed.links : [],
+          zones: parsed.zones && typeof parsed.zones === 'object' ? parsed.zones : {},
+          brickVersions:
+            parsed.brickVersions && typeof parsed.brickVersions === 'object' ? parsed.brickVersions : {},
           dataSource: parsed.dataSource
             ? PageApiConfigSchema.parse(parsed.dataSource)
             : createDefaultPageApiConfig(),
@@ -64,11 +72,42 @@ export function loadSavedPageDocument(): PageDocument {
   return createStarterCampaignDocument();
 }
 
-export function savePageDocument(doc: PageDocument) {
+export function savePageDocument(doc: PageDocument): SaveDocumentResult {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
-  } catch {
-    // Ignore quota errors
+    // Asynchronously mirror large assets to IndexedDB so future saves stay lightweight
+    void offloadDocumentBlobsToIndexedDb(doc).catch(() => {});
+    return { ok: true };
+  } catch (err: any) {
+    const isQuota =
+      err?.name === 'QuotaExceededError' ||
+      err?.code === 22 ||
+      err?.code === 1014 ||
+      /quota/i.test(String(err?.message || ''));
+
+    if (isQuota) {
+      // Attempt immediate IndexedDB offload for large uploaded image assets, then retry compact save
+      void offloadDocumentBlobsToIndexedDb(doc)
+        .then((compact) => {
+          try {
+            window.localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
+          } catch {
+            // Still exceeded; caller already shows quota error
+          }
+        })
+        .catch(() => {});
+      return {
+        ok: false,
+        reason: 'quota',
+        message: '浏览器本地存储空间已满，请减少大图或及时导出/发布页面',
+      };
+    }
+
+    return {
+      ok: false,
+      reason: 'unknown',
+      message: err?.message || '本地草稿保存失败',
+    };
   }
 }
 

@@ -22,6 +22,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ColorPickerField, SandboxBrickHost } from '@brick/bricks';
+import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import {
   generateSafeThemeFromSeed,
   isCodeCustomBrick,
@@ -58,7 +59,7 @@ interface CompileBrickResponse {
   styleCss?: string;
   bundleSizeBytes: number;
   integritySha256?: string;
-  usesAntd: boolean;
+  usesBaseUi: boolean;
   usesMotion: boolean;
   diagnostics: CompileDiagnostics;
   compliance: {
@@ -288,6 +289,8 @@ export const CodeBrickUploadPanel: React.FC<CodeBrickUploadPanelProps> = ({
   const [previewPreset, setPreviewPreset] = useState<ThemePresetId>(brandTheme.preset);
   const [rightTab, setRightTab] = useState<'publish' | 'library'>('publish');
   const [expandedHistoryName, setExpandedHistoryName] = useState<string>('');
+  const [pendingDeleteBrick, setPendingDeleteBrick] = useState<CustomBrickSpec | null>(null);
+  const [deletingBrick, setDeletingBrick] = useState(false);
 
   const [testColors, setTestColors] = useState({
     buttonBgColor: '',
@@ -516,11 +519,25 @@ export const CodeBrickUploadPanel: React.FC<CodeBrickUploadPanelProps> = ({
     }
   };
 
-  const handleDeleteSaved = async (id: string) => {
-    const res = await fetch(`/api/custom-bricks/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    if (res.ok) {
+  const handleConfirmDeleteSaved = async () => {
+    if (!pendingDeleteBrick || deletingBrick) return;
+    setDeletingBrick(true);
+    setErrorMsg('');
+    try {
+      const res = await fetch(`/api/custom-bricks/${encodeURIComponent(pendingDeleteBrick.id)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || '删除源码组件失败');
+      }
       const data = await res.json();
       onSavedCustomBricks(data.items as CustomBrickSpec[]);
+      setPendingDeleteBrick(null);
+    } catch (err: any) {
+      setErrorMsg(err?.message || '删除源码组件失败');
+    } finally {
+      setDeletingBrick(false);
     }
   };
 
@@ -784,9 +801,9 @@ export const CodeBrickUploadPanel: React.FC<CodeBrickUploadPanelProps> = ({
                         <span className="rounded bg-[#f3f4f6] px-2 py-0.5 font-mono text-[#374151]">
                           sandbox=&quot;allow-scripts&quot;
                         </span>
-                        {compileRes.usesAntd && (
+                        {compileRes.usesBaseUi && (
                           <span className="rounded bg-[#eff6ff] px-2 py-0.5 font-semibold text-[#1d4ed8]">
-                            按需注入 AntD
+                            按需注入 Base UI
                           </span>
                         )}
                         {compileRes.usesMotion && (
@@ -878,7 +895,7 @@ export const CodeBrickUploadPanel: React.FC<CodeBrickUploadPanelProps> = ({
                 version="preview"
                 inlineBundleCode={compileRes.bundleCode}
                 inlineStyleCss={compileRes.styleCss ?? ''}
-                usesAntd={compileRes.usesAntd}
+                usesBaseUi={compileRes.usesBaseUi}
                 usesMotion={compileRes.usesMotion}
                 props={livePreviewProps}
                 themeOverride={previewTheme}
@@ -1028,7 +1045,7 @@ export const CodeBrickUploadPanel: React.FC<CodeBrickUploadPanelProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => void handleDeleteSaved(item.id)}
+                        onClick={() => setPendingDeleteBrick(item)}
                         className="cursor-pointer rounded p-1 text-[#6b7280] hover:bg-[#fee2e2] hover:text-[#dc2626]"
                         title="删除组件"
                       >
@@ -1150,6 +1167,20 @@ export const CodeBrickUploadPanel: React.FC<CodeBrickUploadPanelProps> = ({
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteBrick)}
+        title="删除源码沙箱组件？"
+        description={
+          pendingDeleteBrick
+            ? `确定要永久删除源码组件「${pendingDeleteBrick.label}」(${pendingDeleteBrick.name}) 及其所有历史版本产物吗？此操作不可撤销。`
+            : ''
+        }
+        confirmLabel="确认删除组件"
+        busy={deletingBrick}
+        onConfirm={handleConfirmDeleteSaved}
+        onCancel={() => setPendingDeleteBrick(null)}
+      />
     </div>
   );
 };
