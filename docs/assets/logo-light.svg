@@ -1,13 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 312 64" width="312" height="64" fill="none">
-  <defs>
-    <linearGradient id="bl-bronze-l" x1="42" y1="4" x2="49.5" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#A8895E" />
-      <stop offset="50%" stop-color="#9A7B52" />
-      <stop offset="100%" stop-color="#8B6C45" />
-    </linearGradient>
-  </defs>
-
-  <!-- Staggered Masonry + Bronze Loom Mark -->
+  <!-- Staggered Masonry + Klein Blue Loom Mark -->
   <g fill="#111214">
     <rect x="13" y="13" width="26.5" height="11" />
     <rect x="52" y="13" width="8" height="11" />
@@ -16,7 +8,7 @@
     <rect x="13" y="40" width="26.5" height="11" />
     <rect x="52" y="40" width="8" height="11" />
   </g>
-  <rect x="42" y="4" width="7.5" height="56" fill="url(#bl-bronze-l)" />
+  <rect x="42" y="4" width="7.5" height="56" fill="#0052FF" />
 
   <!-- Quiet-luxury wide-tracked geometric wordmark -->
   <text

@@ -1,25 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
-  <defs>
-    <linearGradient id="bl-bronze" x1="42" y1="4" x2="49.5" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#A8895E" />
-      <stop offset="50%" stop-color="#9A7B52" />
-      <stop offset="100%" stop-color="#8B6C45" />
-    </linearGradient>
-  </defs>
-
   <!-- 3 staggered architectural masonry slabs (uniform 2.5px negative-space slits) -->
   <g fill="#111214">
-    <!-- Row 1 -->
     <rect x="13" y="13" width="26.5" height="11" />
     <rect x="52" y="13" width="8" height="11" />
-    <!-- Row 2 (staggered left) -->
     <rect x="4" y="26.5" width="35.5" height="11" />
     <rect x="52" y="26.5" width="4" height="11" />
-    <!-- Row 3 -->
     <rect x="13" y="40" width="26.5" height="11" />
     <rect x="52" y="40" width="8" height="11" />
   </g>
 
-  <!-- Slender vertical architectural bronze loom beam -->
-  <rect x="42" y="4" width="7.5" height="56" fill="url(#bl-bronze)" />
+  <!-- Slender vertical Klein Blue architectural loom beam -->
+  <rect x="42" y="4" width="7.5" height="56" fill="#0052FF" />
 </svg>
