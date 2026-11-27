@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { build as esbuild, type Plugin } from 'esbuild';
 
-export type SandboxRuntimeChunk = 'core' | 'antd' | 'motion';
+export type SandboxRuntimeChunk = 'core' | 'base-ui' | 'motion';
 
 const runtimeCache = new Map<string, Promise<string>>();
 
@@ -38,6 +38,8 @@ import * as ReactDOMClient from 'react-dom/client';
 import * as JsxRuntime from 'react/jsx-runtime';
 import * as LucideIcons from 'lucide-react';
 import * as ClsxNS from 'clsx';
+import * as CvaNS from 'class-variance-authority';
+import * as TwMergeNS from 'tailwind-merge';
 import * as BrickSpec from '@brick/spec';
 import * as ZodNS from 'zod';
 
@@ -48,6 +50,8 @@ const deps = {
   'react/jsx-runtime': JsxRuntime,
   'lucide-react': LucideIcons,
   clsx: ClsxNS,
+  'class-variance-authority': CvaNS,
+  'tailwind-merge': TwMergeNS,
   '@brick/spec': BrickSpec,
   zod: ZodNS,
 };
@@ -152,7 +156,7 @@ function applyThemeVars(themeCssVars) {
   if (!themeCssVars || typeof themeCssVars !== 'object') return;
   const rootEl = document.documentElement;
   for (const [k, v] of Object.entries(themeCssVars)) {
-    if (typeof k === 'string' && k.startsWith('--brick-') && typeof v === 'string') {
+    if (typeof k === 'string' && k.startsWith('--') && typeof v === 'string') {
       rootEl.style.setProperty(k, v);
     }
   }
@@ -196,24 +200,7 @@ function renderSandboxPayload(payload) {
 
   renderSeq += 1;
   const safeProps = payload.props && typeof payload.props === 'object' ? payload.props : {};
-  let content = React.createElement(Comp, safeProps);
-
-  const antdPkg = deps.antd;
-  if (antdPkg && antdPkg.ConfigProvider && payload.theme) {
-    const antdToken = BrickSpec.themeToAntdToken(payload.theme);
-    const alg =
-      payload.theme.mode === 'dark' && antdPkg.theme && antdPkg.theme.darkAlgorithm
-        ? antdPkg.theme.darkAlgorithm
-        : antdPkg.theme && antdPkg.theme.defaultAlgorithm;
-    content = React.createElement(
-      antdPkg.ConfigProvider,
-      {
-        theme: { algorithm: alg, token: antdToken },
-        getPopupContainer: () => document.body,
-      },
-      content,
-    );
-  }
+  const content = React.createElement(Comp, safeProps);
 
   reactRoot.render(
     React.createElement(
@@ -280,10 +267,10 @@ globalThis.__BRICK_SANDBOX_BOOT__ = function boot(instanceId) {
 };
 `;
 
-const ANTD_ADDON_ENTRY = `
-import * as AntdNS from 'antd';
+const BASE_UI_ADDON_ENTRY = `
+import * as BaseUiNS from '@base-ui/react';
 if (globalThis.__BRICK_DEPS__) {
-  globalThis.__BRICK_DEPS__['antd'] = AntdNS;
+  globalThis.__BRICK_DEPS__['@base-ui/react'] = BaseUiNS;
 }
 `;
 
@@ -296,8 +283,8 @@ if (globalThis.__BRICK_DEPS__) {
 
 /**
  * Builds (and caches in memory) the isolated sandbox vendor runtime bundles:
- * - `core`: React 19 + ReactDOM + lucide-react + clsx + @brick/spec + zod + ErrorBoundary/postMessage bridge
- * - `antd`: Optional Ant Design v5 addon sharing the exact same React instance from `core`
+ * - `core`: React 19 + ReactDOM + lucide-react + clsx + cva + tailwind-merge + @brick/spec + zod + ErrorBoundary/postMessage bridge
+ * - `base-ui`: Optional @base-ui/react headless primitives addon sharing the exact same React instance from `core`
  * - `motion`: Optional motion/react addon sharing the exact same React instance from `core`
  */
 export async function getSandboxRuntimeBundle(params: {
@@ -315,8 +302,8 @@ export async function getSandboxRuntimeBundle(params: {
     const contents =
       params.chunk === 'core'
         ? CORE_BOOTSTRAP_ENTRY
-        : params.chunk === 'antd'
-          ? ANTD_ADDON_ENTRY
+        : params.chunk === 'base-ui'
+          ? BASE_UI_ADDON_ENTRY
           : MOTION_ADDON_ENTRY;
 
     const res = await esbuild({

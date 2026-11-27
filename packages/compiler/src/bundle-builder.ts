@@ -7,12 +7,16 @@ const SANDBOX_EXTERNAL_MAP: Record<string, string> = {
   'react/jsx-runtime': 'react/jsx-runtime',
   'react/jsx-dev-runtime': 'react/jsx-runtime',
   'lucide-react': 'lucide-react',
-  antd: 'antd',
+  '@base-ui/react': '@base-ui/react',
+  'class-variance-authority': 'class-variance-authority',
+  'tailwind-merge': 'tailwind-merge',
   'motion/react': 'motion/react',
   clsx: 'clsx',
   '@brick/spec': '@brick/spec',
   zod: 'zod',
 };
+
+const BASE_UI_SUBPATH_RE = /^@base-ui\/react\/[a-z0-9-]+$/;
 
 export interface BundleBuildResult {
   ok: boolean;
@@ -36,7 +40,9 @@ function createSandboxVirtualPlugin(schemaSource: string): Plugin {
       }));
 
       build.onResolve({ filter: /^[^./]/ }, (args) => {
-        const mapped = SANDBOX_EXTERNAL_MAP[args.path];
+        const mapped =
+          SANDBOX_EXTERNAL_MAP[args.path] ??
+          (BASE_UI_SUBPATH_RE.test(args.path) ? '@base-ui/react' : undefined);
         if (!mapped) {
           return {
             errors: [

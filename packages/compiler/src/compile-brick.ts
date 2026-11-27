@@ -5,12 +5,14 @@ import { buildSandboxComponentBundle } from './bundle-builder.js';
 import { compileComponentTailwindCss } from './css-compiler.js';
 import { runOxlintCheck } from './oxlint-runner.js';
 import { extractSchemaContract } from './schema-extractor.js';
+import { runBrickTypecheck } from './typecheck-runner.js';
 
 export interface CompileBrickInput {
   schemaSource: string;
   componentSource: string;
   workspaceRoot: string;
   skipOxlint?: boolean;
+  skipTypecheck?: boolean;
 }
 
 export interface CompileBrickDiagnostics {
@@ -19,6 +21,7 @@ export interface CompileBrickDiagnostics {
   contractErrors: string[];
   oxlintPassed: boolean;
   oxlintOutput: string;
+  typecheckErrors: string[];
   schemaErrors: string[];
   buildErrors: string[];
   warnings: string[];
@@ -35,7 +38,8 @@ export interface CompileBrickResult {
   styleCss?: string;
   bundleSizeBytes: number;
   integritySha256?: string;
-  usesAntd: boolean;
+  bundleSha256?: string;
+  usesBaseUi: boolean;
   usesMotion: boolean;
   detectedImports: {
     schema: string[];
@@ -51,6 +55,7 @@ function buildComplianceSummary(params: {
   securityOk: boolean;
   contractOk: boolean;
   oxlintOk: boolean;
+  typecheckOk: boolean;
   schemaOk: boolean;
   bundleOk: boolean;
   bundleSizeBytes: number;
@@ -60,7 +65,7 @@ function buildComplianceSummary(params: {
       rule: '依赖白名单校验 (AST)',
       passed: params.importOk,
       detail: params.importOk
-        ? '仅使用受信任的白名单依赖（react / lucide-react / antd / motion/react / @brick/spec / zod）'
+        ? '仅使用受信任的白名单依赖（react / lucide-react / @base-ui/react / cva / tailwind-merge / motion/react / @brick/spec / zod）'
         : '存在未授权外部包或非法相对导入',
     },
     {
@@ -71,9 +76,14 @@ function buildComplianceSummary(params: {
         : '检测到危险 API 或潜在沙箱逃逸代码',
     },
     {
-      rule: 'Oxlint + React Hooks 门禁',
-      passed: params.oxlintOk,
-      detail: params.oxlintOk ? 'Oxlint 静态分析与 React Hooks 规则 0 错误' : 'Oxlint 静态检查未通过',
+      rule: 'Oxlint + TypeScript 类型门禁',
+      passed: params.oxlintOk && params.typecheckOk,
+      detail:
+        params.oxlintOk && params.typecheckOk
+          ? 'Oxlint 静态分析、React Hooks 与 TS 类型检查 0 错误'
+          : !params.oxlintOk
+            ? 'Oxlint 静态检查未通过'
+            : 'TypeScript 语义类型检查未通过',
     },
     {
       rule: 'Zod Schema 与 Brick 契约',
@@ -93,7 +103,7 @@ function buildComplianceSummary(params: {
   ];
 
   return {
-    passed: params.astPassed && params.oxlintOk && params.schemaOk && params.bundleOk,
+    passed: params.astPassed && params.oxlintOk && params.typecheckOk && params.schemaOk && params.bundleOk,
     checks,
   };
 }
@@ -123,7 +133,17 @@ export async function compileBrickComponent(input: CompileBrickInput): Promise<C
   const importOk = ast.importErrors.length === 0;
   const securityOk = ast.securityErrors.length === 0;
 
-  // Stage 2: Only evaluate schema.ts in isolated VM if AST import + security audit passed!
+  // Stage 1.5: TypeScript typecheck (only when imports & security pass)
+  const typecheck =
+    input.skipTypecheck || !importOk || !securityOk
+      ? { passed: true, errors: [] as string[] }
+      : runBrickTypecheck({
+          schemaSource: input.schemaSource,
+          componentSource: input.componentSource,
+          workspaceRoot: input.workspaceRoot,
+        });
+
+  // Stage 2: Only evaluate schema.ts in isolated child process if AST import + security audit passed!
   const schemaErrors: string[] = [];
   let extractedSchema: Awaited<ReturnType<typeof extractSchemaContract>> | null = null;
   if (importOk && securityOk) {
@@ -136,7 +156,7 @@ export async function compileBrickComponent(input: CompileBrickInput): Promise<C
   }
 
   // Verify exported component name matches meta.name (or default export exists)
-  const buildErrors: string[] = [];
+  const buildErrors: string[] = [...typecheck.errors];
   if (extractedSchema?.ok && extractedSchema.meta) {
     const targetName = extractedSchema.meta.name;
     const hasNamed = ast.exportedComponentNames.includes(targetName);
@@ -151,14 +171,15 @@ export async function compileBrickComponent(input: CompileBrickInput): Promise<C
   const finalContractOk = ast.contractErrors.length === 0;
   const schemaOk = Boolean(extractedSchema?.ok);
 
-  // Stage 3: Build sandbox bundle + Tailwind v4 CSS only when security, imports, contract, oxlint, and schema pass
+  // Stage 3: Build sandbox bundle + Tailwind v4 CSS only when security, imports, contract, oxlint, typecheck, and schema pass
   let bundleCode: string | undefined;
   let styleCss: string | undefined;
   let bundleSizeBytes = 0;
   let integritySha256: string | undefined;
+  let bundleSha256: string | undefined;
   let bundleOk = false;
 
-  if (importOk && securityOk && finalContractOk && oxlint.passed && schemaOk && extractedSchema?.meta) {
+  if (importOk && securityOk && finalContractOk && oxlint.passed && typecheck.passed && schemaOk && extractedSchema?.meta) {
     const [bundleRes, cssRes] = await Promise.all([
       buildSandboxComponentBundle({
         componentSource: input.componentSource,
@@ -184,6 +205,7 @@ export async function compileBrickComponent(input: CompileBrickInput): Promise<C
       if ('error' in cssRes && cssRes.error) {
         ast.warnings.push(`Tailwind CSS 增量编译降级：${cssRes.error}`);
       }
+      bundleSha256 = createHash('sha256').update(bundleCode).digest('hex');
       integritySha256 = createHash('sha256')
         .update(input.schemaSource)
         .update('\n---\n')
@@ -201,6 +223,7 @@ export async function compileBrickComponent(input: CompileBrickInput): Promise<C
     securityOk,
     contractOk: finalContractOk,
     oxlintOk: oxlint.passed,
+    typecheckOk: typecheck.passed,
     schemaOk,
     bundleOk,
     bundleSizeBytes,
@@ -217,7 +240,8 @@ export async function compileBrickComponent(input: CompileBrickInput): Promise<C
     styleCss,
     bundleSizeBytes,
     integritySha256,
-    usesAntd: ast.usesAntd,
+    bundleSha256,
+    usesBaseUi: ast.usesBaseUi,
     usesMotion: ast.usesMotion,
     detectedImports: ast.detectedImports,
     diagnostics: {
@@ -226,6 +250,7 @@ export async function compileBrickComponent(input: CompileBrickInput): Promise<C
       contractErrors: ast.contractErrors,
       oxlintPassed: oxlint.passed,
       oxlintOutput: oxlint.output,
+      typecheckErrors: typecheck.errors,
       schemaErrors,
       buildErrors,
       warnings: ast.warnings,

@@ -6,7 +6,9 @@ export const COMPONENT_ALLOWED_IMPORTS = new Set([
   'react',
   'react/jsx-runtime',
   'lucide-react',
-  'antd',
+  '@base-ui/react',
+  'class-variance-authority',
+  'tailwind-merge',
   'motion/react',
   'clsx',
   '@brick/spec',
@@ -15,6 +17,12 @@ export const COMPONENT_ALLOWED_IMPORTS = new Set([
   './schema.js',
   './schema.ts',
 ]);
+
+const BASE_UI_SUBPATH_RE = /^@base-ui\/react\/[a-z0-9-]+$/;
+
+export function isAllowedBaseUiImport(specifier: string): boolean {
+  return specifier === '@base-ui/react' || BASE_UI_SUBPATH_RE.test(specifier);
+}
 
 export interface AstAuditResult {
   passed: boolean;
@@ -26,7 +34,7 @@ export interface AstAuditResult {
     schema: string[];
     component: string[];
   };
-  usesAntd: boolean;
+  usesBaseUi: boolean;
   usesMotion: boolean;
   exportedComponentNames: string[];
 }
@@ -44,6 +52,15 @@ const FORBIDDEN_IDENTIFIERS = new Set([
   'indexedDB',
   'process',
   'require',
+  'Reflect',
+  'Proxy',
+  'globalThis',
+  'self',
+  'top',
+  'parent',
+  'frames',
+  'ActiveXObject',
+  'WebAssembly',
 ]);
 
 const FORBIDDEN_MEMBER_PROPERTIES: Record<string, string> = {
@@ -51,7 +68,9 @@ const FORBIDDEN_MEMBER_PROPERTIES: Record<string, string> = {
   top: '禁止访问 window.top 突破沙箱边界',
   parent: '禁止访问 window.parent 突破沙箱边界',
   opener: '禁止访问 window.opener',
+  frames: '禁止访问 window.frames 突破沙箱边界',
   frameElement: '禁止访问 window.frameElement',
+  location: '禁止访问或篡改 location 进行跳转或嗅探',
   localStorage: '禁止直接访问宿主 localStorage',
   sessionStorage: '禁止直接访问宿主 sessionStorage',
   indexedDB: '禁止直接访问 indexedDB',
@@ -64,9 +83,28 @@ const FORBIDDEN_MEMBER_PROPERTIES: Record<string, string> = {
   innerHTML: '禁止操作 innerHTML（防 XSS）',
   outerHTML: '禁止操作 outerHTML（防 XSS）',
   __proto__: '禁止操作原型链 __proto__',
+  prototype: '禁止操作原型链 prototype',
+  constructor: '禁止通过 constructor 链逃逸沙箱',
+  callee: '禁止访问 arguments.callee',
+  caller: '禁止访问函数 caller',
+  Reflect: '禁止访问 Reflect 元编程对象',
+  Proxy: '禁止访问 Proxy 元编程对象',
 };
 
-const SENSITIVE_RECEIVERS = new Set(['window', 'globalThis', 'self', 'document', 'navigator']);
+const ALWAYS_FORBIDDEN_MEMBER_PROPS = new Set([
+  'cookie',
+  'innerHTML',
+  'outerHTML',
+  '__proto__',
+  'prototype',
+  'constructor',
+  'callee',
+  'caller',
+]);
+
+const LOCATION_MEMBERS = new Set(['href', 'assign', 'replace', 'reload', 'origin', 'pathname', 'search', 'hash']);
+
+const SENSITIVE_RECEIVERS = new Set(['window', 'globalThis', 'self', 'document', 'navigator', 'top', 'parent']);
 
 function isLocalSchemaSpecifier(specifier: string): boolean {
   return specifier === './schema' || specifier === './schema.js' || specifier === './schema.ts';
@@ -127,10 +165,10 @@ function scanSourceFile(params: {
       return;
     }
 
-    if (!params.allowedImports.has(spec) && !isLocalSchemaSpecifier(spec)) {
+    if (!params.allowedImports.has(spec) && !isLocalSchemaSpecifier(spec) && !isAllowedBaseUiImport(spec)) {
       pushUnique(
         importErrors,
-        `${params.fileName}:${line} 禁止导入未在白名单内的模块 "${spec}"（允许：react, lucide-react, antd, motion/react, clsx, @brick/spec, ./schema）`,
+        `${params.fileName}:${line} 禁止导入未在白名单内的模块 "${spec}"（允许：react, lucide-react, @base-ui/react, class-variance-authority, tailwind-merge, motion/react, clsx, @brick/spec, ./schema）`,
       );
     }
   };
@@ -185,19 +223,42 @@ function scanSourceFile(params: {
       }
     }
 
-    // 5. Property access: window.top, document.cookie, globalThis.fetch, etc.
+    // 5. Property access: window.top, document.cookie, globalThis.fetch, obj.constructor, location.href, etc.
     if (ts.isPropertyAccessExpression(node)) {
       const propName = node.name.text;
-      if (propName in FORBIDDEN_MEMBER_PROPERTIES) {
-        const receiverText = node.expression.getText(sf);
+      const receiverText = node.expression.getText(sf);
+      if (receiverText === 'location' && LOCATION_MEMBERS.has(propName)) {
+        pushUnique(securityErrors, `${params.fileName}:${getLine(node)} 禁止访问或修改 location.${propName}`);
+      } else if (propName in FORBIDDEN_MEMBER_PROPERTIES) {
         const isSensitive =
-          SENSITIVE_RECEIVERS.has(receiverText) ||
-          propName === 'cookie' ||
-          propName === 'innerHTML' ||
-          propName === 'outerHTML' ||
-          propName === '__proto__';
+          SENSITIVE_RECEIVERS.has(receiverText) || ALWAYS_FORBIDDEN_MEMBER_PROPS.has(propName);
         if (isSensitive) {
           pushUnique(securityErrors, `${params.fileName}:${getLine(node)} ${FORBIDDEN_MEMBER_PROPERTIES[propName]}`);
+        }
+      }
+    }
+
+    // 5b. Object destructuring escape: const { fetch } = window; const { constructor } = obj;
+    if (ts.isObjectBindingPattern(node)) {
+      let initializerText = '';
+      if (ts.isVariableDeclaration(node.parent) && node.parent.initializer) {
+        initializerText = node.parent.initializer.getText(sf);
+      }
+      const fromSensitive = SENSITIVE_RECEIVERS.has(initializerText);
+      for (const el of node.elements) {
+        const keyNode = el.propertyName ?? el.name;
+        const propKey = ts.isIdentifier(keyNode)
+          ? keyNode.text
+          : getStringLiteralValue(keyNode) ?? '';
+        if (!propKey) continue;
+        if (
+          ALWAYS_FORBIDDEN_MEMBER_PROPS.has(propKey) ||
+          (fromSensitive && (propKey in FORBIDDEN_MEMBER_PROPERTIES || FORBIDDEN_IDENTIFIERS.has(propKey)))
+        ) {
+          pushUnique(
+            securityErrors,
+            `${params.fileName}:${getLine(el)} 禁止通过解构提取受限属性 "${propKey}"`,
+          );
         }
       }
     }
@@ -230,6 +291,8 @@ function scanSourceFile(params: {
         (ts.isPropertyAssignment(parent) && parent.name === node) ||
         (ts.isPropertySignature(parent) && parent.name === node) ||
         (ts.isImportSpecifier(parent) && parent.propertyName === node) ||
+        (ts.isBindingElement(parent) && parent.name === node) ||
+        (ts.isParameter(parent) && parent.name === node) ||
         ts.isTypeReferenceNode(parent);
       if (!isPropKey) {
         if (node.text === 'localStorage' || node.text === 'sessionStorage' || node.text === 'indexedDB') {
@@ -238,6 +301,18 @@ function scanSourceFile(params: {
           pushUnique(securityErrors, `${params.fileName}:${getLine(node)} 禁止访问 Node process 对象`);
         } else if (node.text === 'importScripts') {
           pushUnique(securityErrors, `${params.fileName}:${getLine(node)} 禁止调用 importScripts`);
+        } else if (
+          node.text === 'Reflect' ||
+          node.text === 'Proxy' ||
+          node.text === 'globalThis' ||
+          node.text === 'self' ||
+          node.text === 'top' ||
+          node.text === 'parent' ||
+          node.text === 'frames' ||
+          node.text === 'ActiveXObject' ||
+          node.text === 'WebAssembly'
+        ) {
+          pushUnique(securityErrors, `${params.fileName}:${getLine(node)} 禁止访问受限全局对象 ${node.text}`);
         }
       }
     }
@@ -284,7 +359,7 @@ function scanSourceFile(params: {
       if (node.text === 'visibilityClassName' || node.text === 'visibility') hasVisibilityRef = true;
     }
 
-    // 11. Exported PascalCase component names
+    // 11. Exported PascalCase component names (supports `export const Foo`, `export function Foo`, and `export { Foo }`)
     if (!params.isSchemaFile) {
       const modifiers = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined;
       const isExported = Boolean(modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword));
@@ -297,6 +372,17 @@ function scanSourceFile(params: {
           }
         } else if (ts.isFunctionDeclaration(node) && node.name && /^[A-Z][a-zA-Z0-9]{1,40}$/.test(node.name.text)) {
           exportedPascalNames.push(node.name.text);
+        }
+      } else if (
+        ts.isExportDeclaration(node) &&
+        !node.moduleSpecifier &&
+        node.exportClause &&
+        ts.isNamedExports(node.exportClause)
+      ) {
+        for (const el of node.exportClause.elements) {
+          if (/^[A-Z][a-zA-Z0-9]{1,40}$/.test(el.name.text)) {
+            exportedPascalNames.push(el.name.text);
+          }
         }
       }
     }
@@ -366,7 +452,7 @@ export function auditBrickSources(params: {
   const importErrors = [...schemaScan.importErrors, ...componentScan.importErrors];
   const securityErrors = [...schemaScan.securityErrors, ...componentScan.securityErrors];
 
-  const usesAntd = componentScan.imports.includes('antd');
+  const usesBaseUi = componentScan.imports.some((imp) => isAllowedBaseUiImport(imp));
   const usesMotion = componentScan.imports.includes('motion/react');
 
   return {
@@ -379,7 +465,7 @@ export function auditBrickSources(params: {
       schema: [...new Set(schemaScan.imports)],
       component: [...new Set(componentScan.imports)],
     },
-    usesAntd,
+    usesBaseUi,
     usesMotion,
     exportedComponentNames: componentScan.exportedPascalNames,
   };

@@ -1,14 +1,7 @@
-import vm from 'node:vm';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { build as esbuild } from 'esbuild';
-import { z } from 'zod';
-import * as brickSpec from '@brick/spec';
-import {
-  BrickCategorySchema,
-  brickToJsonSchema,
-  type BrickCatalogEntry,
-  type BrickMeta,
-  type FieldHint,
-} from '@brick/spec';
+import { BrickCategorySchema, type BrickMeta, type FieldHint } from '@brick/spec';
 
 export interface ExtractedSchemaResult {
   ok: boolean;
@@ -19,26 +12,223 @@ export interface ExtractedSchemaResult {
   errors: string[];
 }
 
-function isCatalogEntryCandidate(val: unknown): val is BrickCatalogEntry {
-  if (!val || typeof val !== 'object') return false;
-  const obj = val as Record<string, unknown>;
-  return (
-    typeof obj.meta === 'object' &&
-    obj.meta !== null &&
-    typeof (obj.meta as Record<string, unknown>).name === 'string' &&
-    obj.propsSchema instanceof z.ZodObject
-  );
-}
+const requireFromHere = createRequire(import.meta.url);
 
-function safeSchemaRequire(id: string) {
-  if (id === 'zod') return { z, default: z, ...z };
-  if (id === '@brick/spec') return brickSpec;
-  throw new Error(`schema.ts 沙箱拒绝加载外部模块: ${id}`);
+/**
+ * Isolated disposable child-process script:
+ * 1. Loads ONLY the resolved `zod` and `@brick/spec` modules.
+ * 2. Locks down `Module._load`, strips `process.env`, and blocks native/process escape hatches.
+ * 3. Evaluates compiled `schema.ts` inside a clean `vm.Context` without injecting host constructors.
+ * 4. Extracts and returns pure JSON `meta`, `propsJsonSchema`, `defaultProps`, and `fieldHints`.
+ */
+const ISOLATED_SCHEMA_RUNNER = `
+const fs = require('node:fs');
+const vm = require('node:vm');
+const Module = require('node:module');
+
+(async () => {
+  const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+  const zodMod = require(input.zodPath);
+  const specMod = await import(input.specUrl);
+  const z = zodMod.z || zodMod.default || zodMod;
+
+  // Lock down module loader and process surface before executing untrusted schema code
+  const origLoad = Module._load;
+  Module._load = function blockedLoad(request) {
+    throw new Error('Blocked module load inside isolated schema process: ' + request);
+  };
+  for (const k of Object.keys(process.env)) {
+    delete process.env[k];
+  }
+  try { Object.defineProperty(process, 'binding', { value: () => { throw new Error('blocked'); } }); } catch {}
+  try { Object.defineProperty(process, 'dlopen', { value: () => { throw new Error('blocked'); } }); } catch {}
+
+  const exportsObj = {};
+  const moduleObj = { exports: exportsObj };
+
+  const safeRequire = (id) => {
+    if (id === 'zod') return { z, default: z, ...z };
+    if (id === '@brick/spec') return specMod;
+    throw new Error('schema.ts 沙箱拒绝加载外部模块: ' + id);
+  };
+
+  // Do NOT inject host Object/Array/Function constructors — VM uses its own realm intrinsics
+  const sandbox = Object.create(null);
+  sandbox.exports = exportsObj;
+  sandbox.module = moduleObj;
+  sandbox.require = safeRequire;
+
+  const context = vm.createContext(sandbox, {
+    codeGeneration: { strings: false, wasm: false },
+  });
+
+  try {
+    const script = new vm.Script(input.compiledCode, { filename: 'brick-schema-sandbox.cjs' });
+    script.runInContext(context, { timeout: 1000 });
+  } catch (err) {
+    process.stdout.write(JSON.stringify({ ok: false, errors: ['schema.ts 沙箱求值失败：' + (err && err.message ? err.message : String(err))] }));
+    process.exit(0);
+  }
+
+  const modExports = moduleObj.exports || {};
+  let foundEntry = null;
+  let fallbackZodSchema = null;
+
+  for (const val of Object.values(modExports)) {
+    if (
+      val &&
+      typeof val === 'object' &&
+      val.meta &&
+      typeof val.meta === 'object' &&
+      typeof val.meta.name === 'string' &&
+      val.propsSchema &&
+      typeof val.propsSchema.parse === 'function' &&
+      val.propsSchema.shape &&
+      typeof val.propsSchema.shape === 'object'
+    ) {
+      foundEntry = val;
+      break;
+    }
+    if (val && typeof val === 'object' && typeof val.parse === 'function' && val.shape && !fallbackZodSchema) {
+      fallbackZodSchema = val;
+    }
+  }
+
+  if (!foundEntry) {
+    process.stdout.write(JSON.stringify({
+      ok: false,
+      errors: [
+        fallbackZodSchema
+          ? 'schema.ts 导出了 Zod Schema，但缺少标准的 BrickCatalogEntry 导出（需包含 meta、propsSchema、defaultProps）。'
+          : 'schema.ts 未导出有效的 BrickCatalogEntry（需包含 meta、propsSchema、defaultProps）。',
+      ],
+    }));
+    process.exit(0);
+  }
+
+  const errors = [];
+  const rawMeta = foundEntry.meta;
+  if (!/^[A-Z][a-zA-Z0-9]{2,40}$/.test(rawMeta.name || '')) {
+    errors.push('组件英文名 "' + rawMeta.name + '" 非法，必须为 3-41 位大驼峰格式（如 FlashSaleCard）。');
+  }
+  if (!rawMeta.label || String(rawMeta.label).trim().length === 0 || String(rawMeta.label).length > 24) {
+    errors.push('meta.label 必须为 1-24 字的中文/展示名称。');
+  }
+
+  const shapeKeys = Object.keys(foundEntry.propsSchema.shape || {});
+  for (const requiredBaseKey of ['visibility', 'buttonBgColor', 'buttonTextColor', 'numberColor']) {
+    if (!shapeKeys.includes(requiredBaseKey)) {
+      errors.push('propsSchema 缺少基础协议字段 "' + requiredBaseKey + '"，请确保使用 baseBrickPropsSchema.extend(...)。');
+    }
+  }
+
+  if (errors.length > 0) {
+    process.stdout.write(JSON.stringify({ ok: false, errors }));
+    process.exit(0);
+  }
+
+  let normalizedDefaults;
+  try {
+    normalizedDefaults = foundEntry.propsSchema.parse(foundEntry.defaultProps || {});
+  } catch (err) {
+    process.stdout.write(JSON.stringify({ ok: false, errors: ['defaultProps 未通过 propsSchema 校验：' + (err && err.message ? err.message : String(err))] }));
+    process.exit(0);
+  }
+
+  if (/<script|javascript:|onerror=/i.test(JSON.stringify(normalizedDefaults))) {
+    process.stdout.write(JSON.stringify({ ok: false, errors: ['defaultProps 中检测到疑似危险脚本或 XSS 字符串，已被拦截。'] }));
+    process.exit(0);
+  }
+
+  const propsJsonSchema = specMod.brickToJsonSchema({
+    meta: rawMeta,
+    propsSchema: foundEntry.propsSchema,
+    defaultProps: normalizedDefaults,
+    fieldHints: foundEntry.fieldHints,
+  });
+
+  // Suppress unused origLoad lint
+  void origLoad;
+  process.stdout.write(JSON.stringify({
+    ok: true,
+    rawMeta,
+    propsJsonSchema,
+    defaultProps: normalizedDefaults,
+    fieldHints: foundEntry.fieldHints || {},
+    errors: [],
+  }));
+})().catch((err) => {
+  process.stdout.write(JSON.stringify({ ok: false, errors: ['schema.ts 隔离进程执行异常：' + (err && err.message ? err.message : String(err))] }));
+  process.exit(0);
+});
+`;
+
+async function runIsolatedSchemaChild(payload: {
+  compiledCode: string;
+  zodPath: string;
+  specUrl: string;
+}): Promise<any> {
+  return await new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(process.execPath, ['--max-old-space-size=64', '-e', ISOLATED_SCHEMA_RUNNER], {
+      env: { NODE_NO_WARNINGS: '1' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        child.kill('SIGKILL');
+        rejectPromise(new Error('schema.ts 隔离求值超时 (2500ms)，已终止子进程'));
+      }
+    }, 2500);
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8');
+      if (stdout.length > 2 * 1024 * 1024 && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        child.kill('SIGKILL');
+        rejectPromise(new Error('schema.ts 隔离进程输出超出 2MB 限制'));
+      }
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8');
+    });
+
+    child.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        rejectPromise(err);
+      }
+    });
+
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (!stdout.trim()) {
+        rejectPromise(new Error(`schema.ts 隔离进程异常退出 (code=${code}): ${stderr.trim() || '无输出'}`));
+        return;
+      }
+      try {
+        resolvePromise(JSON.parse(stdout));
+      } catch {
+        rejectPromise(new Error(`schema.ts 隔离进程返回非法 JSON: ${stdout.slice(0, 200)}`));
+      }
+    });
+
+    child.stdin.end(JSON.stringify(payload));
+  });
 }
 
 /**
- * Compiles `schema.ts` with esbuild and evaluates it inside a locked-down Node `vm.Context`
- * (zero fs/net/process/timer access, 1000ms CPU timeout, strictly whitelisted `zod` & `@brick/spec`)
+ * Compiles `schema.ts` with esbuild and evaluates it inside an isolated disposable child process
+ * (empty env, 64MB heap cap, blocked Module._load, 2.5s kill timeout, locked-down VM context)
  * to extract the component's real `BrickMeta`, JSON Schema, `defaultProps`, and `fieldHints`.
  */
 export async function extractSchemaContract(schemaSource: string): Promise<ExtractedSchemaResult> {
@@ -72,126 +262,56 @@ export async function extractSchemaContract(schemaSource: string): Promise<Extra
     return { ok: false, errors };
   }
 
-  const exportsObj: Record<string, unknown> = {};
-  const moduleObj = { exports: exportsObj };
+  const specPath = requireFromHere.resolve('@brick/spec');
+  const requireFromSpec = createRequire(specPath);
+  const zodPath = requireFromSpec.resolve('zod');
+  const specUrl = new URL(`file://${specPath}`).href;
 
-  const sandbox = Object.create(null);
-  sandbox.exports = exportsObj;
-  sandbox.module = moduleObj;
-  sandbox.require = safeSchemaRequire;
-  sandbox.Object = Object;
-  sandbox.Array = Array;
-  sandbox.String = String;
-  sandbox.Number = Number;
-  sandbox.Boolean = Boolean;
-  sandbox.RegExp = RegExp;
-  sandbox.Date = Date;
-  sandbox.Math = Math;
-  sandbox.JSON = JSON;
-  sandbox.Map = Map;
-  sandbox.Set = Set;
-  sandbox.Error = Error;
-  sandbox.TypeError = TypeError;
-
-  const context = vm.createContext(sandbox, {
-    codeGeneration: { strings: false, wasm: false },
-  });
-
+  let childRes: any;
   try {
-    const script = new vm.Script(compiledCode, { filename: 'brick-schema-sandbox.cjs' });
-    script.runInContext(context, { timeout: 1000 });
+    childRes = await runIsolatedSchemaChild({ compiledCode, zodPath, specUrl });
   } catch (err: any) {
-    errors.push(`schema.ts 沙箱求值失败：${err?.message || String(err)}`);
+    errors.push(err?.message || String(err));
     return { ok: false, errors };
   }
 
-  const modExports = moduleObj.exports as Record<string, unknown>;
-  let foundEntry: BrickCatalogEntry | null = null;
-  let fallbackZodSchema: z.ZodObject<any> | null = null;
-
-  for (const val of Object.values(modExports)) {
-    if (isCatalogEntryCandidate(val)) {
-      foundEntry = val;
-      break;
-    }
-    if (val instanceof z.ZodObject && !fallbackZodSchema) {
-      fallbackZodSchema = val;
-    }
+  if (!childRes?.ok) {
+    return {
+      ok: false,
+      errors: Array.isArray(childRes?.errors) && childRes.errors.length > 0 ? childRes.errors : ['schema.ts 求值失败'],
+    };
   }
 
-  if (!foundEntry) {
-    errors.push(
-      fallbackZodSchema
-        ? 'schema.ts 导出了 Zod Schema，但缺少标准的 BrickCatalogEntry 导出（需包含 meta、propsSchema、defaultProps）。'
-        : 'schema.ts 未导出有效的 BrickCatalogEntry（需包含 meta、propsSchema、defaultProps）。',
-    );
-    return { ok: false, errors };
-  }
-
-  const rawMeta = foundEntry.meta;
-  if (!/^[A-Z][a-zA-Z0-9]{2,40}$/.test(rawMeta.name ?? '')) {
-    errors.push(`组件英文名 "${rawMeta.name}" 非法，必须为 3-41 位大驼峰格式（如 FlashSaleCard）。`);
-  }
-  if (!rawMeta.label || rawMeta.label.trim().length === 0 || rawMeta.label.length > 24) {
-    errors.push('meta.label 必须为 1-24 字的中文/展示名称。');
-  }
+  const rawMeta = childRes.rawMeta as Record<string, any>;
   const catCheck = BrickCategorySchema.safeParse(rawMeta.category ?? 'info');
   if (!catCheck.success) {
-    errors.push(`meta.category "${String(rawMeta.category)}" 不在合法枚举范围内。`);
-  }
-
-  const shapeKeys = Object.keys(foundEntry.propsSchema.shape ?? {});
-  for (const requiredBaseKey of ['visibility', 'buttonBgColor', 'buttonTextColor', 'numberColor']) {
-    if (!shapeKeys.includes(requiredBaseKey)) {
-      errors.push(`propsSchema 缺少基础协议字段 "${requiredBaseKey}"，请确保使用 baseBrickPropsSchema.extend(...)。`);
-    }
-  }
-
-  if (errors.length > 0) {
-    return { ok: false, errors };
-  }
-
-  let normalizedDefaults: Record<string, unknown>;
-  try {
-    normalizedDefaults = foundEntry.propsSchema.parse(foundEntry.defaultProps ?? {}) as Record<string, unknown>;
-  } catch (err: any) {
-    errors.push(`defaultProps 未通过 propsSchema 校验：${err?.message || String(err)}`);
-    return { ok: false, errors };
-  }
-
-  if (/<script|javascript:|onerror=/i.test(JSON.stringify(normalizedDefaults))) {
-    errors.push('defaultProps 中检测到疑似危险脚本或 XSS 字符串，已被拦截。');
-    return { ok: false, errors };
+    return {
+      ok: false,
+      errors: [`meta.category "${String(rawMeta.category)}" 不在合法枚举范围内。`],
+    };
   }
 
   const meta: BrickMeta = {
-    name: rawMeta.name,
-    label: rawMeta.label.trim(),
-    category: catCheck.data!,
-    description: (rawMeta.description || `${rawMeta.label} 自定义营销组件`).slice(0, 160),
+    name: String(rawMeta.name),
+    label: String(rawMeta.label).trim(),
+    category: catCheck.data,
+    description: String(rawMeta.description || `${rawMeta.label} 自定义营销组件`).slice(0, 160),
     tags: Array.isArray(rawMeta.tags) ? rawMeta.tags.map(String).slice(0, 8) : [],
     supportedViewports:
       Array.isArray(rawMeta.supportedViewports) && rawMeta.supportedViewports.length > 0
-        ? rawMeta.supportedViewports.filter((v): v is 'h5' | 'pc' => v === 'h5' || v === 'pc')
+        ? rawMeta.supportedViewports.filter((v: unknown): v is 'h5' | 'pc' => v === 'h5' || v === 'pc')
         : ['h5', 'pc'],
     maxPerPage: typeof rawMeta.maxPerPage === 'number' ? rawMeta.maxPerPage : undefined,
     mustBeLast: Boolean(rawMeta.mustBeLast),
     isConversionBlock: Boolean(rawMeta.isConversionBlock),
   };
 
-  const propsJsonSchema = brickToJsonSchema({
-    meta,
-    propsSchema: foundEntry.propsSchema,
-    defaultProps: normalizedDefaults,
-    fieldHints: foundEntry.fieldHints,
-  });
-
   return {
     ok: true,
     meta,
-    propsJsonSchema,
-    defaultProps: normalizedDefaults,
-    fieldHints: foundEntry.fieldHints ?? {},
+    propsJsonSchema: childRes.propsJsonSchema,
+    defaultProps: childRes.defaultProps,
+    fieldHints: childRes.fieldHints ?? {},
     errors: [],
   };
 }

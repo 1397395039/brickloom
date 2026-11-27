@@ -100,7 +100,7 @@ describe('@brick/compiler Phase 2 pipeline', () => {
     expect(res.styleCss).toContain('emerald');
     expect(res.styleCss).toContain('container-type');
     expect(res.integritySha256).toMatch(/^[a-f0-9]{64}$/);
-    expect(res.usesAntd).toBe(false);
+    expect(res.usesBaseUi).toBe(false);
     expect(res.usesMotion).toBe(false);
 
     // Verify compiled propsJsonSchema reconstructs Puck Inspector fields (including colors & API binding)
@@ -125,7 +125,7 @@ describe('@brick/compiler Phase 2 pipeline', () => {
         styleUrl: '/style.css',
         integritySha256: res.integritySha256!,
         bundleSizeBytes: res.bundleSizeBytes,
-        usesAntd: false,
+        usesBaseUi: false,
         usesMotion: false,
         propsJsonSchema: res.propsJsonSchema,
         fieldHints: res.fieldHints,
@@ -189,10 +189,143 @@ export const DemoFlashWidget: React.FC<any> = ({ visibility, headline }) => {
     expect(res.diagnostics.oxlintPassed).toBe(false);
   });
 
-  it('builds the isolated sandbox core vendor runtime cleanly', async () => {
+  it('builds the isolated sandbox core and Base UI vendor runtimes cleanly', async () => {
     const coreJs = await getSandboxRuntimeBundle({ chunk: 'core', workspaceRoot: WORKSPACE_ROOT });
     expect(coreJs.length).toBeGreaterThan(20_000);
     expect(coreJs).toContain('__BRICK_SANDBOX_BOOT__');
     expect(coreJs).toContain('__BRICK_DEPS__');
+
+    const baseUiJs = await getSandboxRuntimeBundle({ chunk: 'base-ui', workspaceRoot: WORKSPACE_ROOT });
+    expect(baseUiJs.length).toBeGreaterThan(20_000);
+    expect(baseUiJs).toContain('@base-ui/react');
+    expect(baseUiJs).toContain('__BRICK_DEPS__');
   });
+
+  it('compiles a Shadcn + Base UI component and flags usesBaseUi for lazy runtime injection', async () => {
+    const baseUiComp = `import React from 'react';
+import { Dialog } from '@base-ui/react/dialog';
+import { cva } from 'class-variance-authority';
+import { twMerge } from 'tailwind-merge';
+import { resolveBrickColors, visibilityClassName } from '@brick/spec';
+import type { DemoWidgetProps } from './schema.js';
+
+const ctaVariants = cva('inline-flex items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold', {
+  variants: {
+    size: {
+      md: 'h-10',
+    },
+  },
+  defaultVariants: {
+    size: 'md',
+  },
+});
+
+export const DemoFlashWidget: React.FC<DemoWidgetProps> = ({
+  visibility,
+  buttonBgColor,
+  buttonTextColor,
+  numberColor,
+  headline,
+  price,
+  ctaText,
+}) => {
+  const colors = resolveBrickColors({ buttonBgColor, buttonTextColor, numberColor });
+  return (
+    <section
+      className={twMerge(visibilityClassName(visibility), '@container py-10')}
+      style={{ backgroundColor: 'var(--brick-surface)', color: 'var(--brick-text)' }}
+    >
+      <div className="mx-auto max-w-4xl px-5">
+        <h2 className="text-2xl font-bold">{headline}</h2>
+        <div className="mt-2 text-3xl font-extrabold" style={{ color: colors.numberColor }}>
+          {price}
+        </div>
+        <Dialog.Root>
+          <Dialog.Trigger
+            className={ctaVariants({ size: 'md' })}
+            style={{ backgroundColor: colors.buttonBg, color: colors.buttonText }}
+          >
+            {ctaText}
+          </Dialog.Trigger>
+          <Dialog.Portal>
+            <Dialog.Backdrop className="fixed inset-0 bg-black/50" />
+            <Dialog.Popup className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-xl p-6">
+              <Dialog.Title>{headline}</Dialog.Title>
+              <Dialog.Close>关闭</Dialog.Close>
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
+      </div>
+    </section>
+  );
+};
+`;
+
+    const res = await compileBrickComponent({
+      schemaSource: VALID_SCHEMA,
+      componentSource: baseUiComp,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.usesBaseUi).toBe(true);
+    expect(res.bundleSha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(res.bundleCode).toContain('"@base-ui/react"');
+    expect(res.bundleCode).toContain('"class-variance-authority"');
+    expect(res.bundleCode).toContain('"tailwind-merge"');
+  }, 20_000);
+
+  it('blocks destructuring escape, Reflect, constructor chain, location redirects, and supports named export { Name }', () => {
+    const escapeComp = `import React from 'react';
+import { visibilityClassName } from '@brick/spec';
+
+const DemoFlashWidget: React.FC<any> = ({ visibility }) => {
+  const { fetch: steal } = window;
+  const ctor = ({}).constructor;
+  const r = Reflect.get(window, 'eval');
+  location.href = 'https://evil.test';
+  void steal;
+  void ctor;
+  void r;
+  return <div className={visibilityClassName(visibility)} style={{ color: 'var(--brick-text)' }} />;
+};
+
+export { DemoFlashWidget };
+`;
+    const audit = auditBrickSources({
+      schemaSource: VALID_SCHEMA,
+      componentSource: escapeComp,
+    });
+    expect(audit.passed).toBe(false);
+    expect(audit.exportedComponentNames).toContain('DemoFlashWidget');
+    expect(audit.securityErrors.some((e) => e.includes('解构'))).toBe(true);
+    expect(audit.securityErrors.some((e) => e.includes('constructor'))).toBe(true);
+    expect(audit.securityErrors.some((e) => e.includes('Reflect'))).toBe(true);
+    expect(audit.securityErrors.some((e) => e.includes('location.href'))).toBe(true);
+  });
+
+  it('catches TypeScript semantic errors before bundling', async () => {
+    const badTsComp = `import React from 'react';
+import { visibilityClassName } from '@brick/spec';
+import type { DemoWidgetProps } from './schema.js';
+
+export const DemoFlashWidget: React.FC<DemoWidgetProps> = ({ visibility }) => {
+  return (
+    <section
+      className={visibilityClassName(visibility)}
+      style={{ backgroundColor: 'var(--brick-surface)', color: 'var(--brick-text)' }}
+    >
+      {nonExistentVariableName}
+    </section>
+  );
+};
+`;
+    const res = await compileBrickComponent({
+      schemaSource: VALID_SCHEMA,
+      componentSource: badTsComp,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.diagnostics.typecheckErrors.length).toBeGreaterThan(0);
+  }, 20_000);
 });

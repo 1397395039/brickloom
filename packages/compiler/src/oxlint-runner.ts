@@ -42,9 +42,15 @@ export async function runOxlintCheck(params: {
       };
     } catch (err: any) {
       if (err?.code === 'ENOENT') {
+        if (process.env.BRICK_ALLOW_SKIP_OXLINT === '1') {
+          return {
+            passed: true,
+            output: 'Oxlint binary not found; skipped via BRICK_ALLOW_SKIP_OXLINT=1.',
+          };
+        }
         return {
-          passed: true,
-          output: 'Oxlint binary not found in workspace; skipped CLI lint step.',
+          passed: false,
+          output: `未找到工作区 Oxlint 可执行文件 (${oxlintBin})，为防止安全门禁绕过已阻断编译。`,
         };
       }
       return {
