@@ -1,5 +1,8 @@
-import { streamText, tool } from 'ai';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { generateObject, streamText, tool } from 'ai';
 import { z } from 'zod';
+import { compileBrickComponent } from '@brick/compiler';
 import {
   BrickApiBindingSchema,
   brickToJsonSchema,
@@ -20,9 +23,11 @@ import {
 } from '@brick/spec';
 import { resolveModel } from '../llm/gateway.js';
 import { fetchAndValidateGoogleEndpoint } from '../routes/google-api.js';
-import { getMergedCatalog, saveCustomBrick } from '../store/custom-bricks.js';
+import { getMergedCatalog, publishCodeBrickVersion, saveCustomBrick } from '../store/custom-bricks.js';
 import { runBuildPagePipeline } from './build-page.js';
 import { designCustomBrickWithAgent } from './design-brick.js';
+
+const PATCH_WORKSPACE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 
 /**
  * Full-Page Autonomous Orchestration Agent:
@@ -92,28 +97,7 @@ export async function runPatchPageAgent(
     ? `\n当前页面 API 数据源已启用：${activeDataSource.method} ${activeDataSource.endpoint}（字段绑定 ${activeDataSource.fieldBindings.length} 条，本地规则 ${activeDataSource.localRules.length} 条，允许接口下发规则=${String(activeDataSource.allowRemoteRules)}）`
     : '\n当前页面尚未开启 API 数据源（内置可体验的 Google 协议示例接口：/api/mock/google-campaign?scenario=flash-sale | vip-launch | sold-out）。';
 
-  const result = streamText({
-    model: resolved.model,
-    abortSignal: signal,
-    maxSteps: 10,
-    temperature: 0.35,
-    system: `你是 Brick Studio 全页自主搭建与编排 Agent。你拥有操作【整个页面】的完整权限，包括：
-- 整页重搭（rebuild_entire_page）、增删改排任意积木（insert_block / replace_block / update_block_props / move_block / reorder_blocks / remove_block）；
-- 查看任意区块当前属性（inspect_page_blocks）、查询物料规范（search_available_bricks / get_brick_schema）；
-- 全页或单块精准调整按钮颜色与数字颜色（batch_update_colors 或 update_block_props 中的 buttonBgColor / buttonTextColor / numberColor）；
-- 修改页面标题/分享摘要（update_page_meta）与品牌主题风格（update_brand_theme）；
-- 按内部 Brick 规范定制并持久化全新自定义组件并直接插入画布（design_and_insert_custom_brick）；
-- 探测并配置页面级 Google JSON Style Guide API 数据源（inspect_google_api / configure_page_api），或将任意单个组件直接关联到页面主 API / 组件专属 Google 协议接口（bind_component_api，支持数组列表如 products/coupons/items 映射、显隐条件与点击交互）。
-
-执行规范：
-1. 若用户希望从头搭建/彻底重构整页，调用 rebuild_entire_page。
-2. 若用户要求修改全页所有按钮颜色或数字/价格颜色，优先调用 batch_update_colors（target="*"）。
-3. 若用户要求给【某个具体组件】关联 API 数据（例如给优惠券栏或商品橱窗绑定独立接口或关联页面主 API 的某些字段/列表），优先调用 bind_component_api 直接把 apiBinding 写入该组件属性！内建组件示例接口为 /api/mock/google-brick?brick=<组件名>。
-4. 若用户要求接入【全页级】API 数据，先调用 inspect_google_api 查看返回的 Google 规范字段与规则，再调用 configure_page_api 完成绑定并启用。
-4. 若用户需要现有积木库中没有的独特组件，调用 design_and_insert_custom_brick 直接生成、校验保存并插入页面。
-5. 图片字段严禁编造外部 http/https 链接，只允许用户提供的 asset:// 或内置 art:// 令牌。
-6. 工具执行完毕后，用 1-3 句清晰自然的中文向用户汇报已完成的整页改动。`,
-    prompt: `当前页面标题：${req.pageTitle}
+  const currentTurnPrompt = `当前页面标题：${req.pageTitle}
 当前页面描述：${req.pageDescription || '未填写'}
 当前视口：${req.activeViewport}
 当前品牌主题：brandName="${req.brandTheme.brandName}", preset="${req.brandTheme.preset}", seedHex="${req.brandTheme.seedHex}", mode="${req.brandTheme.mode}"${apiContext}
@@ -131,7 +115,41 @@ ${
     : ''
 }
 
-用户指令：${req.prompt}`,
+用户指令：${req.prompt}`;
+
+  // Convert prior turns into bounded CoreMessage[] so multi-turn follow-ups preserve full memory
+  const historyMessages: Array<{ role: 'user' | 'assistant'; content: string }> = (
+    req.conversationHistory ?? []
+  )
+    .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim().length > 0)
+    .slice(-10)
+    .map((m) => ({
+      role: m.role,
+      content: m.content.trim().slice(0, 1000),
+    }));
+
+  const result = streamText({
+    model: resolved.model,
+    abortSignal: signal,
+    maxSteps: 10,
+    temperature: 0.35,
+    system: `你是 Brick Studio 全页自主搭建与编排 Agent。你拥有操作【整个页面】的完整权限，包括：
+- 整页重搭（rebuild_entire_page）、增删改排任意积木（insert_block / replace_block / update_block_props / move_block / reorder_blocks / remove_block）；
+- 查看任意区块当前属性（inspect_page_blocks）、查询物料规范（search_available_bricks / get_brick_schema）；
+- 全页或单块精准调整按钮颜色与数字颜色（batch_update_colors 或 update_block_props 中的 buttonBgColor / buttonTextColor / numberColor）；
+- 修改页面标题/分享摘要（update_page_meta）与品牌主题风格（update_brand_theme）；
+- 按内部 Brick 规范定制声明式自定义组件（design_and_insert_custom_brick），或编写并编译真实 React/TSX + Shadcn/Base UI 源码型互动组件（author_code_brick）；
+- 探测并配置页面级 Google JSON Style Guide API 数据源（inspect_google_api / configure_page_api），或将任意单个组件直接关联到页面主 API / 组件专属 Google 协议接口（bind_component_api，支持数组列表如 products/coupons/items 映射、显隐条件与点击交互）。
+
+执行规范：
+1. 若用户希望从头搭建/彻底重构整页，调用 rebuild_entire_page。
+2. 若用户要求修改全页所有按钮颜色或数字/价格颜色，优先调用 batch_update_colors（target="*"）。
+3. 若用户要求给【某个具体组件】关联 API 数据（例如给优惠券栏或商品橱窗绑定独立接口或关联页面主 API 的某些字段/列表），优先调用 bind_component_api 直接把 apiBinding 写入该组件属性！内建组件示例接口为 /api/mock/google-brick?brick=<组件名>。
+4. 若用户要求接入【全页级】API 数据，先调用 inspect_google_api 查看返回的 Google 规范字段与规则，再调用 configure_page_api 完成绑定并启用。
+5. 若用户需要简单版式定制组件，调用 design_and_insert_custom_brick；若明确需要复杂交互逻辑/弹窗/抽奖/标签切换等源码组件，调用 author_code_brick（支持自动编译诊断修复）。
+6. 图片字段严禁编造外部 http/https 链接，只允许用户提供的 asset:// 或内置 art:// 令牌。
+7. 工具执行完毕后，用 1-3 句清晰自然的中文向用户汇报已完成的整页改动。`,
+    messages: [...historyMessages, { role: 'user', content: currentTurnPrompt }],
     tools: {
       inspect_page_blocks: tool({
         description: '读取整页或指定 blockId 的当前完整属性（含文案、按钮色、数字色、链接）',
@@ -824,6 +842,130 @@ ${
               status: 'error',
             });
             return { ok: false, error: err?.message || '定制组件失败' };
+          }
+        },
+      }),
+      author_code_brick: tool({
+        description:
+          '生成真实 React 19 / TSX + Tailwind v4 + Base UI 源码型自定义互动组件，经 @brick/compiler 4阶段安全审计与编译（含最多2轮诊断自愈）后发布并插入画布',
+        parameters: z.object({
+          name: z.string().regex(/^[A-Z][a-zA-Z0-9]{2,36}$/).describe('大驼峰英文组件名，如 FlashLotteryCard'),
+          label: z.string().min(1).max(20).describe('组件中文展示名'),
+          prompt: z.string().min(6).describe('详细描述组件交互、数据结构与视觉要求'),
+          insertIndex: z.number().int().min(0).default(1).describe('插入页面的索引位置'),
+        }),
+        execute: async ({ name, label, prompt, insertIndex }) => {
+          const id = nextToolId();
+          emit({
+            type: 'tool_call',
+            id,
+            tool: 'author_code_brick',
+            summary: `编写并编译源码组件「${label}」(${name})…`,
+            status: 'running',
+          });
+          try {
+            const codeGenSchema = z.object({
+              schemaSource: z.string().min(40).describe('完整 schema.ts 源码'),
+              componentSource: z.string().min(60).describe('完整 index.tsx 源码'),
+            });
+            let lastDiag = '';
+            let compiled: Awaited<ReturnType<typeof compileBrickComponent>> | null = null;
+            let finalSchemaSrc = '';
+            let finalCompSrc = '';
+
+            for (let attempt = 0; attempt < 3; attempt++) {
+              const gen = await generateObject({
+                model: resolved.model,
+                schema: codeGenSchema,
+                abortSignal: signal,
+                temperature: attempt === 0 ? 0.35 : 0.15,
+                system: `你是顶尖 React 19 + TypeScript + Tailwind CSS v4 + Base UI (@base-ui/react) 组件架构师。
+请严格生成两份合规源码：
+1. schema.ts：仅导入 zod 与 @brick/spec；基于 baseBrickPropsSchema.extend(...)；导出具名 BrickCatalogEntry（meta.name 必须等于 "${name}"，meta.label 为 "${label}"）。
+2. index.tsx：仅允许导入 react / lucide-react / @base-ui/react(含子路径如 @base-ui/react/dialog) / class-variance-authority / tailwind-merge / clsx / @brick/spec / ./schema.js；导出具名组件 export const ${name}；根节点使用 visibilityClassName(visibility)；消费 var(--brick-surface)、var(--brick-text)、var(--brick-primary) 等主题变量并调用 resolveBrickColors；禁止 fetch / eval / localStorage / document.cookie / dangerouslySetInnerHTML。`,
+                prompt: `需求：${prompt}${lastDiag ? `\n\n上一次编译未通过，请严格修复以下全部诊断问题：\n${lastDiag}` : ''}`,
+              });
+              finalSchemaSrc = gen.object.schemaSource;
+              finalCompSrc = gen.object.componentSource;
+              compiled = await compileBrickComponent({
+                schemaSource: finalSchemaSrc,
+                componentSource: finalCompSrc,
+                workspaceRoot: PATCH_WORKSPACE_ROOT,
+              });
+              if (compiled.ok) break;
+              lastDiag = [
+                ...compiled.diagnostics.importErrors,
+                ...compiled.diagnostics.securityErrors,
+                ...compiled.diagnostics.contractErrors,
+                ...compiled.diagnostics.typecheckErrors,
+                ...compiled.diagnostics.schemaErrors,
+                ...compiled.diagnostics.buildErrors,
+                compiled.diagnostics.oxlintPassed ? '' : compiled.diagnostics.oxlintOutput,
+              ]
+                .filter(Boolean)
+                .join('\n');
+            }
+
+            if (!compiled || !compiled.ok) {
+              emit({
+                type: 'tool_call',
+                id,
+                tool: 'author_code_brick',
+                summary: `源码组件编译未通过：${lastDiag.slice(0, 120)}`,
+                status: 'error',
+              });
+              return { ok: false, error: lastDiag || '源码组件编译校验未通过' };
+            }
+
+            const published = await publishCodeBrickVersion({
+              compileResult: compiled,
+              schemaSource: finalSchemaSrc,
+              componentSource: finalCompSrc,
+              changelog: `AI Agent 对话自动生成 (${label})`,
+              sourceOrigin: 'ai',
+            });
+            const refreshed = await getMergedCatalog();
+            const entry = refreshed.map.get(published.saved.name);
+            if (entry) {
+              catalogMap.set(published.saved.name, entry);
+              catalogEntries.push(entry);
+            }
+
+            const newBlock: BrickNode = {
+              id: `${published.saved.name.toLowerCase()}-${Date.now()}`,
+              type: published.saved.name,
+              props: published.saved.defaultProps as Record<string, unknown>,
+            };
+            blockMap.set(newBlock.id, newBlock);
+            appliedOps += 1;
+
+            emit({ type: 'custom_brick_created', spec: published.saved });
+            emit({
+              type: 'canvas_patch',
+              action: { kind: 'insert_block', index: insertIndex, block: newBlock },
+            });
+            emit({
+              type: 'tool_call',
+              id,
+              tool: 'author_code_brick',
+              summary: `已编译发布源码组件「${published.saved.label}」v${published.version} 并插入第 ${insertIndex + 1} 位`,
+              status: 'done',
+            });
+            return {
+              ok: true,
+              name: published.saved.name,
+              version: published.version,
+              blockId: newBlock.id,
+            };
+          } catch (err: any) {
+            emit({
+              type: 'tool_call',
+              id,
+              tool: 'author_code_brick',
+              summary: `源码组件生成失败：${err?.message || '异常'}`,
+              status: 'error',
+            });
+            return { ok: false, error: err?.message || '源码组件生成失败' };
           }
         },
       }),

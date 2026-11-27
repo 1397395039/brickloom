@@ -205,6 +205,15 @@ export async function runBuildPagePipeline(
       ? `\n【重要】用户已在工作流中明确选定以下积木清单与顺序，请严格按此列表输出 blocks，不要增删改名：${req.lockedBrickTypes.join(' -> ')}`
       : '';
 
+  const recentHistory = (req.conversationHistory ?? [])
+    .filter((m) => m.content.trim().length > 0)
+    .slice(-8)
+    .map((m) => `${m.role === 'user' ? '用户' : '助手'}：${m.content.slice(0, 400)}`)
+    .join('\n');
+  const historyHint = recentHistory
+    ? `\n历史对话上下文（请延续前期讨论的风格、目标与细节偏好）：\n${recentHistory}\n`
+    : '';
+
   const outlineRes = await generateObject({
     model: resolved.model,
     schema: campaignOutlineSchema,
@@ -218,7 +227,7 @@ ${brickListText}
 1. HeroPromo 最多 1 个；游戏、电竞、科技类活动优先选 tech-noir。
 2. 如需 StickyBottomCta 必须放在最后。
 3. 文案贴近真实商业语境，避免空洞套话和“·”中点堆砌。${lockedHint}`,
-    prompt: `用户需求：${req.prompt}
+    prompt: `${historyHint}用户需求：${req.prompt}
 ${req.campaignGoal ? `核心转化目标：${req.campaignGoal}` : ''}
 当前品牌名：${req.brandTheme.brandName}
 当前已选预设风格：${req.brandTheme.preset}
@@ -301,16 +310,38 @@ ${linksHint}
     req.merchantLinks.find((l) => l.kind === 'buy')?.url ||
     req.merchantLinks.find((l) => l.kind === 'landing')?.url;
 
-  for (let idx = 0; idx < orderedBlocks.length; idx++) {
-    if (signal.aborted) break;
+  const blockModel = resolveModel('patcher') ?? resolved;
+  const CONCURRENCY = 3;
+  const completedSlots: Array<{ block: BrickNode; usedFallback: boolean; label: string; typeName: string } | undefined> =
+    Array.from({ length: orderedBlocks.length });
+  let nextEmitIdx = 0;
+  let nextWorkIdx = 0;
+
+  const flushReadyOrderedBlocks = () => {
+    while (nextEmitIdx < orderedBlocks.length && completedSlots[nextEmitIdx]) {
+      const doneItem = completedSlots[nextEmitIdx]!;
+      emit({ type: 'block_append', block: doneItem.block });
+      emit({
+        type: 'block_progress',
+        index: nextEmitIdx,
+        typeName: doneItem.typeName,
+        label: doneItem.label,
+        status: doneItem.usedFallback ? 'fallback' : 'done',
+      });
+      nextEmitIdx += 1;
+    }
+  };
+
+  const generateSingleBlock = async (idx: number) => {
+    if (signal.aborted) return;
     const step = orderedBlocks[idx]!;
     const entry = catalogMap.get(step.type);
-    if (!entry) continue;
+    if (!entry) return;
 
     emit({
       type: 'stage',
       stage: 'generating',
-      message: `正在生成第 ${idx + 1}/${orderedBlocks.length} 块：${entry.meta.label}`,
+      message: `正在并发装配积木（${Math.min(idx + 1, orderedBlocks.length)}/${orderedBlocks.length}）：${entry.meta.label}`,
     });
     emit({
       type: 'block_progress',
@@ -330,9 +361,10 @@ ${linksHint}
         const blockPrompt = `活动标题：${outline.title}
 品牌/主题名：${mergedTheme.brandName}
 用户原始需求：${req.prompt}
-${req.campaignGoal ? `转化目标：${req.campaignGoal}` : ''}
+${historyHint}${req.campaignGoal ? `转化目标：${req.campaignGoal}` : ''}
 当前积木：${entry.meta.name}（${entry.meta.label}）
 该积木策划目标：${step.goal}
+目标视口：${req.activeViewport}
 ${assetHint}
 ${linksHint}
 要求：
@@ -343,7 +375,7 @@ ${webhookLink && entry.meta.name === 'LeadForm' ? `- webhookUrl 必须填写：$
 ${lastError ? `\n上次校验未通过，请严格修正：\n${lastError}` : ''}`;
 
         const blockRes = await generateObject({
-          model: resolved.model,
+          model: blockModel.model,
           schema: entry.propsSchema,
           abortSignal: signal,
           temperature: attempt === 0 ? 0.65 : 0.25,
@@ -355,7 +387,6 @@ ${lastError ? `\n上次校验未通过，请严格修正：\n${lastError}` : ''}
         outputTokens += blockRes.usage.completionTokens || 0;
 
         const rawProps = blockRes.object as Record<string, unknown>;
-        // Preserve custom brick's own uploaded image if model returned an art:// placeholder
         if (
           entry.meta.name.startsWith('Custom') &&
           typeof (entry.defaultProps as any)?.imageUrl === 'string' &&
@@ -396,7 +427,7 @@ ${lastError ? `\n上次校验未通过，请严格修正：\n${lastError}` : ''}
       }
     }
 
-    if (signal.aborted) break;
+    if (signal.aborted) return;
 
     if (!finalBlock) {
       usedFallback = true;
@@ -407,14 +438,28 @@ ${lastError ? `\n上次校验未通过，请严格修正：\n${lastError}` : ''}
       };
     }
 
-    emit({ type: 'block_append', block: finalBlock });
-    emit({
-      type: 'block_progress',
-      index: idx,
-      typeName: entry.meta.name,
+    completedSlots[idx] = {
+      block: finalBlock,
+      usedFallback,
       label: entry.meta.label,
-      status: usedFallback ? 'fallback' : 'done',
-    });
+      typeName: entry.meta.name,
+    };
+    flushReadyOrderedBlocks();
+  };
+
+  const workerCount = Math.min(CONCURRENCY, orderedBlocks.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (!signal.aborted) {
+        const myIdx = nextWorkIdx;
+        if (myIdx >= orderedBlocks.length) break;
+        nextWorkIdx += 1;
+        await generateSingleBlock(myIdx);
+      }
+    }),
+  );
+  if (!signal.aborted) {
+    flushReadyOrderedBlocks();
   }
 
   if (!signal.aborted) {

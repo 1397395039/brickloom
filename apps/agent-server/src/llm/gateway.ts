@@ -10,30 +10,61 @@ export interface ResolvedModel {
   model: LanguageModelV1;
 }
 
+function pickSlotModel(provider: 'deepseek' | 'openai-compatible', slot: ModelSlot): string {
+  const genericSlot =
+    slot === 'planner'
+      ? process.env.BRICK_PLANNER_MODEL?.trim()
+      : process.env.BRICK_PATCHER_MODEL?.trim();
+
+  if (provider === 'deepseek') {
+    const providerSlot =
+      slot === 'planner'
+        ? process.env.DEEPSEEK_PLANNER_MODEL?.trim()
+        : process.env.DEEPSEEK_PATCHER_MODEL?.trim();
+    return providerSlot || genericSlot || process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-chat';
+  }
+
+  const providerSlot =
+    slot === 'planner'
+      ? process.env.OPENAI_PLANNER_MODEL?.trim()
+      : process.env.OPENAI_PATCHER_MODEL?.trim();
+  return providerSlot || genericSlot || process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
+}
+
 export function getGatewayStatus() {
   const hasDeepSeek = Boolean(process.env.DEEPSEEK_API_KEY?.trim());
   const hasOpenAi = Boolean(process.env.OPENAI_API_KEY?.trim());
-  const defaultModel = process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-chat';
+
+  const dsPlanner = pickSlotModel('deepseek', 'planner');
+  const dsPatcher = pickSlotModel('deepseek', 'patcher');
+  const oaiPlanner = pickSlotModel('openai-compatible', 'planner');
+  const oaiPatcher = pickSlotModel('openai-compatible', 'patcher');
+
+  const activeProvider = hasDeepSeek ? 'deepseek' : hasOpenAi ? 'openai-compatible' : 'mock';
+  const plannerModel = hasDeepSeek ? dsPlanner : oaiPlanner;
+  const patcherModel = hasDeepSeek ? dsPatcher : oaiPatcher;
 
   return {
     configured: hasDeepSeek || hasOpenAi,
-    activeProvider: hasDeepSeek ? 'deepseek' : hasOpenAi ? 'openai-compatible' : 'mock',
-    defaultModel: hasDeepSeek ? defaultModel : process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini',
+    activeProvider,
+    defaultModel: patcherModel,
+    plannerModel,
+    patcherModel,
     providers: {
       deepseek: {
         configured: hasDeepSeek,
-        models: ['deepseek-chat'],
+        models: Array.from(new Set([dsPlanner, dsPatcher])),
       },
       'openai-compatible': {
         configured: hasOpenAi,
-        models: [process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini'],
+        models: Array.from(new Set([oaiPlanner, oaiPatcher])),
       },
     },
   };
 }
 
 export function resolveModel(
-  _slot: ModelSlot,
+  slot: ModelSlot,
   override?: { provider?: 'deepseek' | 'openai-compatible'; model?: string },
 ): ResolvedModel | null {
   const deepseekKey = process.env.DEEPSEEK_API_KEY?.trim();
@@ -47,7 +78,7 @@ export function resolveModel(
       apiKey: deepseekKey,
       baseURL: process.env.DEEPSEEK_BASE_URL?.trim() || 'https://api.deepseek.com/v1',
     });
-    const modelId = override?.model?.trim() || process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-chat';
+    const modelId = override?.model?.trim() || pickSlotModel('deepseek', slot);
     return {
       provider: 'deepseek',
       modelId,
@@ -60,7 +91,7 @@ export function resolveModel(
       apiKey: openaiKey,
       baseURL: process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1',
     });
-    const modelId = override?.model?.trim() || process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
+    const modelId = override?.model?.trim() || pickSlotModel('openai-compatible', slot);
     return {
       provider: 'openai-compatible',
       modelId,
