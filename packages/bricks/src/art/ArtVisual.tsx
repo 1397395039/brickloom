@@ -1,0 +1,72 @@
+import React from 'react';
+
+interface ArtVisualProps {
+  src?: string;
+  alt: string;
+  className?: string;
+  aspectClass?: string;
+}
+
+/**
+ * Maps every built-in `art://` token to real art-directed commercial studio photography
+ * stored in `/assets/campaigns/` (zero cheap geometric SVG placeholders).
+ */
+export const ART_PHOTO_MAP: Record<string, string> = {
+  'art://coffee-roast': '/assets/campaigns/hero-coffee.jpg',
+  'art://promo-burst': '/assets/campaigns/hero-coffee.jpg',
+  'art://minimal-arch': '/assets/campaigns/product-drip-box.jpg',
+  'art://gift-box': '/assets/campaigns/product-drip-box.jpg',
+  'art://bakery-warm': '/assets/campaigns/product-beans.jpg',
+  'art://studio-product': '/assets/campaigns/product-coldbrew.jpg',
+  'art://botanical-tea': '/assets/campaigns/hero-tea.jpg',
+  'art://tech-wave': '/assets/campaigns/hero-audio.jpg',
+};
+
+export function resolveVisualSrc(src?: string): string {
+  const trimmed = (src ?? '').trim();
+  const assetBase =
+    typeof globalThis !== 'undefined' && typeof (globalThis as any).__BRICK_ASSET_BASE__ === 'string'
+      ? String((globalThis as any).__BRICK_ASSET_BASE__)
+      : '';
+  const normalizePath = (p: string) => {
+    if (!p.startsWith('/assets/')) return p;
+    if (assetBase) return `${assetBase.replace(/\/+$/, '')}${p}`;
+    if (
+      typeof window !== 'undefined' &&
+      window.location?.origin &&
+      /^https?:\/\//i.test(window.location.origin)
+    ) {
+      return `${window.location.origin}${p}`;
+    }
+    return p;
+  };
+
+  if (!trimmed) return normalizePath(ART_PHOTO_MAP['art://coffee-roast']!);
+  if (trimmed.startsWith('art://')) {
+    return normalizePath(ART_PHOTO_MAP[trimmed] ?? ART_PHOTO_MAP['art://coffee-roast']!);
+  }
+  return normalizePath(trimmed);
+}
+
+export const ArtVisual: React.FC<ArtVisualProps> = ({
+  src,
+  alt,
+  className = '',
+  aspectClass = 'aspect-[4/3]',
+}) => {
+  const resolvedSrc = resolveVisualSrc(src);
+
+  return (
+    <div
+      className={`relative overflow-hidden ${aspectClass} ${className}`}
+      style={{ backgroundColor: 'var(--brick-surface-elevated)' }}
+    >
+      <img
+        src={resolvedSrc}
+        alt={alt}
+        loading="lazy"
+        className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+      />
+    </div>
+  );
+};

@@ -1,0 +1,193 @@
+import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  DeployedSiteSchema,
+  PageDocumentSchema,
+  type DeployedSite,
+  type DeploymentVersion,
+  type PageDocument,
+} from '@brick/spec';
+
+const currentDir = dirname(fileURLToPath(import.meta.url));
+export const DEPLOYMENTS_ROOT = resolve(currentDir, '../../data/deployments');
+const SITES_INDEX_PATH = resolve(DEPLOYMENTS_ROOT, 'sites.json');
+
+const SAFE_ID_RE = /^[a-zA-Z0-9_-]{2,64}$/;
+
+export function isSafeDeployId(id: string): boolean {
+  return SAFE_ID_RE.test(id);
+}
+
+export function generateSlug(title: string, requestedSlug?: string): string {
+  const base = (requestedSlug || title || 'campaign')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 24);
+  if (requestedSlug && base.length >= 3) {
+    return base;
+  }
+  const suffix = randomBytes(2).toString('hex');
+  return `${base || 'page'}-${suffix}`;
+}
+
+export function generateShortCode(): string {
+  const alphabet = '23456789abcdefghjkmnpqrstuvwxyz';
+  const bytes = randomBytes(6);
+  let out = '';
+  for (const b of bytes) {
+    out += alphabet[b % alphabet.length];
+  }
+  return out;
+}
+
+export function getVersionOutputDir(siteId: string, versionId: string): string {
+  if (!isSafeDeployId(siteId) || !isSafeDeployId(versionId)) {
+    throw new Error('非法站点或版本标识符');
+  }
+  return resolve(DEPLOYMENTS_ROOT, siteId, 'versions', versionId);
+}
+
+async function ensureDeploymentsRoot() {
+  await mkdir(DEPLOYMENTS_ROOT, { recursive: true });
+}
+
+export async function listDeployedSites(): Promise<DeployedSite[]> {
+  try {
+    const raw = await readFile(SITES_INDEX_PATH, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid: DeployedSite[] = [];
+    for (const item of parsed) {
+      const res = DeployedSiteSchema.safeParse(item);
+      if (res.success) valid.push(res.data);
+    }
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+async function writeSites(sites: DeployedSite[]) {
+  await ensureDeploymentsRoot();
+  await writeFile(SITES_INDEX_PATH, JSON.stringify(sites, null, 2), 'utf8');
+}
+
+export async function findSiteById(siteId: string): Promise<DeployedSite | null> {
+  const sites = await listDeployedSites();
+  return sites.find((s) => s.siteId === siteId) ?? null;
+}
+
+export async function findSiteBySlug(slug: string): Promise<DeployedSite | null> {
+  const sites = await listDeployedSites();
+  return sites.find((s) => s.slug === slug) ?? null;
+}
+
+export async function findSiteByShortCode(shortCode: string): Promise<DeployedSite | null> {
+  const sites = await listDeployedSites();
+  return sites.find((s) => s.shortCode === shortCode) ?? null;
+}
+
+export async function upsertSiteDeployment(params: {
+  siteId: string;
+  slug: string;
+  shortCode: string;
+  title: string;
+  version: DeploymentVersion;
+}): Promise<DeployedSite> {
+  const sites = await listDeployedSites();
+  const now = new Date().toISOString();
+  const idx = sites.findIndex((s) => s.siteId === params.siteId);
+
+  let updated: DeployedSite;
+  if (idx >= 0) {
+    const existing = sites[idx]!;
+    updated = DeployedSiteSchema.parse({
+      ...existing,
+      title: params.title,
+      activeVersionId: params.version.versionId,
+      activeProvider: params.version.provider,
+      liveUrl: params.version.url,
+      shortUrl: params.version.shortUrl,
+      qrUrl: params.version.qrUrl,
+      updatedAt: now,
+      versions: [params.version, ...existing.versions.filter((v) => v.versionId !== params.version.versionId)],
+    });
+    sites[idx] = updated;
+  } else {
+    updated = DeployedSiteSchema.parse({
+      siteId: params.siteId,
+      slug: params.slug,
+      shortCode: params.shortCode,
+      title: params.title,
+      activeVersionId: params.version.versionId,
+      activeProvider: params.version.provider,
+      liveUrl: params.version.url,
+      shortUrl: params.version.shortUrl,
+      qrUrl: params.version.qrUrl,
+      visits: 0,
+      createdAt: now,
+      updatedAt: now,
+      versions: [params.version],
+    });
+    sites.unshift(updated);
+  }
+
+  await writeSites(sites);
+  return updated;
+}
+
+export async function rollbackSiteVersion(siteId: string, versionId: string): Promise<DeployedSite> {
+  const sites = await listDeployedSites();
+  const idx = sites.findIndex((s) => s.siteId === siteId);
+  if (idx < 0) throw new Error(`未找到站点 ${siteId}`);
+  const site = sites[idx]!;
+  const targetVer = site.versions.find((v) => v.versionId === versionId);
+  if (!targetVer) throw new Error(`未找到站点 ${siteId} 的发布版本 ${versionId}`);
+
+  const updated = DeployedSiteSchema.parse({
+    ...site,
+    activeVersionId: targetVer.versionId,
+    activeProvider: targetVer.provider,
+    title: targetVer.pageTitle,
+    liveUrl: targetVer.url,
+    shortUrl: targetVer.shortUrl,
+    qrUrl: targetVer.qrUrl,
+    updatedAt: new Date().toISOString(),
+  });
+  sites[idx] = updated;
+  await writeSites(sites);
+  return updated;
+}
+
+export async function incrementSiteVisits(siteId: string): Promise<void> {
+  const sites = await listDeployedSites();
+  const idx = sites.findIndex((s) => s.siteId === siteId);
+  if (idx < 0) return;
+  sites[idx] = { ...sites[idx]!, visits: (sites[idx]!.visits ?? 0) + 1 };
+  await writeSites(sites);
+}
+
+export async function readDeploymentVersionSchema(
+  siteId: string,
+  versionId: string,
+): Promise<PageDocument | null> {
+  try {
+    const dir = getVersionOutputDir(siteId, versionId);
+    const raw = await readFile(resolve(dir, 'page.schema.json'), 'utf8');
+    return PageDocumentSchema.parse(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteDeployedSite(siteId: string): Promise<DeployedSite[]> {
+  if (!isSafeDeployId(siteId)) throw new Error('非法 siteId');
+  const sites = await listDeployedSites();
+  const next = sites.filter((s) => s.siteId !== siteId);
+  await writeSites(next);
+  await rm(resolve(DEPLOYMENTS_ROOT, siteId), { recursive: true, force: true }).catch(() => {});
+  return next;
+}

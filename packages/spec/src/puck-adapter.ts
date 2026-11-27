@@ -1,0 +1,388 @@
+import { z } from 'zod';
+import { zodToJsonSchema } from 'zod-to-json-schema';
+import { baseBrickPropsSchema, type BrickCatalogEntry, type FieldHint } from './brick.js';
+
+export type PuckFieldConfig =
+  | { type: 'text'; label?: string }
+  | { type: 'textarea'; label?: string }
+  | { type: 'number'; label?: string; min?: number; max?: number }
+  | { type: 'radio'; label?: string; options: Array<{ label: string; value: string | number | boolean }> }
+  | { type: 'select'; label?: string; options: Array<{ label: string; value: string | number | boolean }> }
+  | { type: 'object'; label?: string; objectFields: Record<string, PuckFieldConfig> }
+  | { type: 'array'; label?: string; arrayFields: Record<string, PuckFieldConfig>; getItemSummary?: (item: any, index?: number) => string }
+  | { type: 'custom'; label?: string; render: (params: any) => any }
+  | { type: 'slot' };
+
+export type ColorFieldRendererFactory = (label: string, key: string) => (params: any) => any;
+export type ApiBindingFieldRendererFactory = (meta: {
+  brickName: string;
+  brickLabel: string;
+  propOptions: Array<{ value: string; label: string; isArray?: boolean }>;
+}) => (params: any) => any;
+
+function unwrapZod(schema: z.ZodTypeAny): z.ZodTypeAny {
+  let curr: z.ZodTypeAny = schema;
+  while (
+    curr instanceof z.ZodDefault ||
+    curr instanceof z.ZodOptional ||
+    curr instanceof z.ZodNullable
+  ) {
+    curr = curr._def.innerType;
+  }
+  return curr;
+}
+
+function humanizeKey(key: string): string {
+  const dict: Record<string, string> = {
+    visibility: '多端可见性',
+    buttonBgColor: '按钮背景色',
+    buttonTextColor: '按钮文字色',
+    numberColor: '数字 / 价格颜色',
+    apiBinding: 'API 数据关联',
+    headline: '主标题',
+    subheadline: '副标题',
+    ctaText: '主按钮文案',
+    ctaUrl: '主按钮链接',
+    secondaryCtaText: '次按钮文案',
+    secondaryCtaUrl: '次按钮链接',
+    imageUrl: '视觉配图',
+    layout: '版式布局',
+    title: '标题',
+    subtitle: '副标题',
+    description: '描述说明',
+    items: '列表项',
+    products: '商品列表',
+    coupons: '优惠券列表',
+    tiers: '套餐方案',
+    reviews: '口碑评价',
+    faqs: '常见问题',
+    columns: '桌面端列数',
+    webhookUrl: '线索推送 Webhook（飞书/企微）',
+    submitText: '提交按钮文案',
+    successMessage: '提交成功提示',
+    priceText: '促销价展示',
+    originalPriceText: '划线原价',
+    supportTitle: '客服弹窗标题',
+    supportNote: '客服/微信说明',
+    endTimeIso: '截止时间（ISO）',
+    endedText: '结束文案',
+    badgeText: '促销角标',
+    name: '名称',
+    price: '现价',
+    originalPrice: '原价',
+    tag: '标签',
+    discount: '优惠力度',
+    condition: '使用门槛',
+    code: '券码',
+    author: '用户昵称',
+    role: '购买品类/身份',
+    content: '评价内容',
+    rating: '评分',
+    question: '问题',
+    answer: '解答',
+    metric: '核心数字',
+    label: '说明',
+    highlighted: '主推高亮',
+    features: '权益清单',
+    buttonText: '按钮文案',
+    ratio: '分栏比例',
+  };
+  return dict[key] ?? key;
+}
+
+function zodTypeToPuckField(
+  key: string,
+  rawSchema: z.ZodTypeAny,
+  hint?: FieldHint,
+  colorFieldRenderer?: ColorFieldRendererFactory,
+): PuckFieldConfig {
+  const schema = unwrapZod(rawSchema);
+  const label = hint?.label ?? humanizeKey(key);
+
+  if (
+    colorFieldRenderer &&
+    (hint?.widget === 'color' ||
+      key === 'buttonBgColor' ||
+      key === 'buttonTextColor' ||
+      key === 'numberColor' ||
+      /color$/i.test(key))
+  ) {
+    return {
+      type: 'custom',
+      label,
+      render: colorFieldRenderer(label, key),
+    };
+  }
+
+  if (key === 'visibility') {
+    return {
+      type: 'select',
+      label,
+      options: [
+        { label: '全端显示（H5 + PC）', value: 'all' },
+        { label: '仅移动端 H5', value: 'h5-only' },
+        { label: '仅桌面端 PC', value: 'pc-only' },
+      ],
+    };
+  }
+
+  if (hint?.options) {
+    return { type: 'select', label, options: hint.options };
+  }
+
+  if (schema instanceof z.ZodBoolean) {
+    return {
+      type: 'radio',
+      label,
+      options: [
+        { label: '开启', value: true },
+        { label: '关闭', value: false },
+      ],
+    };
+  }
+
+  if (schema instanceof z.ZodEnum) {
+    const values = schema.options as string[];
+    return {
+      type: 'select',
+      label,
+      options: values.map((v) => ({ label: v, value: v })),
+    };
+  }
+
+  if (schema instanceof z.ZodNumber) {
+    return { type: 'number', label };
+  }
+
+  if (schema instanceof z.ZodObject) {
+    const shape = schema.shape as Record<string, z.ZodTypeAny>;
+    const objectFields: Record<string, PuckFieldConfig> = {};
+    for (const [childKey, childSchema] of Object.entries(shape)) {
+      objectFields[childKey] = zodTypeToPuckField(childKey, childSchema);
+    }
+    return { type: 'object', label, objectFields };
+  }
+
+  if (schema instanceof z.ZodArray) {
+    const elem = unwrapZod(schema.element);
+    if (elem instanceof z.ZodObject) {
+      const shape = elem.shape as Record<string, z.ZodTypeAny>;
+      const arrayFields: Record<string, PuckFieldConfig> = {};
+      for (const [childKey, childSchema] of Object.entries(shape)) {
+        arrayFields[childKey] = zodTypeToPuckField(childKey, childSchema);
+      }
+      return {
+        type: 'array',
+        label,
+        arrayFields,
+        getItemSummary: (item: any, idx?: number) =>
+          item?.title || item?.name || item?.question || item?.author || item?.discount || `条目 ${(idx ?? 0) + 1}`,
+      };
+    }
+    // Array of strings -> array of objects or textarea fallback
+    return {
+      type: 'array',
+      label,
+      arrayFields: {
+        value: { type: 'text', label: '内容' },
+      },
+    };
+  }
+
+  if (hint?.widget === 'textarea' || /description|subheadline|answer|content|note|message/i.test(key)) {
+    return { type: 'textarea', label };
+  }
+
+  return { type: 'text', label };
+}
+
+/**
+ * Automatically maps a BrickCatalogEntry's Zod propsSchema into @puckeditor/core fields.
+ */
+export function brickSchemaToPuckFields(
+  entry: BrickCatalogEntry,
+  options?: {
+    colorFieldRenderer?: ColorFieldRendererFactory;
+    apiBindingFieldRenderer?: ApiBindingFieldRendererFactory;
+  },
+): Record<string, PuckFieldConfig> {
+  const shape = entry.propsSchema.shape as Record<string, z.ZodTypeAny>;
+  const fields: Record<string, PuckFieldConfig> = {};
+
+  // Collect bindable prop options for THIS specific component so the component API picker knows exact fields!
+  const propOptions: Array<{ value: string; label: string; isArray?: boolean }> = [];
+  for (const [k, s] of Object.entries(shape)) {
+    if (k === 'apiBinding' || k === 'visibility') continue;
+    const inner = unwrapZod(s);
+    const label = entry.fieldHints?.[k]?.label ?? humanizeKey(k);
+    propOptions.push({
+      value: k,
+      label: `${label} (${k})`,
+      isArray: inner instanceof z.ZodArray,
+    });
+  }
+
+  for (const [key, fieldSchema] of Object.entries(shape)) {
+    if (key === 'apiBinding') {
+      if (options?.apiBindingFieldRenderer) {
+        fields[key] = {
+          type: 'custom',
+          label: 'API 数据关联',
+          render: options.apiBindingFieldRenderer({
+            brickName: entry.meta.name,
+            brickLabel: entry.meta.label,
+            propOptions,
+          }),
+        };
+      }
+      continue;
+    }
+    fields[key] = zodTypeToPuckField(key, fieldSchema, entry.fieldHints?.[key], options?.colorFieldRenderer);
+  }
+
+  if (entry.meta.slotFields) {
+    for (const slotKey of entry.meta.slotFields) {
+      fields[slotKey] = { type: 'slot' };
+    }
+  }
+
+  return fields;
+}
+
+/**
+ * Converts a BrickCatalogEntry's Zod schema into standard JSON Schema for MCP / LLM structured outputs.
+ */
+export function brickToJsonSchema(entry: BrickCatalogEntry): Record<string, unknown> {
+  return zodToJsonSchema(entry.propsSchema, {
+    name: entry.meta.name,
+    $refStrategy: 'none',
+  }) as Record<string, unknown>;
+}
+
+function resolveRootJsonSchemaObject(raw: Record<string, unknown>): Record<string, unknown> {
+  if (typeof raw.$ref === 'string' && raw.$ref.startsWith('#/definitions/')) {
+    const key = raw.$ref.slice('#/definitions/'.length);
+    const defs = raw.definitions as Record<string, unknown> | undefined;
+    const target = defs?.[key];
+    if (target && typeof target === 'object' && !Array.isArray(target)) {
+      return target as Record<string, unknown>;
+    }
+  }
+  return raw;
+}
+
+function jsonSchemaNodeToZod(node: unknown, fallbackDefault?: unknown): z.ZodTypeAny {
+  if (!node || typeof node !== 'object' || Array.isArray(node)) {
+    return fallbackDefault !== undefined ? z.unknown().default(fallbackDefault) : z.unknown().optional();
+  }
+  const s = node as Record<string, unknown>;
+  let result: z.ZodTypeAny;
+
+  if (Array.isArray(s.enum) && s.enum.length > 0 && s.enum.every((v) => typeof v === 'string')) {
+    const vals = s.enum as [string, ...string[]];
+    result = z.enum(vals);
+  } else if (s.type === 'boolean') {
+    result = z.boolean();
+  } else if (s.type === 'number' || s.type === 'integer') {
+    let num = z.number();
+    if (typeof s.minimum === 'number') num = num.min(s.minimum);
+    if (typeof s.maximum === 'number') num = num.max(s.maximum);
+    result = num;
+  } else if (s.type === 'array') {
+    result = z.array(jsonSchemaNodeToZod(s.items));
+  } else if (s.type === 'object') {
+    const props = s.properties as Record<string, unknown> | undefined;
+    if (props && typeof props === 'object') {
+      const reqSet = new Set(Array.isArray(s.required) ? (s.required as string[]) : []);
+      const shape: Record<string, z.ZodTypeAny> = {};
+      for (const [k, v] of Object.entries(props)) {
+        const subDefault =
+          fallbackDefault && typeof fallbackDefault === 'object' && !Array.isArray(fallbackDefault)
+            ? (fallbackDefault as Record<string, unknown>)[k]
+            : undefined;
+        let child = jsonSchemaNodeToZod(v, subDefault);
+        if (!reqSet.has(k) && !(child instanceof z.ZodDefault) && !(child instanceof z.ZodOptional)) {
+          child = child.optional();
+        }
+        shape[k] = child;
+      }
+      result = z.object(shape);
+    } else {
+      result = z.record(z.unknown());
+    }
+  } else {
+    let str = z.string();
+    if (typeof s.minLength === 'number') str = str.min(s.minLength);
+    if (typeof s.maxLength === 'number') str = str.max(s.maxLength);
+    result = str;
+  }
+
+  const effectiveDefault = s.default !== undefined ? s.default : fallbackDefault;
+  if (effectiveDefault !== undefined) {
+    result = result.default(effectiveDefault);
+  }
+  if (typeof s.description === 'string' && s.description.trim()) {
+    result = result.describe(s.description);
+  }
+  return result;
+}
+
+/**
+ * Reconstructs a live ZodObject extending `baseBrickPropsSchema` from a compiled
+ * JSON Schema (produced by `zod-to-json-schema`). Enables browser & server code
+ * to validate props and generate Puck Inspector fields without eval'ing uploaded `schema.ts`.
+ */
+export function jsonSchemaToZodObject(
+  rawJsonSchema?: Record<string, unknown> | null,
+  defaultProps?: Record<string, unknown>,
+): z.ZodObject<any> {
+  if (!rawJsonSchema || typeof rawJsonSchema !== 'object') {
+    return baseBrickPropsSchema.passthrough();
+  }
+  const root = resolveRootJsonSchemaObject(rawJsonSchema);
+  const props = root.properties as Record<string, unknown> | undefined;
+  if (!props || typeof props !== 'object') {
+    return baseBrickPropsSchema.passthrough();
+  }
+
+  const baseKeys = new Set(Object.keys(baseBrickPropsSchema.shape));
+  const reqSet = new Set(Array.isArray(root.required) ? (root.required as string[]) : []);
+  const extraShape: Record<string, z.ZodTypeAny> = {};
+
+  for (const [key, propNode] of Object.entries(props)) {
+    if (baseKeys.has(key)) continue;
+    const defVal = defaultProps?.[key];
+    let zodField = jsonSchemaNodeToZod(propNode, defVal);
+    if (!reqSet.has(key) && !(zodField instanceof z.ZodDefault) && !(zodField instanceof z.ZodOptional)) {
+      zodField = zodField.optional();
+    }
+    extraShape[key] = zodField;
+  }
+
+  return baseBrickPropsSchema.extend(extraShape);
+}
+
+/**
+ * Directly converts a serialized JSON Schema + meta into @puckeditor/core fields.
+ */
+export function jsonSchemaToPuckFields(
+  meta: BrickCatalogEntry['meta'],
+  rawJsonSchema: Record<string, unknown> | undefined,
+  defaultProps: Record<string, unknown>,
+  fieldHints?: Record<string, FieldHint>,
+  options?: {
+    colorFieldRenderer?: ColorFieldRendererFactory;
+    apiBindingFieldRenderer?: ApiBindingFieldRendererFactory;
+  },
+): Record<string, PuckFieldConfig> {
+  const propsSchema = jsonSchemaToZodObject(rawJsonSchema, defaultProps);
+  return brickSchemaToPuckFields(
+    {
+      meta,
+      propsSchema,
+      defaultProps,
+      fieldHints,
+    },
+    options,
+  );
+}

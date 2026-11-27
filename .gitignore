@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+dist-runtime/
+build/
+.vite/
+*.tsbuildinfo
+
+# Environment & Secrets (NEVER commit API keys)
+.env
+.env.*
+!.env.example
+
+# Local persisted user custom components
+apps/agent-server/data/
+
+# Local AI agent skills
+.agents/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+coverage/

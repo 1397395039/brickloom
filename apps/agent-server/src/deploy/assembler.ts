@@ -1,0 +1,302 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cp, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { getSandboxRuntimeBundle } from '@brick/compiler';
+import {
+  isCodeCustomBrick,
+  themeToCssVariables,
+  type CustomBrickSpec,
+  type PageDocument,
+} from '@brick/spec';
+import { getCodeBrickArtifact, listCustomBricks } from '../store/custom-bricks.js';
+
+const execFileAsync = promisify(execFile);
+const currentDir = dirname(fileURLToPath(import.meta.url));
+const WORKSPACE_ROOT = resolve(currentDir, '../../../..');
+const STUDIO_DIR = resolve(WORKSPACE_ROOT, 'apps/studio');
+const DIST_RUNTIME_DIR = resolve(STUDIO_DIR, 'dist-runtime');
+const CAMPAIGN_ASSETS_DIR = resolve(STUDIO_DIR, 'public/assets/campaigns');
+
+const ART_FILE_MAP: Record<string, string> = {
+  'art://coffee-roast': 'hero-coffee.jpg',
+  'art://promo-burst': 'hero-coffee.jpg',
+  'art://minimal-arch': 'product-drip-box.jpg',
+  'art://gift-box': 'product-drip-box.jpg',
+  'art://bakery-warm': 'product-beans.jpg',
+  'art://studio-product': 'product-coldbrew.jpg',
+  'art://botanical-tea': 'hero-tea.jpg',
+  'art://tech-wave': 'hero-audio.jpg',
+};
+
+const MIME_TO_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/svg+xml': 'svg',
+};
+
+let runtimeBuildPromise: Promise<void> | null = null;
+
+async function ensureRuntimeShellBuilt(): Promise<void> {
+  try {
+    await stat(resolve(DIST_RUNTIME_DIR, 'runtime.html'));
+    return;
+  } catch {
+    // Build on demand once in dev mode if `npm run build` hasn't been executed yet
+  }
+
+  if (!runtimeBuildPromise) {
+    const viteBin = resolve(WORKSPACE_ROOT, 'node_modules/.bin/vite');
+    runtimeBuildPromise = execFileAsync(
+      viteBin,
+      ['build', '--config', 'vite.runtime.config.ts'],
+      { cwd: STUDIO_DIR, timeout: 120000 },
+    )
+      .then(() => undefined)
+      .finally(() => {
+        runtimeBuildPromise = null;
+      });
+  }
+  await runtimeBuildPromise;
+}
+
+function escapeHtmlAttr(val: string): string {
+  return val
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+async function listFilesRecursive(dir: string, rootDir = dir): Promise<Array<{ relPath: string; absPath: string; sizeBytes: number }>> {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const results: Array<{ relPath: string; absPath: string; sizeBytes: number }> = [];
+  for (const entry of entries) {
+    const abs = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const sub = await listFilesRecursive(abs, rootDir);
+      results.push(...sub);
+    } else if (entry.isFile()) {
+      const st = await stat(abs);
+      results.push({
+        relPath: relative(rootDir, abs).replaceAll('\\', '/'),
+        absPath: abs,
+        sizeBytes: st.size,
+      });
+    }
+  }
+  return results;
+}
+
+export interface AssembledSiteResult {
+  outputDir: string;
+  files: Array<{ relPath: string; absPath: string; sizeBytes: number }>;
+  assetCount: number;
+  totalBytes: number;
+  customBricksUsed: string[];
+}
+
+/**
+ * Assembles a 100% self-contained, pixel-faithful static campaign site inside `outputDir`:
+ * - Copies pre-built C-end React Runtime Shell (`dist-runtime/`)
+ * - Externalizes inline `data:image/*` Base64 uploads into content-hashed files under `assets/media/`
+ * - Copies campaign photography assets under `assets/campaigns/` and rewrites `art://` paths cleanly
+ * - Bundles every referenced code-backed custom brick (`bundle.mjs` + `style.css`) + required sandbox runtime chunks
+ * - Injects flash-free OKLCH CSS variables + `window.__BRICK_BOOT__` into `index.html`
+ * - Archives original `page.schema.json` snapshot for instant rollback & restore-to-Studio
+ */
+export async function assembleStaticSite(params: {
+  document: PageDocument;
+  outputDir: string;
+}): Promise<AssembledSiteResult> {
+  const { document: originalDoc, outputDir } = params;
+  await ensureRuntimeShellBuilt();
+  await mkdir(outputDir, { recursive: true });
+
+  // 1. Copy pre-built C-end runtime shell assets
+  const runtimeAssetsSrc = resolve(DIST_RUNTIME_DIR, 'assets');
+  const runtimeAssetsDst = resolve(outputDir, 'assets');
+  await cp(runtimeAssetsSrc, runtimeAssetsDst, { recursive: true });
+
+  // 2. Copy campaign photography assets so static & dynamic Google API `art://` tokens resolve zero-404
+  const campaignsDst = resolve(outputDir, 'assets/campaigns');
+  await mkdir(campaignsDst, { recursive: true });
+  await cp(CAMPAIGN_ASSETS_DIR, campaignsDst, { recursive: true }).catch(() => {});
+
+  // 3. Extract `data:image/*` Base64 assets to `assets/media/<hash>.<ext>` and rewrite `art://` tokens
+  const mediaDir = resolve(outputDir, 'assets/media');
+  const extractedMediaMap = new Map<string, string>();
+
+  const extractDataImage = async (dataUrl: string): Promise<string> => {
+    const existing = extractedMediaMap.get(dataUrl);
+    if (existing) return existing;
+    const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(dataUrl);
+    if (!match) return dataUrl;
+    const mime = match[1]!.toLowerCase();
+    const b64 = match[2]!;
+    const ext = MIME_TO_EXT[mime] ?? 'png';
+    const buf = Buffer.from(b64, 'base64');
+    const hash = createHash('sha256').update(buf).digest('hex').slice(0, 12);
+    const relPath = `./assets/media/${hash}.${ext}`;
+    await mkdir(mediaDir, { recursive: true });
+    await writeFile(resolve(mediaDir, `${hash}.${ext}`), buf);
+    extractedMediaMap.set(dataUrl, relPath);
+    return relPath;
+  };
+
+  const rewriteValue = async (val: unknown): Promise<unknown> => {
+    if (typeof val === 'string') {
+      if (val.startsWith('data:image/')) {
+        return await extractDataImage(val);
+      }
+      if (val.startsWith('art://')) {
+        const file = ART_FILE_MAP[val] ?? 'hero-coffee.jpg';
+        return `./assets/campaigns/${file}`;
+      }
+      if (val.startsWith('/assets/campaigns/')) {
+        return `.${val}`;
+      }
+      return val;
+    }
+    if (Array.isArray(val)) {
+      return await Promise.all(val.map((item) => rewriteValue(item)));
+    }
+    if (val && typeof val === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+        out[k] = await rewriteValue(v);
+      }
+      return out;
+    }
+    return val;
+  };
+
+  const deployDoc = (await rewriteValue(structuredClone(originalDoc))) as PageDocument;
+
+  // 4. Collect & package referenced custom bricks (declarative + version-locked code sandbox bundles)
+  const allCustomBricks = await listCustomBricks();
+  const customMap = new Map(allCustomBricks.map((b) => [b.name, b]));
+  const usedBlockTypes = new Set(deployDoc.blocks.map((b) => b.type));
+  const usedCustomBricks: CustomBrickSpec[] = [];
+  const customBricksUsedLabels: string[] = [];
+
+  let needsSandboxCore = false;
+  let needsSandboxAntd = false;
+  let needsSandboxMotion = false;
+
+  for (const typeName of usedBlockTypes) {
+    const spec = customMap.get(typeName);
+    if (!spec) continue;
+
+    if (isCodeCustomBrick(spec) && spec.codeMeta) {
+      needsSandboxCore = true;
+      const lockedVer = deployDoc.brickVersions?.[spec.name] || spec.codeMeta.activeVersion || '1.0.0';
+      const [bundleCode, styleCss, manifestRaw] = await Promise.all([
+        getCodeBrickArtifact(spec.name, lockedVer, 'bundle.mjs'),
+        getCodeBrickArtifact(spec.name, lockedVer, 'style.css'),
+        getCodeBrickArtifact(spec.name, lockedVer, 'manifest.json'),
+      ]);
+      if (!bundleCode) {
+        throw new Error(`装配发布包失败：缺少源码组件 ${spec.name}@${lockedVer} 的编译产物`);
+      }
+
+      const brickOutDir = resolve(outputDir, 'custom-bricks', `${spec.name}@${lockedVer}`);
+      await mkdir(brickOutDir, { recursive: true });
+      await Promise.all([
+        writeFile(resolve(brickOutDir, 'bundle.mjs'), bundleCode, 'utf8'),
+        writeFile(resolve(brickOutDir, 'style.css'), styleCss ?? '', 'utf8'),
+        manifestRaw
+          ? writeFile(resolve(brickOutDir, 'manifest.json'), manifestRaw, 'utf8')
+          : Promise.resolve(),
+      ]);
+
+      const manifestObj = manifestRaw ? JSON.parse(manifestRaw) : null;
+      const usesAntd = Boolean(manifestObj?.usesAntd ?? spec.codeMeta.usesAntd);
+      const usesMotion = Boolean(manifestObj?.usesMotion ?? spec.codeMeta.usesMotion);
+      if (usesAntd) needsSandboxAntd = true;
+      if (usesMotion) needsSandboxMotion = true;
+
+      const relBase = `./custom-bricks/${encodeURIComponent(`${spec.name}@${lockedVer}`)}`;
+      usedCustomBricks.push({
+        ...spec,
+        codeMeta: {
+          ...spec.codeMeta,
+          activeVersion: lockedVer,
+          bundleUrl: `${relBase}/bundle.mjs`,
+          styleUrl: `${relBase}/style.css`,
+          usesAntd,
+          usesMotion,
+          schemaSource: undefined,
+          componentSource: undefined,
+          versions: [],
+        },
+      });
+      customBricksUsedLabels.push(`${spec.name}@${lockedVer}`);
+    } else {
+      usedCustomBricks.push(spec);
+      customBricksUsedLabels.push(spec.name);
+    }
+  }
+
+  // 5. Write self-contained Sandbox Vendor Runtimes if the page uses any code-backed custom brick
+  if (needsSandboxCore) {
+    const sandboxDir = resolve(outputDir, 'assets/sandbox');
+    await mkdir(sandboxDir, { recursive: true });
+    const coreCode = await getSandboxRuntimeBundle({ chunk: 'core', workspaceRoot: WORKSPACE_ROOT });
+    await writeFile(resolve(sandboxDir, 'core.js'), coreCode, 'utf8');
+    if (needsSandboxAntd) {
+      const antdCode = await getSandboxRuntimeBundle({ chunk: 'antd', workspaceRoot: WORKSPACE_ROOT });
+      await writeFile(resolve(sandboxDir, 'antd.js'), antdCode, 'utf8');
+    }
+    if (needsSandboxMotion) {
+      const motionCode = await getSandboxRuntimeBundle({ chunk: 'motion', workspaceRoot: WORKSPACE_ROOT });
+      await writeFile(resolve(sandboxDir, 'motion.js'), motionCode, 'utf8');
+    }
+  }
+
+  // 6. Generate index.html from pre-built runtime.html template with SSR theme tokens & boot payload
+  const templateHtml = await readFile(resolve(DIST_RUNTIME_DIR, 'runtime.html'), 'utf8');
+  const cssVars = themeToCssVariables(deployDoc.theme);
+  const cssVarsStr = Object.entries(cssVars)
+    .map(([k, v]) => `${k}: ${v};`)
+    .join('\n      ');
+
+  const ssrHead = `<style id="brick-ssr-theme">:root {\n      ${cssVarsStr}\n    }\n    body { background-color: var(--brick-surface); color: var(--brick-text); font-family: var(--brick-font-body); }</style>`;
+  const bootJson = JSON.stringify({
+    doc: deployDoc,
+    customBricks: usedCustomBricks,
+    sandboxRuntimeBase: './assets/sandbox',
+  }).replace(/</g, '\\u003c');
+  const bootScript = `<script>window.__BRICK_ASSET_BASE__="./";window.__BRICK_BOOT__=${bootJson};</script>`;
+
+  const finalHtml = templateHtml
+    .replace(/<title>[\s\S]*?<\/title>/, `<title>${escapeHtmlAttr(deployDoc.title || '品牌营销活动页')}</title>`)
+    .replace(
+      /<meta name="description" content="[^"]*"\s*\/>/,
+      `<meta name="description" content="${escapeHtmlAttr(deployDoc.description || deployDoc.title)}" />`,
+    )
+    .replace('<!--BRICK_SSR_HEAD-->', `${ssrHead}\n    ${bootScript}`)
+    .replace('<!--BRICK_BOOT_SCRIPT-->', '');
+
+  await Promise.all([
+    writeFile(resolve(outputDir, 'index.html'), finalHtml, 'utf8'),
+    writeFile(resolve(outputDir, 'page.schema.json'), JSON.stringify(originalDoc, null, 2), 'utf8'),
+  ]);
+
+  const files = await listFilesRecursive(outputDir);
+  const totalBytes = files.reduce((sum, f) => sum + f.sizeBytes, 0);
+
+  return {
+    outputDir,
+    files,
+    assetCount: files.length,
+    totalBytes,
+    customBricksUsed: customBricksUsedLabels,
+  };
+}

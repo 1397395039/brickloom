@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <!-- Obsidian squircle background -->
+    <linearGradient id="bl-bg" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#171B26" />
+      <stop offset="55%" stop-color="#0B0E15" />
+      <stop offset="100%" stop-color="#05070B" />
+    </linearGradient>
+    <radialGradient id="bl-glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(66 64) rotate(90) scale(52)">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.16" />
+      <stop offset="65%" stop-color="#F43F5E" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="bl-rim" x1="14" y1="8" x2="114" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.32" />
+      <stop offset="50%" stop-color="#94A3B8" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.22" />
+    </linearGradient>
+
+    <!-- White pearl vertical pillar -->
+    <linearGradient id="bl-white" x1="34" y1="26" x2="49" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="65%" stop-color="#EEF5FF" />
+      <stop offset="100%" stop-color="#D6E6FF" />
+    </linearGradient>
+
+    <!-- Back royal-blue connectors -->
+    <linearGradient id="bl-bridge-top" x1="46" y1="26" x2="64" y2="39" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D4ED8" />
+      <stop offset="100%" stop-color="#2563EB" />
+    </linearGradient>
+    <linearGradient id="bl-bridge-bot" x1="46" y1="89" x2="64" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E40AF" />
+      <stop offset="100%" stop-color="#2563EB" />
+    </linearGradient>
+
+    <!-- Bottom magenta-rose B bowl -->
+    <linearGradient id="bl-magenta" x1="58" y1="58" x2="94" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F43F7B" />
+      <stop offset="55%" stop-color="#EC3894" />
+      <stop offset="100%" stop-color="#C828B5" />
+    </linearGradient>
+
+    <!-- Upper coral-orange B bowl & woven crossbar -->
+    <linearGradient id="bl-coral" x1="34" y1="64" x2="96" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF4769" />
+      <stop offset="48%" stop-color="#FF5E57" />
+      <stop offset="100%" stop-color="#FF7849" />
+    </linearGradient>
+
+    <!-- Center electric sky-to-cobalt vertical loom ribbon -->
+    <linearGradient id="bl-blue" x1="58" y1="26" x2="58" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#56CCF2" />
+      <stop offset="45%" stop-color="#2F9BFF" />
+      <stop offset="100%" stop-color="#1E5BFF" />
+    </linearGradient>
+
+    <!-- Crisp weave depth shadows -->
+    <filter id="bl-shadow-soft" x="24" y="18" width="84" height="96" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="3" stdDeviation="2.6" flood-color="#05070B" flood-opacity="0.45" />
+    </filter>
+    <filter id="bl-shadow-blue" x="42" y="18" width="36" height="96" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="2.5" dy="2" stdDeviation="2.4" flood-color="#05070B" flood-opacity="0.48" />
+    </filter>
+    <clipPath id="bl-white-clip">
+      <path d="M43 26H48V102H43C38.0294 102 34 97.9706 34 93V35C34 30.0294 38.0294 26 43 26Z" />
+    </clipPath>
+  </defs>
+
+  <!-- Outer Obsidian Squircle -->
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bl-bg)" />
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bl-glow)" />
+  <rect x="6.75" y="6.75" width="114.5" height="114.5" rx="27.25" stroke="url(#bl-rim)" stroke-width="1.5" />
+
+  <!-- Layer 1: Back horizontal blue bridges -->
+  <rect x="46" y="26" width="20" height="13" fill="url(#bl-bridge-top)" />
+  <rect x="46" y="89" width="20" height="13" fill="url(#bl-bridge-bot)" />
+
+  <!-- Layer 2: Bottom magenta-rose B bowl (hollowed via evenodd) -->
+  <path
+    fill-rule="evenodd"
+    clip-rule="evenodd"
+    d="M57 57H72C85.2548 57 96 67.0736 96 79.5C96 91.9264 85.2548 102 72 102H57V57ZM64 70V89H72C77.5228 89 82 84.7467 82 79.5C82 74.2533 77.5228 70 72 70H64Z"
+    fill="url(#bl-magenta)"
+  />
+
+  <!-- Layer 3: Left luminous pearl-white vertical pillar -->
+  <path
+    d="M43 26H48V102H43C38.0294 102 34 97.9706 34 93V35C34 30.0294 38.0294 26 43 26Z"
+    fill="url(#bl-white)"
+  />
+
+  <!-- Subtle shadow cast onto lower white pillar where coral ribbon weaves over -->
+  <g clip-path="url(#bl-white-clip)">
+    <path d="M34 69H48V82C41 78 36 79 34 85V69Z" fill="#0B1220" fill-opacity="0.22" />
+  </g>
+
+  <!-- Layer 4: Upper coral-orange B bowl + woven crossbar passing OVER white pillar -->
+  <g filter="url(#bl-shadow-soft)">
+    <path
+      fill-rule="evenodd"
+      clip-rule="evenodd"
+      d="M64 26H72C85.2548 26 96 35.8497 96 48C96 60.1503 85.2548 70 72 70H42C37.5817 70 34 73.5817 34 78V64C34 59.5817 37.5817 56 42 56H72C77.5228 56 82 52.4183 82 48C82 43.5817 77.5228 40 72 40H64V26Z"
+      fill="url(#bl-coral)"
+    />
+  </g>
+
+  <!-- Layer 5: Center electric cyan-blue vertical loom ribbon passing OVER coral crossbar -->
+  <g filter="url(#bl-shadow-blue)">
+    <path
+      d="M62 26H68C65.8 27.6 64 30.6 64 34V93C64 97.9706 59.9706 102 55 102H49C51.2 100.4 52 97.6 52 94V36C52 30.4772 56.4772 26 62 26Z"
+      fill="url(#bl-blue)"
+    />
+  </g>
+</svg>

@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["react", "typescript", "unicorn"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "rules": {
+    "no-eval": "error",
+    "no-implied-eval": "error",
+    "no-new-func": "error",
+    "no-script-url": "error",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "warn",
+    "react/jsx-key": "error",
+    "typescript/no-explicit-any": "off",
+    "no-underscore-dangle": ["warn", { "allow": ["_def", "__BRICK_ASSET_BASE__", "__BRICK_BOOT__"] }],
+    "react/no-unstable-nested-components": ["warn", { "allowAsProps": true }],
+    "unicorn/no-null": "off",
+    "unicorn/filename-case": "off",
+    "unicorn/prefer-query-selector": "off"
+  },
+  "ignorePatterns": ["**/dist/**", "**/dist-runtime/**", "**/node_modules/**", "**/*.d.ts", "apps/agent-server/data/**"]
+}

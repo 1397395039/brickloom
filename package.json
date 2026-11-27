@@ -1,0 +1,42 @@
+{
+  "name": "brickloom",
+  "version": "0.0.1",
+  "description": "Schema-First AI & Visual Marketing Page Builder with sandboxed React/TSX bricks, OKLCH theming, one-click deploy, and MCP server.",
+  "license": "MIT",
+  "homepage": "https://github.com/1397395039/brickloom#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/1397395039/brickloom.git"
+  },
+  "bugs": {
+    "url": "https://github.com/1397395039/brickloom/issues"
+  },
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -n server,studio -c cyan,magenta \"npm run dev --workspace=@brick/agent-server\" \"npm run dev --workspace=@brick/studio\"",
+    "dev:server": "npm run dev --workspace=@brick/agent-server",
+    "dev:studio": "npm run dev --workspace=@brick/studio",
+    "build": "npm run build --workspace=@brick/spec && npm run build --workspace=@brick/compiler && npm run build --workspace=@brick/bricks && npm run build --workspace=@brick/mcp-server && npm run build --workspace=@brick/agent-server && npm run build --workspace=@brick/studio",
+    "typecheck": "npm run typecheck --workspace=@brick/spec && npm run typecheck --workspace=@brick/compiler && npm run typecheck --workspace=@brick/bricks && npm run typecheck --workspace=@brick/mcp-server && npm run typecheck --workspace=@brick/agent-server && npm run typecheck --workspace=@brick/studio",
+    "lint": "oxlint -c .oxlintrc.json packages apps",
+    "lint:fix": "oxlint -c .oxlintrc.json --fix packages apps",
+    "test": "vitest run",
+    "mcp": "npm run start --workspace=@brick/mcp-server"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "browserslist": [
+    "defaults",
+    "not IE 11"
+  ],
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "oxlint": "^1.0.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

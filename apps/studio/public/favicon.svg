@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="bl-bg-f" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#171B26" />
+      <stop offset="55%" stop-color="#0B0E15" />
+      <stop offset="100%" stop-color="#05070B" />
+    </linearGradient>
+    <linearGradient id="bl-rim-f" x1="14" y1="8" x2="114" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.16" />
+    </linearGradient>
+    <linearGradient id="bl-white-f" x1="34" y1="26" x2="49" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#D6E6FF" />
+    </linearGradient>
+    <linearGradient id="bl-magenta-f" x1="58" y1="58" x2="94" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F43F7B" />
+      <stop offset="100%" stop-color="#C828B5" />
+    </linearGradient>
+    <linearGradient id="bl-coral-f" x1="34" y1="64" x2="96" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF4769" />
+      <stop offset="100%" stop-color="#FF7849" />
+    </linearGradient>
+    <linearGradient id="bl-blue-f" x1="58" y1="26" x2="58" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#56CCF2" />
+      <stop offset="100%" stop-color="#1E5BFF" />
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bl-bg-f)" />
+  <rect x="6.75" y="6.75" width="114.5" height="114.5" rx="27.25" stroke="url(#bl-rim-f)" stroke-width="1.5" />
+  <rect x="46" y="26" width="20" height="13" fill="#1D4ED8" />
+  <rect x="46" y="89" width="20" height="13" fill="#1E40AF" />
+  <path fill-rule="evenodd" clip-rule="evenodd" d="M57 57H72C85.2548 57 96 67.0736 96 79.5C96 91.9264 85.2548 102 72 102H57V57ZM64 70V89H72C77.5228 89 82 84.7467 82 79.5C82 74.2533 77.5228 70 72 70H64Z" fill="url(#bl-magenta-f)" />
+  <path d="M43 26H48V102H43C38.0294 102 34 97.9706 34 93V35C34 30.0294 38.0294 26 43 26Z" fill="url(#bl-white-f)" />
+  <path fill-rule="evenodd" clip-rule="evenodd" d="M64 26H72C85.2548 26 96 35.8497 96 48C96 60.1503 85.2548 70 72 70H42C37.5817 70 34 73.5817 34 78V64C34 59.5817 37.5817 56 42 56H72C77.5228 56 82 52.4183 82 48C82 43.5817 77.5228 40 72 40H64V26Z" fill="url(#bl-coral-f)" />
+  <path d="M62 26H68C65.8 27.6 64 30.6 64 34V93C64 97.9706 59.9706 102 55 102H49C51.2 100.4 52 97.6 52 94V36C52 30.4772 56.4772 26 62 26Z" fill="url(#bl-blue-f)" />
+</svg>
