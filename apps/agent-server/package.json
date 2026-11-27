@@ -1,6 +1,6 @@
 {
   "name": "@brick/agent-server",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,9 +12,9 @@
   "dependencies": {
     "@ai-sdk/deepseek": "^0.2.15",
     "@ai-sdk/openai": "^1.3.10",
-    "@brick/bricks": "0.0.1",
-    "@brick/compiler": "0.0.1",
-    "@brick/spec": "0.0.1",
+    "@brick/bricks": "workspace:*",
+    "@brick/compiler": "workspace:*",
+    "@brick/spec": "workspace:*",
     "@hono/node-server": "^1.14.0",
     "ai": "^4.2.0",
     "dotenv": "^16.4.7",

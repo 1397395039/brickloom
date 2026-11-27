@@ -1,6 +1,6 @@
 {
   "name": "@brick/studio",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "type": "module",
   "browserslist": [
@@ -16,8 +16,8 @@
   },
   "dependencies": {
     "@ant-design/cssinjs": "^1.23.0",
-    "@brick/bricks": "0.0.1",
-    "@brick/spec": "0.0.1",
+    "@brick/bricks": "workspace:*",
+    "@brick/spec": "workspace:*",
     "@puckeditor/core": "^0.24.2",
     "antd": "^5.24.6",
     "clsx": "^2.1.1",

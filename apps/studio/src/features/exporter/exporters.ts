@@ -301,7 +301,7 @@ function renderBlockHtml(block: BrickNode, doc: PageDocument): string {
 
 /**
  * Exports a self-contained single HTML file that non-technical C-end merchants can
- * open directly in any browser or upload to any static host/OSS without running npm/vite.
+ * open directly in any browser or upload to any static host/OSS without running pnpm/vite.
  */
 export function buildStandaloneHtmlString(doc: PageDocument, _customBricks: readonly CustomBrickSpec[] = []): string {
   const vars = themeToCssVariables(doc.theme);
@@ -566,7 +566,7 @@ export async function downloadViteProjectZip(doc: PageDocument, customBricks: re
   zip.file('index.html', buildStandaloneHtmlString(doc, customBricks));
   zip.file(
     'README.md',
-    `# ${doc.title}\n\n由 **Brick Studio** 自动生成的 C 端营销活动应用。\n\n## 快速启动\n\n- **免构建打开**：直接双击 \`index.html\` 或上传至任意静态托管平台即可访问。\n- **开发者二次开发**：\`page.schema.json\` 保存了完整页面协议与品牌主题 Token，运行 \`npm install && npm run dev\` 即可启动 Vite 本地服务。\n`,
+    `# ${doc.title}\n\n由 **Brickloom Studio** 自动生成的 C 端营销活动应用。\n\n## 快速启动\n\n- **免构建打开**：直接双击 \`index.html\` 或上传至任意静态托管平台即可访问。\n- **开发者二次开发**：\`page.schema.json\` 保存了完整页面协议与品牌主题 Token，运行 \`pnpm install && pnpm dev\` 即可启动 Vite 本地服务。\n`,
   );
 
   const blob = await zip.generateAsync({ type: 'blob' });

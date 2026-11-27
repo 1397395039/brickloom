@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { compile as compileTailwind } from '@tailwindcss/node';
 import { Scanner } from '@tailwindcss/oxide';
 
@@ -20,7 +21,7 @@ function getCachedCompiler(workspaceRoot: string): Promise<TailwindCompiler> {
   let cached = compilerCache.get(workspaceRoot);
   if (!cached) {
     cached = compileTailwind('@import "tailwindcss";', {
-      base: workspaceRoot,
+      base: resolve(workspaceRoot, 'apps/studio'),
       onDependency() {},
     });
     compilerCache.set(workspaceRoot, cached);

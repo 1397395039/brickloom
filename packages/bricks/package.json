@@ -1,6 +1,6 @@
 {
   "name": "@brick/bricks",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "type": "module",
   "exports": {
@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "@ant-design/cssinjs": "^1.23.0",
-    "@brick/spec": "0.0.1",
+    "@brick/spec": "workspace:*",
     "antd": "^5.24.6",
     "clsx": "^2.1.1",
     "lucide-react": "^0.487.0",

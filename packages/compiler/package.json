@@ -1,6 +1,6 @@
 {
   "name": "@brick/compiler",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "type": "module",
   "exports": {
@@ -14,7 +14,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@brick/spec": "0.0.1",
+    "@brick/spec": "workspace:*",
     "@tailwindcss/node": "^4.1.0",
     "@tailwindcss/oxide": "^4.1.0",
     "esbuild": "^0.25.0",

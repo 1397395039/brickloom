@@ -10,9 +10,10 @@
 
 **Schema-First AI 可视化营销建站平台 —— 从一句话需求到可上线活动页，分钟级交付。**
 
-[![Version](https://img.shields.io/badge/Version-0.0.1-0052FF)](./package.json)
+[![Version](https://img.shields.io/badge/Version-0.0.2-0052FF)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![pnpm](https://img.shields.io/badge/pnpm-%E2%89%A59-F69220?logo=pnpm&logoColor=white)](https://pnpm.io/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
@@ -60,7 +61,7 @@
 ### 环境要求
 
 - **Node.js** `>= 20`
-- **npm** `>= 10`
+- **pnpm** `>= 9`
 
 ### 1. 安装依赖与配置环境
 
@@ -68,7 +69,7 @@
 git clone https://github.com/1397395039/brickloom.git
 cd brickloom
 
-npm install
+pnpm install
 cp apps/agent-server/.env.example apps/agent-server/.env
 ```
 
@@ -79,7 +80,7 @@ cp apps/agent-server/.env.example apps/agent-server/.env
 ### 2. 启动开发环境
 
 ```bash
-npm run dev
+pnpm dev
 ```
 
 启动后可访问：
@@ -112,7 +113,7 @@ npm run dev
 先在根目录执行全量构建：
 
 ```bash
-npm run build
+pnpm build
 ```
 
 在 Cursor 或 Claude Code 的 MCP 配置中加入：
@@ -160,13 +161,13 @@ npm run build
 ## 常用开发命令
 
 ```bash
-npm run dev          # 并行启动 agent-server (:8787) 与 studio (:5173)
-npm run lint         # 运行 Oxlint 静态与安全规则检查
-npm run lint:fix     # 自动修复 Oxlint 问题
-npm run typecheck    # 全仓库 6 个工作区 TypeScript 类型检查
-npm test             # 运行 Vitest 单元测试与集成测试
-npm run build        # 全量构建（含独立 C 端 dist-runtime 运行时壳）
-npm run mcp          # 启动构建后的 Brick MCP Server（stdio）
+pnpm dev          # 并行启动 agent-server (:8787) 与 studio (:5173)
+pnpm lint         # 运行 Oxlint 静态与安全规则检查
+pnpm lint:fix     # 自动修复 Oxlint 问题
+pnpm typecheck    # 全仓库 6 个工作区 TypeScript 类型检查
+pnpm test         # 运行 Vitest 单元测试与集成测试
+pnpm build        # 全量构建（含独立 C 端 dist-runtime 运行时壳）
+pnpm mcp          # 启动构建后的 Brick MCP Server（stdio）
 ```
 
 ---
@@ -195,7 +196,7 @@ npm run mcp          # 启动构建后的 Brick MCP Server（stdio）
 2. 完成代码改动并补充必要的单元测试
 3. 本地运行质量门禁确认全部通过：
    ```bash
-   npm run lint && npm run typecheck && npm test
+   pnpm lint && pnpm typecheck && pnpm test
    ```
 4. 提交 Pull Request 并说明改动背景与验证方式
 

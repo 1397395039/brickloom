@@ -9,7 +9,7 @@ Brickloom allows developers and external AI coding assistants (Cursor, Claude Co
 Build all packages from the repository root:
 
 ```bash
-npm run build
+pnpm build
 ```
 
 Add the server to your IDE's MCP configuration (replace with your local absolute path):

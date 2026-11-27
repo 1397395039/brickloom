@@ -266,7 +266,7 @@ export async function publishBrickComponentToServer(params: {
     return {
       ok: false,
       publishedToServer: false,
-      error: `组件本地校验已通过，但连接 Brick Server (${baseUrl}) 失败：${err?.message || '请先启动 npm run dev:server'}`,
+      error: `组件本地校验已通过，但连接 Brick Server (${baseUrl}) 失败：${err?.message || '请先启动 pnpm dev:server'}`,
       validation,
     };
   }

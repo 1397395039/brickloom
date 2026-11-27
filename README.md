@@ -10,9 +10,10 @@
 
 **Schema-First AI & Visual Marketing Page Builder — from prompt to production in minutes.**
 
-[![Version](https://img.shields.io/badge/Version-0.0.1-0052FF)](./package.json)
+[![Version](https://img.shields.io/badge/Version-0.0.2-0052FF)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![pnpm](https://img.shields.io/badge/pnpm-%E2%89%A59-F69220?logo=pnpm&logoColor=white)](https://pnpm.io/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
@@ -60,7 +61,7 @@ Raw AI page generators produce fragile, hard-to-maintain JSX that breaks the mom
 ### Prerequisites
 
 - **Node.js** `>= 20`
-- **npm** `>= 10`
+- **pnpm** `>= 9`
 
 ### 1. Install & Configure
 
@@ -68,7 +69,7 @@ Raw AI page generators produce fragile, hard-to-maintain JSX that breaks the mom
 git clone https://github.com/1397395039/brickloom.git
 cd brickloom
 
-npm install
+pnpm install
 cp apps/agent-server/.env.example apps/agent-server/.env
 ```
 
@@ -79,7 +80,7 @@ Open `apps/agent-server/.env` and set your `DEEPSEEK_API_KEY` (or `OPENAI_API_KE
 ### 2. Run Locally
 
 ```bash
-npm run dev
+pnpm dev
 ```
 
 This starts both services concurrently:
@@ -112,7 +113,7 @@ This starts both services concurrently:
 Build the monorepo first:
 
 ```bash
-npm run build
+pnpm build
 ```
 
 Then register `@brick/mcp-server` in your Cursor or Claude Code MCP configuration:
@@ -160,13 +161,13 @@ See the [Custom Bricks & MCP Guide](./docs/custom-bricks-and-mcp.md) for the ful
 ## Development Scripts
 
 ```bash
-npm run dev          # Start agent-server (:8787) and studio (:5173) together
-npm run lint         # Run Oxlint static & security rules across all workspaces
-npm run lint:fix     # Auto-fix Oxlint issues
-npm run typecheck    # TypeScript type-checking across all 6 workspaces
-npm test             # Run Vitest unit & integration test suites
-npm run build        # Full production build (including standalone dist-runtime shell)
-npm run mcp          # Start the built Brick MCP Server over stdio
+pnpm dev          # Start agent-server (:8787) and studio (:5173) together
+pnpm lint         # Run Oxlint static & security rules across all workspaces
+pnpm lint:fix     # Auto-fix Oxlint issues
+pnpm typecheck    # TypeScript type-checking across all 6 workspaces
+pnpm test         # Run Vitest unit & integration test suites
+pnpm build        # Full production build (including standalone dist-runtime shell)
+pnpm mcp          # Start the built Brick MCP Server over stdio
 ```
 
 ---
@@ -195,7 +196,7 @@ Contributions are welcome! Please feel free to open an issue or submit a pull re
 2. Make your changes and add tests where appropriate
 3. Verify quality gates pass locally:
    ```bash
-   npm run lint && npm run typecheck && npm test
+   pnpm lint && pnpm typecheck && pnpm test
    ```
 4. Open a Pull Request describing the motivation and changes
 

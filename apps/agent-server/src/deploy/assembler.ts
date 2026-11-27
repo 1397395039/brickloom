@@ -47,11 +47,11 @@ async function ensureRuntimeShellBuilt(): Promise<void> {
     await stat(resolve(DIST_RUNTIME_DIR, 'runtime.html'));
     return;
   } catch {
-    // Build on demand once in dev mode if `npm run build` hasn't been executed yet
+    // Build on demand once in dev mode if `pnpm build` hasn't been executed yet
   }
 
   if (!runtimeBuildPromise) {
-    const viteBin = resolve(WORKSPACE_ROOT, 'node_modules/.bin/vite');
+    const viteBin = resolve(STUDIO_DIR, 'node_modules/.bin/vite');
     runtimeBuildPromise = execFileAsync(
       viteBin,
       ['build', '--config', 'vite.runtime.config.ts'],
