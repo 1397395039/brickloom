@@ -101,9 +101,9 @@ This starts both services concurrently:
 | `FeatureBento` | `info` | Asymmetric modern Bento grid highlighting product differentiators |
 | `MarqueeReviews` | `social-proof` | Infinite-scrolling customer review marquee with pause-on-hover |
 | `PricingTiers` | `commerce` | Multi-tier plan/bundle comparison cards with highlighted recommendation |
-| `LeadForm` | `conversion` | Ant Design Form with phone validation and webhook forwarding (Feishu/WeCom/HTTP) |
-| `FaqAccordion` | `info` | Collapsible rules & FAQ accordion powered by Ant Design Collapse |
-| `StickyBottomCta` | `conversion` | Mobile-first sticky conversion bar with pricing, CTA, and WeChat modal (pinned last) |
+| `LeadForm` | `conversion` | Shadcn Blocks + Base UI Form & Dialog with phone validation and webhook forwarding (Feishu/WeCom/HTTP) |
+| `FaqAccordion` | `info` | Collapsible rules & FAQ accordion powered by Shadcn Blocks + Base UI Accordion |
+| `StickyBottomCta` | `conversion` | Mobile-first sticky conversion bar with pricing, CTA, and Base UI WeChat dialog (pinned last) |
 | `SectionSplit` | `layout` | Two-column responsive container with Puck Slots drag-and-drop nesting |
 
 ---
@@ -204,7 +204,7 @@ Contributions are welcome! Please feel free to open an issue or submit a pull re
 
 ## Acknowledgements
 
-Brickloom builds upon great open-source projects including [Puck](https://github.com/measuredco/puck), [Vercel AI SDK](https://github.com/vercel/ai), [Hono](https://github.com/honojs/hono), [Ant Design](https://github.com/ant-design/ant-design), [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss), [Motion](https://github.com/motiondivision/motion), [Oxlint](https://github.com/oxc-project/oxc), and the [Model Context Protocol](https://modelcontextprotocol.io/).
+Brickloom builds upon great open-source projects including [Puck](https://github.com/measuredco/puck), [Vercel AI SDK](https://github.com/vercel/ai), [Hono](https://github.com/honojs/hono), [Base UI](https://base-ui.com/), [shadcn/ui](https://ui.shadcn.com/), [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss), [Motion](https://github.com/motiondivision/motion), [Oxlint](https://github.com/oxc-project/oxc), and the [Model Context Protocol](https://modelcontextprotocol.io/).
 
 ---
 

@@ -74,9 +74,9 @@ Every code-backed custom brick consists of two files:
 | File | Allowed Specifiers |
 | :--- | :--- |
 | `schema.ts` | `zod`, `@brick/spec` |
-| `index.tsx` | `react`, `react/jsx-runtime`, `lucide-react`, `antd`, `motion/react`, `clsx`, `@brick/spec`, `zod`, `./schema`, `./schema.js`, `./schema.ts` |
+| `index.tsx` | `react`, `react/jsx-runtime`, `lucide-react`, `@base-ui/react` (and subpaths like `@base-ui/react/dialog`), `class-variance-authority`, `tailwind-merge`, `motion/react`, `clsx`, `@brick/spec`, `zod`, `./schema`, `./schema.js`, `./schema.ts` |
 
-`antd` and `motion/react` are detected automatically during AST audit and lazily injected into the iframe sandbox only when used.
+`@base-ui/react` and `motion/react` are detected automatically during AST audit and lazily injected into the iframe sandbox only when used.
 
 ---
 

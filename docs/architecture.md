@@ -76,7 +76,7 @@ When a user uploads a logo or chooses a seed hex color:
 Real React/TSX custom bricks (`schema.ts` + `index.tsx`) pass through `compileBrickComponent` before preview or persistence:
 
 1. **TypeScript AST Audit (`ast-audit.ts`)**:
-   - Enforces a strict import whitelist (`react`, `lucide-react`, `antd`, `motion/react`, `clsx`, `@brick/spec`, `zod`, `./schema`).
+   - Enforces a strict import whitelist (`react`, `lucide-react`, `@base-ui/react` & subpaths, `class-variance-authority`, `tailwind-merge`, `motion/react`, `clsx`, `@brick/spec`, `zod`, `./schema`).
    - Rejects dangerous APIs (`eval`, `Function`, `fetch`, `XMLHttpRequest`, `WebSocket`, `document.cookie`, `window.top/parent`, `localStorage`, `innerHTML`, etc.).
    - Verifies Brick contract adherence (`baseBrickPropsSchema`, exported component name matching `meta.name`).
 2. **Oxlint Gate (`oxlint-runner.ts`)**:
@@ -88,7 +88,7 @@ Real React/TSX custom bricks (`schema.ts` + `index.tsx`) pass through `compileBr
    - Compiles incremental Tailwind CSS v4 styles via `@tailwindcss/node`.
    - Computes a SHA-256 integrity hash across source and bundle artifacts.
 
-At runtime, `SandboxBrickHost` loads the pre-built sandbox vendor chunks (`core.js`, plus optional `antd.js` / `motion.js`) and mounts the component inside a `null-origin` iframe with a strict Content Security Policy.
+At runtime, `SandboxBrickHost` loads the pre-built sandbox vendor chunks (`core.js`, plus optional `base-ui.js` / `motion.js`) and mounts the component inside a `null-origin` iframe with a strict Content Security Policy.
 
 ---
 

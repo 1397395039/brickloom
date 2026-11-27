@@ -101,9 +101,9 @@ pnpm dev
 | `FeatureBento` | `info` | 非对称现代 Bento 网格，突出核心差异化卖点与数据背书 |
 | `MarqueeReviews` | `social-proof` | 买家口碑跑马灯，循环滚动、悬浮暂停，强化转化信任 |
 | `PricingTiers` | `commerce` | 多档位套餐/会员/礼盒权益对比卡，支持高亮推荐方案 |
-| `LeadForm` | `conversion` | 基于 Ant Design Form 的留资预约表单，内置手机号校验与 Webhook 线索推送 |
-| `FaqAccordion` | `info` | 基于 Ant Design Collapse 的活动规则与常见问题折叠区 |
-| `StickyBottomCta` | `conversion` | 移动端高转化吸底栏，含活动价、抢购按钮与微信客服弹窗（固定置于页尾） |
+| `LeadForm` | `conversion` | 基于 Shadcn Blocks + Base UI Form/Dialog 的留资预约表单，内置手机号校验与 Webhook 线索推送 |
+| `FaqAccordion` | `info` | 基于 Shadcn Blocks + Base UI Accordion 的活动规则与常见问题折叠区 |
+| `StickyBottomCta` | `conversion` | 移动端高转化吸底栏，含活动价、抢购按钮与 Base UI 微信客服弹窗（固定置于页尾） |
 | `SectionSplit` | `layout` | 支持 Puck Slots 拖拽嵌套的双栏容器，PC 并排、H5 自动堆叠 |
 
 ---
@@ -204,7 +204,7 @@ pnpm mcp          # 启动构建后的 Brick MCP Server（stdio）
 
 ## 致谢
 
-本项目得益于以下优秀开源项目的生态支持：[Puck](https://github.com/measuredco/puck)、[Vercel AI SDK](https://github.com/vercel/ai)、[Hono](https://github.com/honojs/hono)、[Ant Design](https://github.com/ant-design/ant-design)、[Tailwind CSS](https://github.com/tailwindlabs/tailwindcss)、[Motion](https://github.com/motiondivision/motion)、[Oxlint](https://github.com/oxc-project/oxc) 以及 [Model Context Protocol](https://modelcontextprotocol.io/)。
+本项目得益于以下优秀开源项目的生态支持：[Puck](https://github.com/measuredco/puck)、[Vercel AI SDK](https://github.com/vercel/ai)、[Hono](https://github.com/honojs/hono)、[Base UI](https://base-ui.com/)、[shadcn/ui](https://ui.shadcn.com/)、[Tailwind CSS](https://github.com/tailwindlabs/tailwindcss)、[Motion](https://github.com/motiondivision/motion)、[Oxlint](https://github.com/oxc-project/oxc) 以及 [Model Context Protocol](https://modelcontextprotocol.io/)。
 
 ---
 

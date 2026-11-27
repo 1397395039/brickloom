@@ -63,7 +63,7 @@ Leave blank to use the built-in **Local Static Host**.
 | `GET /api/custom-bricks/code/:name/versions/:version/bundle.js` | Serve compiled sandbox component bundle |
 | `GET /api/custom-bricks/code/:name/versions/:version/style.css` | Serve compiled incremental Tailwind v4 CSS |
 | `GET /api/custom-bricks/code/:name/versions/:version/source` | Fetch archived `schema.ts`, `index.tsx`, and `manifest.json` |
-| `GET /api/sandbox/runtime/:chunkFile` | Serve pre-compiled sandbox vendor chunks (`core.js`, `antd.js`, `motion.js`) |
+| `GET /api/sandbox/runtime/:chunkFile` | Serve pre-compiled sandbox vendor chunks (`core.js`, `base-ui.js`, `motion.js`) |
 
 ### Google JSON Style Guide Data Sources & Proxy
 | Method & Path | Description |
