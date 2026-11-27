@@ -55,18 +55,37 @@ export const ArtVisual: React.FC<ArtVisualProps> = ({
   aspectClass = 'aspect-[4/3]',
 }) => {
   const resolvedSrc = resolveVisualSrc(src);
+  const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
+  const isBroken = failedSrc === resolvedSrc;
 
   return (
     <div
       className={`relative overflow-hidden ${aspectClass} ${className}`}
       style={{ backgroundColor: 'var(--brick-surface-elevated)' }}
     >
-      <img
-        src={resolvedSrc}
-        alt={alt}
-        loading="lazy"
-        className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
-      />
+      {isBroken ? (
+        <div
+          className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-4 text-center"
+          style={{
+            background:
+              'linear-gradient(135deg, var(--brick-primary-tint) 0%, var(--brick-surface-elevated) 100%)',
+            color: 'var(--brick-text-muted)',
+          }}
+        >
+          <span className="text-xs font-semibold" style={{ color: 'var(--brick-text)' }}>
+            {alt || '活动主视觉'}
+          </span>
+          <span className="text-[11px] opacity-75">图片加载失败，已切换占位视图</span>
+        </div>
+      ) : (
+        <img
+          src={resolvedSrc}
+          alt={alt}
+          loading="lazy"
+          onError={() => setFailedSrc(resolvedSrc)}
+          className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+        />
+      )}
     </div>
   );
 };

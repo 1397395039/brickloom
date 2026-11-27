@@ -16,6 +16,7 @@ export const ProductShowcase: React.FC<ProductShowcaseProps> = ({
   numberColor,
   title,
   subtitle,
+  buyButtonText = '立即选购',
   columns,
   products,
 }) => {
@@ -112,6 +113,7 @@ export const ProductShowcase: React.FC<ProductShowcaseProps> = ({
 
                     <a
                       href={item.buyUrl || '#lead-form'}
+                      data-brick-cta="true"
                       className="inline-flex items-center justify-center px-4 py-2 text-xs font-semibold transition-opacity hover:opacity-85"
                       style={{
                         backgroundColor: colors.buttonBg,
@@ -119,7 +121,7 @@ export const ProductShowcase: React.FC<ProductShowcaseProps> = ({
                         borderRadius: 'var(--brick-radius)',
                       }}
                     >
-                      立即选购
+                      {item.buyButtonText || buyButtonText || '立即选购'}
                     </a>
                   </div>
                 </div>

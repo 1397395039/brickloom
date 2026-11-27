@@ -4,9 +4,11 @@ import { baseBrickPropsSchema, type BrickCatalogEntry } from '@brick/spec';
 export const sectionSplitSchema = baseBrickPropsSchema.extend({
   ratio: z.enum(['50-50', '60-40', '40-60']).default('50-50').describe('PC端左右两栏比例'),
   gapPx: z.number().min(8).max(48).default(24).describe('两栏间距像素'),
+  leftSlot: z.unknown().optional(),
+  rightSlot: z.unknown().optional(),
 });
 
-export type SectionSplitProps = z.infer<typeof sectionSplitSchema> & {
+export type SectionSplitProps = Omit<z.infer<typeof sectionSplitSchema>, 'leftSlot' | 'rightSlot'> & {
   leftSlot?: React.ComponentType;
   rightSlot?: React.ComponentType;
 };

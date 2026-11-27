@@ -8,12 +8,14 @@ export const productItemSchema = z.object({
   originalPrice: z.string().default('').describe('划线原价，如 ¥129'),
   tag: z.string().default('').describe('左上角短促销角标，如 买1送1 / 店长推荐'),
   imageUrl: z.string().default('art://studio-product').describe('商品图，优先用户上传商品图或 art:// 令牌'),
+  buyButtonText: z.string().default('').describe('可选：单商品专属按钮文案，留空使用全局按钮文案'),
   buyUrl: z.string().default('#lead-form').describe('点击购买跳转链接或页内锚点'),
 });
 
 export const productShowcaseSchema = baseBrickPropsSchema.extend({
   title: z.string().default('本场主推爆款').describe('橱窗主标题'),
   subtitle: z.string().default('活动专享价，拍下即享极速发货').describe('副标题'),
+  buyButtonText: z.string().default('立即选购').describe('商品卡片默认购买按钮文案'),
   columns: z.enum(['2', '3', '4']).default('3').describe('PC端每行展示商品列数'),
   products: z.array(productItemSchema).min(1).max(8).describe('商品列表（推荐 3 或 4 个）'),
 });

@@ -1,9 +1,26 @@
-import React, { useState } from 'react';
-import { Button, Form, Input, Modal } from 'antd';
-import { Check, CheckCircle2, ShieldCheck } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Check, CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
 import { resolveBrickColors, visibilityClassName } from '@brick/spec';
 import { useRuntimeData } from '../../runtime/RuntimeDataProvider.js';
 import { useBrandTheme } from '../../theme/BrandThemeProvider.js';
+import {
+  Button,
+  Card,
+  CardContent,
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Field,
+  FieldControl,
+  FieldError,
+  FieldLabel,
+  Form,
+  Textarea,
+} from '../../ui/index.js';
 import type { LeadFormProps } from './schema.js';
 
 interface LeadFormValues {
@@ -20,6 +37,8 @@ export const LeadForm: React.FC<LeadFormProps & { id?: string }> = ({
   numberColor,
   title,
   subtitle,
+  phoneValidation = 'cn',
+  extraFields = [],
   notePlaceholder,
   submitText,
   successMessage,
@@ -29,23 +48,66 @@ export const LeadForm: React.FC<LeadFormProps & { id?: string }> = ({
   const runtime = useRuntimeData();
   const colors = resolveBrickColors(
     { buttonBgColor, buttonTextColor, numberColor },
-    { buttonBg: 'var(--brick-primary)', buttonText: 'var(--brick-on-primary)', numberColor: 'var(--brick-primary)' },
+    {
+      buttonBg: 'var(--brick-primary)',
+      buttonText: 'var(--brick-on-primary)',
+      numberColor: 'var(--brick-primary)',
+    },
   );
-  const [form] = Form.useForm<LeadFormValues>();
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
-  const [deliveryStatus, setDeliveryStatus] = useState<'local' | 'webhook' | 'webhook-fallback'>('local');
+  const [deliveryStatus, setDeliveryStatus] = useState<'server' | 'webhook' | 'local'>('local');
 
-  const handleFinish = async (values: LeadFormValues) => {
+  const safeExtraFields = Array.isArray(extraFields) ? extraFields : [];
+
+  const handleFormSubmit = async (formValues: Record<string, any>) => {
+    const values: LeadFormValues = {
+      name: String(formValues.name ?? '').trim(),
+      phone: String(formValues.phone ?? '').trim(),
+      note: String(formValues.note ?? '').trim() || undefined,
+    };
+
+    const nextErrors: Record<string, string> = {};
+    if (!values.name) {
+      nextErrors.name = '请填写您的称呼';
+    }
+    if (!values.phone) {
+      nextErrors.phone = '请填写联系方式';
+    } else if (phoneValidation === 'cn' && !/^1[3-9]\d{9}$/.test(values.phone)) {
+      nextErrors.phone = '请输入有效的 11 位中国大陆手机号';
+    } else if (phoneValidation === 'international' && !/^\+?[\d\s\-()]{6,20}$/.test(values.phone)) {
+      nextErrors.phone = '请输入有效的国际手机号（支持 +区号）';
+    }
+
+    const extraData: Record<string, string> = {};
+    for (const field of safeExtraFields) {
+      const val = String(formValues[`extra_${field.key}`] ?? '').trim();
+      if (field.required && !val) {
+        nextErrors[`extra_${field.key}`] = `请填写${field.label}`;
+      }
+      if (val) extraData[field.label || field.key] = val;
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      return;
+    }
+
+    setErrors({});
     setSubmitting(true);
+
     const payload = {
+      siteId:
+        typeof window !== 'undefined'
+          ? window.location.pathname.match(/\/p\/([^/]+)/)?.[1] || 'studio-preview'
+          : 'default',
       brandName: theme.brandName,
       ...values,
+      extraFields: extraData,
+      webhookUrl: webhookUrl || '',
       submittedAt: new Date().toISOString(),
-      msg_type: 'text',
-      content: {
-        text: `[${theme.brandName}] 新营销留资线索\n姓名：${values.name}\n手机：${values.phone}\n备注：${values.note || '无'}`,
-      },
     };
 
     try {
@@ -57,24 +119,53 @@ export const LeadForm: React.FC<LeadFormProps & { id?: string }> = ({
       // Ignore sandbox storage errors
     }
 
-    if (webhookUrl && webhookUrl.startsWith('http')) {
-      try {
-        await fetch(webhookUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          mode: 'no-cors',
-          body: JSON.stringify(payload),
-        });
-        setDeliveryStatus('webhook');
-      } catch {
-        setDeliveryStatus('webhook-fallback');
+    // Prefer server-side lead persistence & safe JSON webhook relay; gracefully fall back on pure static hosts
+    let submittedToServer = false;
+    try {
+      const res = await fetch('/api/leads/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          siteId: payload.siteId,
+          brandName: payload.brandName,
+          name: values.name,
+          phone: values.phone,
+          note: values.note || '',
+          extraFields: extraData,
+          webhookUrl: webhookUrl || '',
+          _hp: String(formValues['_hp'] ?? ''),
+        }),
+      });
+      if (res.ok) {
+        const json = (await res.json().catch(() => null)) as { ok?: boolean; webhookDelivered?: boolean } | null;
+        if (json?.ok) {
+          submittedToServer = true;
+          setDeliveryStatus(json.webhookDelivered ? 'webhook' : 'server');
+        }
       }
-    } else {
-      setDeliveryStatus('local');
+    } catch {
+      // Pure static CDN without backend API — fall back below
+    }
+
+    if (!submittedToServer) {
+      if (webhookUrl && webhookUrl.startsWith('http')) {
+        try {
+          await fetch(webhookUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          setDeliveryStatus('webhook');
+        } catch {
+          setDeliveryStatus('local');
+        }
+      } else {
+        setDeliveryStatus('local');
+      }
     }
 
     setSubmitting(false);
-    form.resetFields();
+    formRef.current?.reset();
     runtime?.dispatchInteraction({
       trigger: 'onSubmit',
       blockId: id || 'LeadForm',
@@ -115,7 +206,7 @@ export const LeadForm: React.FC<LeadFormProps & { id?: string }> = ({
             </li>
             <li className="flex items-center gap-2.5">
               <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--brick-primary)' }} />
-              <span>专属顾问 1 对 1 核对风味偏好与收货信息</span>
+              <span>专属顾问 1 对 1 确认活动权益与履约细节</span>
             </li>
             <li className="flex items-center gap-2.5">
               <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: 'var(--brick-primary)' }} />
@@ -124,90 +215,183 @@ export const LeadForm: React.FC<LeadFormProps & { id?: string }> = ({
           </ul>
         </div>
 
-        {/* Right crisp hairline AntD Form */}
-        <div
-          className="p-6 sm:p-8 lg:col-span-7"
-          style={{
-            backgroundColor: 'var(--brick-surface)',
-            border: '1px solid var(--brick-border)',
-            borderRadius: 'var(--brick-radius-lg)',
-          }}
-        >
-          <Form form={form} layout="vertical" size="large" onFinish={handleFinish} requiredMark={false}>
-            <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
-              <Form.Item
-                name="name"
-                label="您的称呼"
-                rules={[{ required: true, message: '请填写您的称呼' }]}
-              >
-                <Input placeholder="林先生 / 陈女士" />
-              </Form.Item>
+        {/* Right Shadcn + Base UI Form Card */}
+        <Card className="lg:col-span-7">
+          <CardContent className="p-6 sm:p-8">
+            <Form
+              ref={formRef}
+              errors={errors}
+              onFormSubmit={handleFormSubmit}
+              className="space-y-5"
+            >
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field name="name">
+                  <FieldLabel>您的称呼</FieldLabel>
+                  <FieldControl
+                    required
+                    placeholder="林先生 / 陈女士"
+                    autoComplete="name"
+                    onValueChange={() => {
+                      if (errors.name) {
+                        setErrors((prev) => {
+                          const next = { ...prev };
+                          delete next.name;
+                          return next;
+                        });
+                      }
+                    }}
+                  />
+                  <FieldError match="valueMissing">请填写您的称呼</FieldError>
+                  <FieldError />
+                </Field>
 
-              <Form.Item
-                name="phone"
-                label="手机号码"
-                rules={[
-                  { required: true, message: '请填写联系手机号' },
-                  { pattern: /^1[3-9]\d{9}$/, message: '请输入有效的 11 位中国大陆手机号' },
-                ]}
-              >
-                <Input placeholder="11 位手机号" maxLength={11} />
-              </Form.Item>
-            </div>
+                <Field name="phone">
+                  <FieldLabel>{phoneValidation === 'none' ? '联系方式' : '手机号码'}</FieldLabel>
+                  <FieldControl
+                    type={phoneValidation === 'none' ? 'text' : 'tel'}
+                    inputMode={phoneValidation === 'cn' ? 'numeric' : 'tel'}
+                    required
+                    pattern={
+                      phoneValidation === 'cn'
+                        ? '^1[3-9]\\d{9}$'
+                        : phoneValidation === 'international'
+                          ? '^\\+?[\\d\\s\\-()]{6,20}$'
+                          : undefined
+                    }
+                    maxLength={phoneValidation === 'cn' ? 11 : 32}
+                    placeholder={
+                      phoneValidation === 'cn'
+                        ? '11 位手机号'
+                        : phoneValidation === 'international'
+                          ? '+86 / +1 手机号码'
+                          : '手机号 / 微信号 / 邮箱'
+                    }
+                    autoComplete="tel"
+                    onValueChange={() => {
+                      if (errors.phone) {
+                        setErrors((prev) => {
+                          const next = { ...prev };
+                          delete next.phone;
+                          return next;
+                        });
+                      }
+                    }}
+                  />
+                  <FieldError match="valueMissing">请填写联系方式</FieldError>
+                  <FieldError match="patternMismatch">
+                    {phoneValidation === 'cn'
+                      ? '请输入有效的 11 位中国大陆手机号'
+                      : '请输入有效的国际手机号'}
+                  </FieldError>
+                  <FieldError />
+                </Field>
+              </div>
 
-            <Form.Item name="note" label="需求备注（选填）">
-              <Input.TextArea rows={3} placeholder={notePlaceholder} />
-            </Form.Item>
+              {/* Hidden anti-spam honeypot field */}
+              <input type="text" name="_hp" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden="true" />
 
-            <Form.Item className="mb-0 mt-2">
-              <Button
-                type="primary"
-                htmlType="submit"
-                loading={submitting}
-                block
-                style={{
-                  height: 46,
-                  fontWeight: 600,
-                  fontSize: 15,
-                  backgroundColor: colors.buttonBg,
-                  color: colors.buttonText,
-                  borderColor: colors.buttonBg,
-                  borderRadius: 'var(--brick-radius)',
-                  boxShadow: 'none',
-                }}
-              >
-                {submitText}
-              </Button>
-            </Form.Item>
-          </Form>
-        </div>
+              {safeExtraFields.length > 0 && (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  {safeExtraFields.map((ef) => {
+                    const fieldName = `extra_${ef.key}`;
+                    return (
+                      <Field key={ef.key} name={fieldName}>
+                        <FieldLabel>
+                          {ef.label}
+                          {ef.required ? ' *' : ''}
+                        </FieldLabel>
+                        <FieldControl
+                          required={ef.required}
+                          placeholder={ef.placeholder || `请输入${ef.label}`}
+                          onValueChange={() => {
+                            if (errors[fieldName]) {
+                              setErrors((prev) => {
+                                const next = { ...prev };
+                                delete next[fieldName];
+                                return next;
+                              });
+                            }
+                          }}
+                        />
+                        <FieldError match="valueMissing">请填写{ef.label}</FieldError>
+                        <FieldError />
+                      </Field>
+                    );
+                  })}
+                </div>
+              )}
+
+              <Field name="note">
+                <FieldLabel>需求备注（选填）</FieldLabel>
+                <Textarea
+                  name="note"
+                  rows={3}
+                  placeholder={notePlaceholder}
+                />
+              </Field>
+
+              <div className="pt-1">
+                <Button
+                  type="submit"
+                  size="lg"
+                  disabled={submitting}
+                  className="w-full"
+                  style={{
+                    backgroundColor: colors.buttonBg,
+                    color: colors.buttonText,
+                    borderColor: colors.buttonBg,
+                  }}
+                >
+                  {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                  <span>{submitText}</span>
+                </Button>
+              </div>
+            </Form>
+          </CardContent>
+        </Card>
       </div>
 
-      <Modal
-        open={modalOpen}
-        onCancel={() => setModalOpen(false)}
-        footer={
-          <Button type="primary" onClick={() => setModalOpen(false)}>
-            我知道了
-          </Button>
-        }
-        centered
-      >
-        <div className="flex flex-col items-center py-4 text-center">
-          <CheckCircle2 className="h-11 w-11" style={{ color: 'var(--brick-primary)' }} />
-          <h3 className="mt-3 text-lg font-bold" style={{ color: 'var(--brick-text)' }}>
-            提交成功
-          </h3>
-          <p className="mt-2 text-sm leading-relaxed" style={{ color: 'var(--brick-text-muted)' }}>
-            {successMessage}
-          </p>
-          {deliveryStatus === 'webhook' && (
-            <p className="mt-2 text-xs" style={{ color: 'var(--brick-primary)' }}>
-              已同步推送至商家配置的 Webhook 通知通道
-            </p>
-          )}
-        </div>
-      </Modal>
+      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+        <DialogContent maxWidthClass="max-w-[380px]">
+          <div className="flex flex-col items-center pt-2 text-center">
+            <span
+              className="inline-flex h-12 w-12 items-center justify-center rounded-full"
+              style={{ backgroundColor: 'var(--brick-primary-tint)', color: 'var(--brick-primary)' }}
+            >
+              <CheckCircle2 className="h-6 w-6" />
+            </span>
+            <DialogHeader className="mt-4">
+              <DialogTitle>提交成功</DialogTitle>
+              <DialogDescription>{successMessage}</DialogDescription>
+            </DialogHeader>
+            {deliveryStatus === 'webhook' && (
+              <p className="mt-2.5 text-xs font-medium" style={{ color: 'var(--brick-primary)' }}>
+                线索已安全入库并实时推送至商家 Webhook 通知通道
+              </p>
+            )}
+            {deliveryStatus === 'server' && (
+              <p className="mt-2.5 text-xs font-medium" style={{ color: 'var(--brick-primary)' }}>
+                线索已同步保存至商家后台，可随时导出跟进
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <DialogClose
+              render={
+                <Button
+                  className="w-full"
+                  style={{
+                    backgroundColor: colors.buttonBg,
+                    color: colors.buttonText,
+                  }}
+                />
+              }
+            >
+              我知道了
+            </DialogClose>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 };

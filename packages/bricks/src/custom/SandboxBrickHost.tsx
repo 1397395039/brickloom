@@ -1,9 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   themeToCssVariables,
+  visibilityClassName,
   type BrandThemeTokens,
   type BrickApiBinding,
   type CustomBrickSpec,
+  type GoogleApiData,
+  type VisibilityMode,
 } from '@brick/spec';
 import { resolveVisualSrc } from '../art/ArtVisual.js';
 import { useRuntimeData } from '../runtime/RuntimeDataProvider.js';
@@ -21,6 +24,16 @@ export const SandboxRuntimeConfigContext = createContext<SandboxRuntimeConfig>({
 const textResourceCache = new Map<string, Promise<string>>();
 
 function fetchCachedText(url: string): Promise<string> {
+  // Support fully offline single-file HTML exports with pre-inlined sandbox bundles/vendor chunks
+  const inlineKey = '__BRICK_INLINE_SANDBOX__';
+  const inlineMap =
+    typeof window !== 'undefined'
+      ? ((window as unknown as Record<string, Record<string, string> | undefined>)[inlineKey] ?? null)
+      : null;
+  if (inlineMap && typeof inlineMap[url] === 'string') {
+    return Promise.resolve(inlineMap[url]!);
+  }
+
   const existing = textResourceCache.get(url);
   if (existing) return existing;
   const p = fetch(url).then(async (res) => {
@@ -34,6 +47,19 @@ function fetchCachedText(url: string): Promise<string> {
     textResourceCache.delete(url);
   });
   return p;
+}
+
+async function computeSha256Hex(content: string): Promise<string | null> {
+  if (typeof globalThis.crypto === 'undefined' || !globalThis.crypto.subtle) return null;
+  try {
+    const encoded = new TextEncoder().encode(content);
+    const hashBuf = await globalThis.crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(hashBuf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return null;
+  }
 }
 
 function escapeInlineScript(code: string): string {
@@ -92,7 +118,7 @@ function sanitizeAndResolvePropsForSandbox(value: unknown, baseHref: string, key
 function buildSandboxSrcDoc(params: {
   instanceId: string;
   coreRuntimeJs: string;
-  antdAddonJs?: string;
+  baseUiAddonJs?: string;
   motionAddonJs?: string;
   bundleCode: string;
   styleCss: string;
@@ -117,7 +143,7 @@ function buildSandboxSrcDoc(params: {
 <body>
   <div id="brick-sandbox-root"></div>
   <script>${escapeInlineScript(params.coreRuntimeJs)}</script>
-  ${params.antdAddonJs ? `<script>${escapeInlineScript(params.antdAddonJs)}</script>` : ''}
+  ${params.baseUiAddonJs ? `<script>${escapeInlineScript(params.baseUiAddonJs)}</script>` : ''}
   ${params.motionAddonJs ? `<script>${escapeInlineScript(params.motionAddonJs)}</script>` : ''}
   <script>${escapeInlineScript(params.bundleCode)}</script>
   <script>
@@ -136,14 +162,14 @@ export interface SandboxBrickHostProps {
   label?: string;
   /** Version tag for display and cache busting. */
   version?: string;
-  /** Optional saved CustomBrickSpec (supplies bundleUrl / styleUrl / usesAntd / usesMotion). */
+  /** Optional saved CustomBrickSpec (supplies bundleUrl / styleUrl / usesBaseUi / usesMotion). */
   spec?: CustomBrickSpec;
   /** Direct inline compiled bundle JS (used in Workbench live preview before persisting). */
   inlineBundleCode?: string;
   /** Direct inline Tailwind v4 CSS (used in Workbench live preview before persisting). */
   inlineStyleCss?: string;
-  /** Whether component imports antd (triggers lazy sandbox addon). */
-  usesAntd?: boolean;
+  /** Whether component imports @base-ui/react (triggers lazy sandbox addon). */
+  usesBaseUi?: boolean;
   /** Whether component imports motion/react (triggers lazy sandbox addon). */
   usesMotion?: boolean;
   /** Resolved props (already processed by RuntimeBrickWrapper with Google API + colors). */
@@ -156,6 +182,8 @@ export interface SandboxBrickHostProps {
   runtimeBasePath?: string;
   /** Optional block ID for interaction dispatching. */
   blockId?: string;
+  /** Optional component-level Google API data passed through for click interactions. */
+  componentData?: GoogleApiData | null;
 }
 
 const WATCHDOG_TIMEOUT_MS = 4500;
@@ -164,7 +192,7 @@ const WATCHDOG_TIMEOUT_MS = 4500;
  * Isolated null-origin iframe sandbox host for uploaded real React/TSX custom bricks:
  * - Strict `sandbox="allow-scripts"` (no `allow-same-origin`, no `allow-top-navigation`) + CSP
  * - Zero bare `fetch`; receives resolved `props` (including Google API bindings & colors) via `postMessage`
- * - Injects OKLCH `--brick-*` CSS variables and compiled Tailwind v4 `style.css`
+ * - Injects OKLCH `--brick-*` & Shadcn semantic CSS variables and compiled Tailwind v4 `style.css`
  * - `ResizeObserver` seamless auto-height (no inner scrollbars)
  * - ErrorBoundary + window.onerror + timeout watchdog circuit breaker
  * - Edit-mode pointer overlay for seamless Puck canvas selection & drag-and-drop
@@ -176,13 +204,14 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
   spec,
   inlineBundleCode,
   inlineStyleCss,
-  usesAntd: usesAntdProp,
+  usesBaseUi: usesBaseUiProp,
   usesMotion: usesMotionProp,
   props: blockProps,
   themeOverride,
   mode = 'preview',
   runtimeBasePath: runtimeBasePathProp,
   blockId,
+  componentData,
 }) => {
   const ctxTheme = useBrandTheme();
   const runtime = useRuntimeData();
@@ -206,7 +235,7 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
   const reactUid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const instanceId = `sbx-${componentName}-${reactUid}-${reloadNonce}`;
 
-  const usesAntd = usesAntdProp ?? Boolean(spec?.codeMeta?.usesAntd);
+  const usesBaseUi = usesBaseUiProp ?? Boolean(spec?.codeMeta?.usesBaseUi);
   const usesMotion = usesMotionProp ?? Boolean(spec?.codeMeta?.usesMotion);
   const bundleUrl = spec?.codeMeta?.bundleUrl ?? '';
   const styleUrl = spec?.codeMeta?.styleUrl ?? '';
@@ -255,6 +284,8 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
     );
   }, [blockProps, componentName, instanceId, loadState.styleCss, theme, themeCssVars]);
 
+  const expectedBundleSha = spec?.codeMeta?.bundleSha256?.trim() ?? '';
+
   // 1. Fetch runtime vendor chunks & component bundle/style, assemble locked-down srcDoc
   useEffect(() => {
     let active = true;
@@ -262,9 +293,9 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
 
     const loadAll = async () => {
       try {
-        const [coreJs, antdJs, motionJs, bundleCode, styleCss] = await Promise.all([
+        const [coreJs, baseUiJs, motionJs, bundleCode, styleCss] = await Promise.all([
           fetchCachedText(`${runtimeBasePath}/core.js`),
-          usesAntd ? fetchCachedText(`${runtimeBasePath}/antd.js`) : Promise.resolve(''),
+          usesBaseUi ? fetchCachedText(`${runtimeBasePath}/base-ui.js`) : Promise.resolve(''),
           usesMotion ? fetchCachedText(`${runtimeBasePath}/motion.js`) : Promise.resolve(''),
           inlineBundleCode !== undefined
             ? Promise.resolve(inlineBundleCode)
@@ -279,10 +310,21 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
         ]);
 
         if (!active) return;
+
+        // Verify SHA-256 integrity of fetched remote bundle before executing inside sandbox
+        if (inlineBundleCode === undefined && expectedBundleSha) {
+          const actualSha = await computeSha256Hex(bundleCode);
+          if (actualSha && actualSha !== expectedBundleSha) {
+            throw new Error(
+              `组件产物 SHA-256 完整性校验失败（预期 ${expectedBundleSha.slice(0, 12)}…，实际 ${actualSha.slice(0, 12)}…），已拒绝加载。`,
+            );
+          }
+        }
+
         const srcDoc = buildSandboxSrcDoc({
           instanceId,
           coreRuntimeJs: coreJs,
-          antdAddonJs: antdJs || undefined,
+          baseUiAddonJs: baseUiJs || undefined,
           motionAddonJs: motionJs || undefined,
           bundleCode,
           styleCss,
@@ -313,9 +355,24 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
     return () => {
       active = false;
     };
-  }, [bundleUrl, inlineBundleCode, inlineStyleCss, instanceId, runtimeBasePath, styleUrl, usesAntd, usesMotion]);
+  }, [bundleUrl, expectedBundleSha, inlineBundleCode, inlineStyleCss, instanceId, runtimeBasePath, styleUrl, usesBaseUi, usesMotion]);
 
-  // 2. Listen to sandbox postMessage on the iframe's actual owner window (handles Puck portal iframe!) + watchdog
+  const latestBlockPropsRef = useRef(blockProps);
+  const latestBlockIdRef = useRef(blockId);
+  const latestComponentDataRef = useRef(componentData ?? null);
+  const latestRuntimeRef = useRef(runtime);
+  const sendRenderPayloadRef = useRef(sendRenderPayload);
+
+  useEffect(() => {
+    latestBlockPropsRef.current = blockProps;
+    latestBlockIdRef.current = blockId;
+    latestComponentDataRef.current = componentData ?? null;
+    latestRuntimeRef.current = runtime;
+    sendRenderPayloadRef.current = sendRenderPayload;
+  }, [blockId, blockProps, componentData, runtime, sendRenderPayload]);
+
+  // 2. Listen to sandbox postMessage on the iframe's actual owner window (handles Puck portal iframe!) + watchdog.
+  // Dependencies are intentionally scoped to `[componentName, instanceId, loadState.srcDoc]` so typing props never resets the listener/watchdog!
   useEffect(() => {
     if (!loadState.srcDoc) return undefined;
 
@@ -347,10 +404,10 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
         readyRef.current = true;
         ownerWin.clearTimeout(watchdog);
         setLoadState((prev) => ({ ...prev, status: 'ready', errorMessage: '', errorStack: '' }));
-        sendRenderPayload();
+        sendRenderPayloadRef.current();
       } else if (msg.type === 'RENDERED' || msg.type === 'RESIZE') {
-        if (typeof msg.height === 'number' && Number.isFinite(msg.height) && msg.height > 20) {
-          setIframeHeight(Math.min(Math.max(48, Math.ceil(msg.height)), 4000));
+        if (typeof msg.height === 'number' && Number.isFinite(msg.height) && msg.height >= 0) {
+          setIframeHeight(msg.height === 0 ? 0 : Math.min(Math.max(48, Math.ceil(msg.height)), 4000));
         }
       } else if (msg.type === 'ERROR') {
         ownerWin.clearTimeout(watchdog);
@@ -361,12 +418,15 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
           errorStack: String(msg.stack || ''),
         }));
       } else if (msg.type === 'INTERACTION') {
-        const componentBinding = (blockProps.apiBinding as BrickApiBinding | undefined) ?? undefined;
-        const handled = runtime?.dispatchInteraction({
+        const curProps = latestBlockPropsRef.current;
+        const componentBinding = (curProps.apiBinding as BrickApiBinding | undefined) ?? undefined;
+        const handled = latestRuntimeRef.current?.dispatchInteraction({
           trigger: 'onClick',
-          blockId: blockId || String(blockProps.id || componentName),
+          blockId: latestBlockIdRef.current || String(curProps.id || componentName),
           blockType: componentName,
           componentBinding,
+          componentData: latestComponentDataRef.current,
+          ownerDocument: ownerDoc,
           extraPayload: {
             clickedText: String(msg.text || ''),
             href: String(msg.href || ''),
@@ -376,8 +436,12 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
         const href = String(msg.href || '').trim();
         if (!handled && msg.tagName === 'A' && href) {
           if (href.startsWith('#')) {
-            const target = ownerDoc.querySelector(href);
-            target?.scrollIntoView({ behavior: 'smooth' });
+            try {
+              const target = ownerDoc.querySelector(href);
+              target?.scrollIntoView({ behavior: 'smooth' });
+            } catch {
+              // Ignore malformed selector
+            }
           } else if (/^https?:\/\//i.test(href)) {
             window.open(href, '_blank', 'noopener,noreferrer');
           }
@@ -398,7 +462,7 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
         window.removeEventListener('message', handleMessage);
       }
     };
-  }, [blockId, blockProps, componentName, instanceId, loadState.srcDoc, runtime, sendRenderPayload]);
+  }, [componentName, instanceId, loadState.srcDoc]);
 
   // 3. Push reactive props & OKLCH theme updates into the live sandbox without recreating the iframe
   useEffect(() => {
@@ -410,10 +474,11 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
   const isCurrent = loadState.instanceId === instanceId;
   const isError = isCurrent && loadState.status === 'error';
   const isLoading = !isCurrent || loadState.status === 'loading';
+  const visibilityCls = visibilityClassName(blockProps.visibility as VisibilityMode | undefined);
 
   return (
     <div
-      className="relative w-full"
+      className={`${visibilityCls} relative w-full`}
       data-brick-sandbox="true"
       data-sandbox-component={componentName}
       data-sandbox-version={effectiveVersion}
@@ -453,7 +518,7 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
             sandbox="allow-scripts"
             srcDoc={loadState.srcDoc || undefined}
             className="block w-full border-0 bg-transparent"
-            style={{ height: `${iframeHeight}px`, minHeight: '64px' }}
+            style={{ height: `${iframeHeight}px`, minHeight: iframeHeight === 0 ? '0px' : '48px' }}
           />
 
           {isLoading && (

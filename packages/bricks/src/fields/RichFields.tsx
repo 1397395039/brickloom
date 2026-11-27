@@ -1,0 +1,377 @@
+import React, { useContext, useState } from 'react';
+import { BUILTIN_ART_TOKENS } from '@brick/spec';
+import { resolveVisualSrc } from '../art/ArtVisual.js';
+import { StudioApiBridgeContext } from './ApiBindingField.js';
+
+const ART_LABELS: Record<string, string> = {
+  'art://coffee-roast': '精品咖啡主图',
+  'art://promo-burst': '大促礼盒视觉',
+  'art://minimal-arch': '极简陈列礼盒',
+  'art://gift-box': '定制伴手礼盒',
+  'art://bakery-warm': '暖调烘焙豆图',
+  'art://studio-product': '影棚静物产品',
+  'art://botanical-tea': '东方茶饮静物',
+  'art://tech-wave': '黑金数码科技',
+};
+
+export const ImagePickerField: React.FC<{
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+}> = ({ label, value, onChange }) => {
+  const bridge = useContext(StudioApiBridgeContext);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const uploaded = bridge.uploadedAssets ?? [];
+  const previewSrc = value ? resolveVisualSrc(value) : '';
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+        <span style={{ fontSize: 12, fontWeight: 600, color: '#1d1d1f' }}>{label}</span>
+        <button
+          type="button"
+          onClick={() => setGalleryOpen((v) => !v)}
+          style={{
+            border: '1px solid rgba(0, 113, 227, 0.25)',
+            borderRadius: 6,
+            padding: '2px 7px',
+            backgroundColor: galleryOpen ? '#0071e3' : 'rgba(0, 113, 227, 0.08)',
+            color: galleryOpen ? '#ffffff' : '#0071e3',
+            fontSize: 10.5,
+            fontWeight: 600,
+            cursor: 'pointer',
+          }}
+        >
+          {galleryOpen ? '收起图库' : '选素材图'}
+        </button>
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div
+          style={{
+            width: 36,
+            height: 28,
+            borderRadius: 6,
+            overflow: 'hidden',
+            border: '1px solid rgba(0,0,0,0.1)',
+            backgroundColor: '#f5f5f7',
+            flexShrink: 0,
+          }}
+        >
+          {previewSrc && (
+            <img
+              src={previewSrc}
+              alt={label}
+              style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+            />
+          )}
+        </div>
+        <input
+          type="text"
+          value={value || ''}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="art://coffee-roast 或图片 URL"
+          style={{
+            flex: 1,
+            minWidth: 0,
+            height: 30,
+            padding: '0 8px',
+            borderRadius: 8,
+            border: '1px solid rgba(0,0,0,0.12)',
+            backgroundColor: '#ffffff',
+            fontSize: 11.5,
+            fontFamily: 'ui-monospace, monospace',
+          }}
+        />
+      </div>
+
+      {galleryOpen && (
+        <div
+          style={{
+            borderRadius: 10,
+            border: '1px solid rgba(0,0,0,0.08)',
+            backgroundColor: '#f5f5f7',
+            padding: 8,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          {uploaded.length > 0 && (
+            <div>
+              <div style={{ fontSize: 10.5, fontWeight: 600, color: '#6e6e73', marginBottom: 4 }}>
+                已上传品牌素材 ({uploaded.length})
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
+                {uploaded.map((asset) => {
+                  const selected = value === asset.dataUrl || value === `asset://${asset.id}`;
+                  return (
+                    <button
+                      key={asset.id}
+                      type="button"
+                      title={asset.name}
+                      onClick={() => {
+                        onChange(asset.dataUrl);
+                        setGalleryOpen(false);
+                      }}
+                      style={{
+                        padding: 0,
+                        border: selected ? '2px solid #0071e3' : '1px solid rgba(0,0,0,0.1)',
+                        borderRadius: 6,
+                        overflow: 'hidden',
+                        aspectRatio: '4 / 3',
+                        cursor: 'pointer',
+                        backgroundColor: '#ffffff',
+                      }}
+                    >
+                      <img
+                        src={asset.dataUrl}
+                        alt={asset.name}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div>
+            <div style={{ fontSize: 10.5, fontWeight: 600, color: '#6e6e73', marginBottom: 4 }}>
+              内置商业摄影底图
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
+              {BUILTIN_ART_TOKENS.map((token) => {
+                const selected = value === token;
+                return (
+                  <button
+                    key={token}
+                    type="button"
+                    title={ART_LABELS[token] || token}
+                    onClick={() => {
+                      onChange(token);
+                      setGalleryOpen(false);
+                    }}
+                    style={{
+                      padding: 0,
+                      border: selected ? '2px solid #0071e3' : '1px solid rgba(0,0,0,0.1)',
+                      borderRadius: 6,
+                      overflow: 'hidden',
+                      aspectRatio: '4 / 3',
+                      cursor: 'pointer',
+                      backgroundColor: '#ffffff',
+                    }}
+                  >
+                    <img
+                      src={resolveVisualSrc(token)}
+                      alt={ART_LABELS[token] || token}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+function padTwoDigits(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function isoToLocalInput(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${padTwoDigits(d.getMonth() + 1)}-${padTwoDigits(d.getDate())}T${padTwoDigits(d.getHours())}:${padTwoDigits(d.getMinutes())}`;
+}
+
+export const DateTimePickerField: React.FC<{
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+}> = ({ label, value, onChange }) => {
+  const localVal = isoToLocalInput(value || '');
+
+  const setOffsetHours = (hours: number) => {
+    const next = new Date(Date.now() + hours * 3600 * 1000);
+    onChange(next.toISOString());
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <span style={{ fontSize: 12, fontWeight: 600, color: '#1d1d1f' }}>{label}</span>
+      <input
+        type="datetime-local"
+        value={localVal}
+        onChange={(e) => {
+          const parsed = new Date(e.target.value);
+          if (!Number.isNaN(parsed.getTime())) {
+            onChange(parsed.toISOString());
+          }
+        }}
+        style={{
+          height: 32,
+          padding: '0 8px',
+          borderRadius: 8,
+          border: '1px solid rgba(0,0,0,0.12)',
+          backgroundColor: '#ffffff',
+          fontSize: 12,
+        }}
+      />
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+        {[
+          { label: '+24小时', hours: 24 },
+          { label: '+3天', hours: 72 },
+          { label: '+7天', hours: 168 },
+        ].map((preset) => (
+          <button
+            key={preset.label}
+            type="button"
+            onClick={() => setOffsetHours(preset.hours)}
+            style={{
+              border: '1px solid rgba(0,0,0,0.1)',
+              borderRadius: 6,
+              padding: '2px 7px',
+              backgroundColor: '#f5f5f7',
+              color: '#1d1d1f',
+              fontSize: 10.5,
+              fontWeight: 500,
+              cursor: 'pointer',
+            }}
+          >
+            {preset.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+export const UrlInputField: React.FC<{
+  label: string;
+  kind: 'url' | 'webhook';
+  value: string;
+  onChange: (next: string) => void;
+}> = ({ label, kind, value, onChange }) => {
+  const trimmed = (value || '').trim();
+  const status = !trimmed
+    ? null
+    : trimmed.startsWith('#')
+      ? { ok: true, text: '页内锚点' }
+      : /^https?:\/\//i.test(trimmed)
+        ? { ok: true, text: kind === 'webhook' ? 'Webhook URL' : '外部链接' }
+        : trimmed.startsWith('/')
+          ? { ok: true, text: '站内路径' }
+          : { ok: false, text: '建议以 https:// 或 # 开头' };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+        <span style={{ fontSize: 12, fontWeight: 600, color: '#1d1d1f' }}>{label}</span>
+        {status && (
+          <span
+            style={{
+              fontSize: 10,
+              fontWeight: 600,
+              color: status.ok ? '#15803d' : '#b45309',
+            }}
+          >
+            {status.text}
+          </span>
+        )}
+      </div>
+      <input
+        type="text"
+        value={value || ''}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={kind === 'webhook' ? 'https://open.feishu.cn/open-apis/bot/v2/hook/...' : '#lead-form 或 https://...'}
+        style={{
+          height: 30,
+          padding: '0 8px',
+          borderRadius: 8,
+          border: `1px solid ${status && !status.ok ? '#f59e0b' : 'rgba(0,0,0,0.12)'}`,
+          backgroundColor: '#ffffff',
+          fontSize: 11.5,
+          fontFamily: 'ui-monospace, monospace',
+        }}
+      />
+    </div>
+  );
+};
+
+export const StringListField: React.FC<{
+  label: string;
+  value: unknown;
+  onChange: (next: string[]) => void;
+}> = ({ label, value, onChange }) => {
+  const list: string[] = Array.isArray(value)
+    ? value.map((item) => (typeof item === 'string' ? item : String((item as any)?.value ?? '')))
+    : [];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <span style={{ fontSize: 12, fontWeight: 600, color: '#1d1d1f' }}>{label}</span>
+        <button
+          type="button"
+          onClick={() => onChange([...list, ''])}
+          style={{
+            border: '1px solid rgba(0, 113, 227, 0.25)',
+            borderRadius: 6,
+            padding: '2px 7px',
+            backgroundColor: 'rgba(0, 113, 227, 0.08)',
+            color: '#0071e3',
+            fontSize: 10.5,
+            fontWeight: 600,
+            cursor: 'pointer',
+          }}
+        >
+          + 添加
+        </button>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        {list.map((entry, idx) => (
+          <div key={idx} style={{ display: 'flex', gap: 4 }}>
+            <input
+              type="text"
+              value={entry}
+              onChange={(e) => {
+                const next = [...list];
+                next[idx] = e.target.value;
+                onChange(next);
+              }}
+              style={{
+                flex: 1,
+                height: 28,
+                padding: '0 8px',
+                borderRadius: 6,
+                border: '1px solid rgba(0,0,0,0.12)',
+                backgroundColor: '#ffffff',
+                fontSize: 11.5,
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => onChange(list.filter((_, i) => i !== idx))}
+              style={{
+                border: '1px solid rgba(0,0,0,0.1)',
+                borderRadius: 6,
+                padding: '0 7px',
+                backgroundColor: '#f5f5f7',
+                color: '#6e6e73',
+                fontSize: 11,
+                cursor: 'pointer',
+              }}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};

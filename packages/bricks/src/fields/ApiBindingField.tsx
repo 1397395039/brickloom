@@ -7,11 +7,13 @@ import {
   type GoogleApiData,
   type GoogleApiResponse,
   type PageApiConfig,
+  type UploadedAsset,
 } from '@brick/spec';
 
 export interface StudioApiBridgeValue {
   pageDataSource?: PageApiConfig;
   pageApiResponse?: GoogleApiResponse | null;
+  uploadedAssets?: UploadedAsset[];
   onOpenPageApiModal?: () => void;
 }
 
@@ -337,6 +339,45 @@ export const ApiBindingField: React.FC<ApiBindingFieldProps> = ({
               >
                 一键接入「{brickLabel}」Google 协议示例 API
               </button>
+
+              {/* Custom API Method & Polling Interval */}
+              <div style={{ display: 'grid', gridTemplateColumns: '84px 1fr', gap: 5 }}>
+                <select
+                  value={binding.method ?? 'GET'}
+                  onChange={(e) => update({ method: e.target.value as 'GET' | 'POST' })}
+                  style={{
+                    height: 26,
+                    padding: '0 6px',
+                    borderRadius: 6,
+                    border: '1px solid rgba(0,0,0,0.12)',
+                    backgroundColor: '#ffffff',
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                  }}
+                >
+                  <option value="GET">GET</option>
+                  <option value="POST">POST</option>
+                </select>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <span style={{ fontSize: 10.5, color: '#6e6e73', whiteSpace: 'nowrap' }}>轮询(秒):</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={3600}
+                    value={binding.refreshIntervalSec ?? 0}
+                    onChange={(e) => update({ refreshIntervalSec: Math.max(0, Number(e.target.value) || 0) })}
+                    style={{
+                      width: '100%',
+                      height: 26,
+                      padding: '0 6px',
+                      borderRadius: 6,
+                      border: '1px solid rgba(0,0,0,0.12)',
+                      backgroundColor: '#ffffff',
+                      fontSize: 10.5,
+                    }}
+                  />
+                </div>
+              </div>
             </div>
           )}
 
@@ -509,8 +550,11 @@ export const ApiBindingField: React.FC<ApiBindingFieldProps> = ({
                       <option value="gt">&gt;</option>
                       <option value="gte">&gt;=</option>
                       <option value="lt">&lt;</option>
+                      <option value="lte">&lt;=</option>
                       <option value="eq">==</option>
                       <option value="neq">!=</option>
+                      <option value="contains">包含</option>
+                      <option value="exists">存在</option>
                       <option value="truthy">为真</option>
                     </select>
                     <input
@@ -570,39 +614,71 @@ export const ApiBindingField: React.FC<ApiBindingFieldProps> = ({
                     <option value="copyText">复制接口参数（如券码）</option>
                     <option value="openUrl">跳转接口链接</option>
                     <option value="scrollTo">平滑滚动到区块（如 #lead-form）</option>
+                    <option value="webhook">触发外部 Webhook 通知</option>
                   </select>
 
                   {binding.clickAction && binding.clickAction.type !== 'none' && (
-                    <input
-                      value={binding.clickAction.value}
-                      onChange={(e) =>
-                        update({
-                          clickAction: {
-                            ...binding.clickAction!,
-                            value: e.target.value,
-                          },
-                        })
-                      }
-                      placeholder={
-                        binding.clickAction.type === 'toast'
-                          ? '例如：已领取 {{fields.couponCode}}'
-                          : binding.clickAction.type === 'copyText'
-                            ? '例如：{{fields.couponCode}}'
-                            : binding.clickAction.type === 'openUrl'
-                              ? '例如：{{fields.buyUrl}}'
-                              : '#lead-form'
-                      }
-                      style={{
-                        width: '100%',
-                        height: 26,
-                        padding: '0 7px',
-                        borderRadius: 4,
-                        border: '1px solid #d1d5db',
-                        backgroundColor: '#ffffff',
-                        fontSize: 10.5,
-                        fontFamily: 'ui-monospace, monospace',
-                      }}
-                    />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <input
+                        value={binding.clickAction.value}
+                        onChange={(e) =>
+                          update({
+                            clickAction: {
+                              ...binding.clickAction!,
+                              value: e.target.value,
+                            },
+                          })
+                        }
+                        placeholder={
+                          binding.clickAction.type === 'toast'
+                            ? '例如：已领取 {{fields.couponCode}}'
+                            : binding.clickAction.type === 'copyText'
+                              ? '例如：{{fields.couponCode}}'
+                              : binding.clickAction.type === 'openUrl'
+                                ? '例如：{{fields.buyUrl}}'
+                                : binding.clickAction.type === 'webhook'
+                                  ? '例如：https://open.feishu.cn/open-apis/bot/v2/hook/...'
+                                  : '#lead-form'
+                        }
+                        style={{
+                          width: '100%',
+                          height: 26,
+                          padding: '0 7px',
+                          borderRadius: 4,
+                          border: '1px solid #d1d5db',
+                          backgroundColor: '#ffffff',
+                          fontSize: 10.5,
+                          fontFamily: 'ui-monospace, monospace',
+                        }}
+                      />
+                      {(binding.clickAction.type === 'copyText' || binding.clickAction.type === 'toast') && (
+                        <input
+                          value={binding.clickAction.secondaryValue ?? ''}
+                          onChange={(e) =>
+                            update({
+                              clickAction: {
+                                ...binding.clickAction!,
+                                secondaryValue: e.target.value,
+                              },
+                            })
+                          }
+                          placeholder={
+                            binding.clickAction.type === 'copyText'
+                              ? '复制成功提示文案（可选），如：已复制券码 {{fields.couponCode}}'
+                              : 'Toast 级别（可选）：info / success / warning'
+                          }
+                          style={{
+                            width: '100%',
+                            height: 26,
+                            padding: '0 7px',
+                            borderRadius: 4,
+                            border: '1px solid #d1d5db',
+                            backgroundColor: '#ffffff',
+                            fontSize: 10.5,
+                          }}
+                        />
+                      )}
+                    </div>
                   )}
                 </div>
               </div>

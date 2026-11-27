@@ -15,6 +15,7 @@ export default defineConfig({
     alias: {
       '@brick/spec': resolve(__dirname, '../../packages/spec/src/index.ts'),
       '@brick/bricks/catalog': resolve(__dirname, '../../packages/bricks/src/catalog.ts'),
+      '@brick/bricks/ui': resolve(__dirname, '../../packages/bricks/src/ui/index.ts'),
       '@brick/bricks': resolve(__dirname, '../../packages/bricks/src/index.tsx'),
     },
   },

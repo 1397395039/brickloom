@@ -12,7 +12,7 @@ import { sectionSplitCatalogEntry } from './blocks/section-split/schema.js';
 import { stickyBottomCtaCatalogEntry } from './blocks/sticky-bottom-cta/schema.js';
 
 /**
- * Pure TypeScript / Zod brick catalog — zero React/AntD/DOM runtime imports!
+ * Pure TypeScript / Zod brick catalog — zero React/UI/DOM runtime imports!
  * Safe to import directly inside Node.js (agent-server & mcp-server).
  */
 export const BRICK_CATALOG: readonly BrickCatalogEntry[] = [

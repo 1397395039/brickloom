@@ -1,15 +1,12 @@
 import React from 'react';
-import { Collapse } from 'antd';
-import { ChevronDown } from 'lucide-react';
 import { resolveBrickColors, visibilityClassName } from '@brick/spec';
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '../../ui/index.js';
 import type { FaqAccordionProps } from './schema.js';
-
-const renderExpandIcon = ({ isActive }: { isActive?: boolean }) => (
-  <ChevronDown
-    className={`h-4 w-4 transition-transform duration-200 ${isActive ? 'rotate-180' : ''}`}
-    style={{ color: 'var(--brick-text-muted)' }}
-  />
-);
 
 export const FaqAccordion: React.FC<FaqAccordionProps> = ({
   visibility,
@@ -24,23 +21,6 @@ export const FaqAccordion: React.FC<FaqAccordionProps> = ({
     { buttonBgColor, buttonTextColor, numberColor },
     { numberColor: 'var(--brick-text-muted)' },
   );
-
-  const items = faqs.map((faq, idx) => ({
-    key: String(idx),
-    label: (
-      <span className="inline-flex items-baseline gap-2.5 text-[15px] font-semibold tracking-tight" style={{ color: 'var(--brick-text)' }}>
-        <span className="font-mono text-xs font-bold tabular-nums" style={{ color: colors.numberColor }}>
-          {String(idx + 1).padStart(2, '0')}
-        </span>
-        <span>{faq.question}</span>
-      </span>
-    ),
-    children: (
-      <p className="m-0 pb-2 text-sm leading-[1.7]" style={{ color: 'var(--brick-text-muted)' }}>
-        {faq.answer}
-      </p>
-    ),
-  }));
 
   return (
     <section
@@ -70,14 +50,24 @@ export const FaqAccordion: React.FC<FaqAccordionProps> = ({
             borderBottom: '1px solid var(--brick-border)',
           }}
         >
-          <Collapse
-            bordered={false}
-            defaultActiveKey={['0']}
-            expandIconPosition="end"
-            expandIcon={renderExpandIcon}
-            items={items}
-            style={{ backgroundColor: 'transparent' }}
-          />
+          <Accordion defaultValue={['0']} multiple={false}>
+            {faqs.map((faq, idx) => (
+              <AccordionItem key={`${faq.question}-${idx}`} value={String(idx)}>
+                <AccordionTrigger>
+                  <span
+                    className="font-mono text-xs font-bold tabular-nums"
+                    style={{ color: colors.numberColor }}
+                  >
+                    {String(idx + 1).padStart(2, '0')}
+                  </span>
+                  <span className="min-w-0 flex-1">{faq.question}</span>
+                </AccordionTrigger>
+                <AccordionContent>
+                  <p className="m-0 pl-7">{faq.answer}</p>
+                </AccordionContent>
+              </AccordionItem>
+            ))}
+          </Accordion>
         </div>
       </div>
     </section>

@@ -1,49 +1,50 @@
-import React, { createContext, useContext, useMemo } from 'react';
-import { StyleProvider } from '@ant-design/cssinjs';
-import { ConfigProvider, theme as antdTheme } from 'antd';
+import React, { createContext, useContext, useMemo, useState } from 'react';
 import {
   generateSafeThemeFromSeed,
-  themeToAntdToken,
   themeToCssVariables,
   type BrandThemeTokens,
 } from '@brick/spec';
 
 const BrandThemeContext = createContext<BrandThemeTokens>(generateSafeThemeFromSeed({}));
+const BrandPortalContainerContext = createContext<HTMLElement | null>(null);
 
 export function useBrandTheme(): BrandThemeTokens {
   return useContext(BrandThemeContext);
 }
 
+/**
+ * Returns the active portal mount container inside the themed Brick root (works seamlessly
+ * inside Puck's iframe document while inheriting every `--brick-*` and Shadcn CSS variable).
+ */
+export function useBrandPortalContainer(): HTMLElement | null {
+  return useContext(BrandPortalContainerContext);
+}
+
 export interface BrandThemeProviderProps {
   theme: BrandThemeTokens;
   /**
-   * Pass the iframe's document.head when rendering inside Puck's iframe
-   * so Ant Design cssinjs styles inject directly into the iframe instead of the parent window.
+   * Optional explicit mount target for Base UI portals (`Dialog.Portal`, `Popover.Portal`, etc.).
+   * Defaults to an internal portal host mounted inside the themed root container.
    */
+  popupContainer?: HTMLElement | null;
+  /** @deprecated No longer needed after migrating from CSS-in-JS to Tailwind + Base UI. */
   styleContainer?: HTMLElement | ShadowRoot;
-  popupContainer?: HTMLElement;
   className?: string;
   children: React.ReactNode;
 }
 
 export const BrandThemeProvider: React.FC<BrandThemeProviderProps> = ({
   theme,
-  styleContainer,
   popupContainer,
   className,
   children,
 }) => {
   const cssVars = useMemo(() => themeToCssVariables(theme), [theme]);
-  const antdTokens = useMemo(() => themeToAntdToken(theme), [theme]);
+  const [internalPortalEl, setInternalPortalEl] = useState<HTMLDivElement | null>(null);
+  const effectivePortal = internalPortalEl ?? popupContainer ?? null;
 
-  const inner = (
-    <ConfigProvider
-      theme={{
-        algorithm: theme.mode === 'dark' ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
-        token: antdTokens,
-      }}
-      getPopupContainer={(trigger) => popupContainer ?? trigger?.ownerDocument?.body ?? document.body}
-    >
+  return (
+    <BrandPortalContainerContext.Provider value={effectivePortal}>
       <BrandThemeContext.Provider value={theme}>
         <div
           data-brick-root="true"
@@ -60,18 +61,9 @@ export const BrandThemeProvider: React.FC<BrandThemeProviderProps> = ({
           }}
         >
           {children}
+          <div ref={setInternalPortalEl} data-brick-portal-host="true" />
         </div>
       </BrandThemeContext.Provider>
-    </ConfigProvider>
+    </BrandPortalContainerContext.Provider>
   );
-
-  if (styleContainer) {
-    return (
-      <StyleProvider container={styleContainer} hashPriority="high">
-        {inner}
-      </StyleProvider>
-    );
-  }
-
-  return <StyleProvider hashPriority="high">{inner}</StyleProvider>;
 };

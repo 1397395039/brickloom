@@ -20,6 +20,7 @@ export interface RuntimeToastItem {
 
 export interface RuntimeDataContextValue {
   config: PageApiConfig;
+  editMode: boolean;
   status: 'idle' | 'loading' | 'ready' | 'error';
   data: GoogleApiData | null;
   rawResponse: GoogleApiResponse | null;
@@ -34,6 +35,7 @@ export interface RuntimeDataContextValue {
     componentBinding?: BrickApiBinding | null;
     componentData?: GoogleApiData | null;
     extraPayload?: Record<string, unknown>;
+    ownerDocument?: Document | null;
   }) => boolean;
 }
 
@@ -41,6 +43,20 @@ const RuntimeDataContext = createContext<RuntimeDataContextValue | null>(null);
 
 export function useRuntimeData(): RuntimeDataContextValue | null {
   return useContext(RuntimeDataContext);
+}
+
+async function parseCheckedJsonResponse(res: Response): Promise<unknown> {
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (json && typeof json === 'object' && ('error' in json || 'apiVersion' in json)) {
+      return json;
+    }
+    throw new Error(`接口返回 HTTP ${res.status}`);
+  }
+  if (json === null) {
+    throw new Error(`接口返回了非 JSON 内容 (HTTP ${res.status})`);
+  }
+  return json;
 }
 
 async function fetchGoogleApiPayload(config: PageApiConfig): Promise<unknown> {
@@ -63,7 +79,7 @@ async function fetchGoogleApiPayload(config: PageApiConfig): Promise<unknown> {
       },
       body: config.method === 'POST' && config.requestBody.trim() ? config.requestBody : undefined,
     });
-    return await res.json();
+    return await parseCheckedJsonResponse(res);
   }
 
   // Try direct CORS fetch first; if blocked by browser CORS, fall back seamlessly to local server proxy
@@ -77,7 +93,7 @@ async function fetchGoogleApiPayload(config: PageApiConfig): Promise<unknown> {
       },
       body: config.method === 'POST' && config.requestBody.trim() ? config.requestBody : undefined,
     });
-    return await directRes.json();
+    return await parseCheckedJsonResponse(directRes);
   } catch {
     const proxyRes = await fetch('/api/proxy/google-api', {
       method: 'POST',
@@ -89,13 +105,14 @@ async function fetchGoogleApiPayload(config: PageApiConfig): Promise<unknown> {
         body: config.method === 'POST' ? config.requestBody : undefined,
       }),
     });
-    return await proxyRes.json();
+    return await parseCheckedJsonResponse(proxyRes);
   }
 }
 
 interface RuntimeDataProviderProps {
   config?: PageApiConfig;
   initialResponse?: GoogleApiResponse | null;
+  editMode?: boolean;
   children: React.ReactNode;
 }
 
@@ -107,6 +124,7 @@ interface RuntimeDataProviderProps {
 export const RuntimeDataProvider: React.FC<RuntimeDataProviderProps> = ({
   config: rawConfig,
   initialResponse,
+  editMode = false,
   children,
 }) => {
   const config = useMemo(() => rawConfig ?? createDefaultPageApiConfig(), [rawConfig]);
@@ -188,12 +206,17 @@ export const RuntimeDataProvider: React.FC<RuntimeDataProviderProps> = ({
   }, [config, endpointKey]);
 
   useEffect(() => {
-    if (!config.enabled || !config.endpoint.trim() || initialResponse?.data) {
+    if (!config.enabled || !config.endpoint.trim()) {
       return undefined;
     }
-    const kick = window.setTimeout(() => {
-      void refetch();
-    }, 0);
+    // SWR behavior: when `initialResponse` is provided, render it immediately for zero flash,
+    // while still performing background revalidation (non-edit mode) and honoring `refreshIntervalSec`.
+    let kick: number | undefined;
+    if (!initialResponse?.data || !editMode) {
+      kick = window.setTimeout(() => {
+        void refetch();
+      }, initialResponse?.data ? 50 : 0);
+    }
 
     let intervalId: number | undefined;
     if (config.refreshIntervalSec > 0) {
@@ -202,33 +225,37 @@ export const RuntimeDataProvider: React.FC<RuntimeDataProviderProps> = ({
       }, Math.max(5, config.refreshIntervalSec) * 1000);
     }
     return () => {
-      window.clearTimeout(kick);
+      if (kick !== undefined) window.clearTimeout(kick);
       if (intervalId !== undefined) window.clearInterval(intervalId);
     };
-  }, [config.enabled, config.endpoint, config.refreshIntervalSec, initialResponse, refetch]);
+  }, [config.enabled, config.endpoint, config.refreshIntervalSec, editMode, initialResponse, refetch]);
 
   const isSameFetchKey = fetchState.endpointKey === endpointKey;
+  const liveFetchedData = isSameFetchKey ? fetchState.data : null;
+  const liveFetchedRaw = isSameFetchKey ? fetchState.rawResponse : null;
   const rawResponse = !config.enabled
     ? null
-    : initialResponse ?? (isSameFetchKey ? fetchState.rawResponse : null) ?? config.fallbackResponse ?? null;
+    : liveFetchedRaw ?? initialResponse ?? config.fallbackResponse ?? null;
   const data = !config.enabled
     ? null
-    : initialResponse?.data ?? (isSameFetchKey ? fetchState.data : null) ?? config.fallbackResponse?.data ?? null;
+    : liveFetchedData ?? initialResponse?.data ?? config.fallbackResponse?.data ?? null;
   const status: 'idle' | 'loading' | 'ready' | 'error' = !config.enabled
     ? 'idle'
-    : initialResponse?.data
+    : liveFetchedData
       ? 'ready'
-      : isSameFetchKey
-        ? fetchState.status
-        : config.fallbackResponse?.data
-          ? 'ready'
-          : 'idle';
-  const error = !config.enabled || initialResponse?.data ? null : isSameFetchKey ? fetchState.error : null;
+      : initialResponse?.data
+        ? 'ready'
+        : isSameFetchKey
+          ? fetchState.status
+          : config.fallbackResponse?.data
+            ? 'ready'
+            : 'idle';
+  const error = !config.enabled ? null : isSameFetchKey ? fetchState.error : null;
   const protocolValid = isSameFetchKey ? fetchState.protocolValid : true;
   const lastFetchedAt = isSameFetchKey ? fetchState.lastFetchedAt : null;
 
   const executeAction = useCallback(
-    (action: InteractionAction, extraPayload?: Record<string, unknown>) => {
+    (action: InteractionAction, extraPayload?: Record<string, unknown>, ownerDoc?: Document | null) => {
       switch (action.type) {
         case 'toast':
           pushToast(action.message, action.level);
@@ -249,15 +276,19 @@ export const RuntimeDataProvider: React.FC<RuntimeDataProviderProps> = ({
           }
           break;
         case 'scrollTo': {
-          const el = document.querySelector(action.selector);
-          el?.scrollIntoView({ behavior: 'smooth' });
+          const targetDoc = ownerDoc ?? document;
+          try {
+            const el = targetDoc.querySelector(action.selector);
+            el?.scrollIntoView({ behavior: 'smooth' });
+          } catch {
+            // Ignore malformed CSS selector gracefully
+          }
           break;
         }
         case 'webhook':
           if (/^https?:\/\//i.test(action.url)) {
             fetch(action.url, {
               method: 'POST',
-              mode: 'no-cors',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 ...action.payload,
@@ -282,6 +313,7 @@ export const RuntimeDataProvider: React.FC<RuntimeDataProviderProps> = ({
       componentBinding?: BrickApiBinding | null;
       componentData?: GoogleApiData | null;
       extraPayload?: Record<string, unknown>;
+      ownerDocument?: Document | null;
     }): boolean => {
       const matched = collectMatchedInteractionActions({
         trigger: params.trigger,
@@ -294,7 +326,7 @@ export const RuntimeDataProvider: React.FC<RuntimeDataProviderProps> = ({
       });
       if (matched.length === 0) return false;
       for (const item of matched) {
-        executeAction(item.action, params.extraPayload);
+        executeAction(item.action, params.extraPayload, params.ownerDocument);
       }
       return true;
     },
@@ -304,6 +336,7 @@ export const RuntimeDataProvider: React.FC<RuntimeDataProviderProps> = ({
   const ctxValue = useMemo<RuntimeDataContextValue>(
     () => ({
       config,
+      editMode,
       status,
       data,
       rawResponse,
@@ -313,7 +346,7 @@ export const RuntimeDataProvider: React.FC<RuntimeDataProviderProps> = ({
       refetch,
       dispatchInteraction,
     }),
-    [config, status, data, rawResponse, error, protocolValid, lastFetchedAt, refetch, dispatchInteraction],
+    [config, editMode, status, data, rawResponse, error, protocolValid, lastFetchedAt, refetch, dispatchInteraction],
   );
 
   return (
@@ -361,7 +394,8 @@ export const RuntimeDataProvider: React.FC<RuntimeDataProviderProps> = ({
 interface RuntimeBrickWrapperProps {
   blockType: string;
   props: Record<string, unknown>;
-  children: (resolvedProps: Record<string, unknown>) => React.ReactNode;
+  editMode?: boolean;
+  children: (resolvedProps: Record<string, unknown>, componentData: GoogleApiData | null) => React.ReactNode;
 }
 
 /**
@@ -373,9 +407,11 @@ interface RuntimeBrickWrapperProps {
 export const RuntimeBrickWrapper: React.FC<RuntimeBrickWrapperProps> = ({
   blockType,
   props,
+  editMode: editModeProp,
   children,
 }) => {
   const runtime = useRuntimeData();
+  const isEditMode = editModeProp ?? runtime?.editMode ?? false;
   const runtimeConfig = runtime?.config;
   const runtimeData = runtime?.data;
   const blockId = typeof props.id === 'string' && props.id ? props.id : blockType;
@@ -470,6 +506,17 @@ export const RuntimeBrickWrapper: React.FC<RuntimeBrickWrapperProps> = ({
       const interactive = target?.closest('a, button');
       if (!interactive) return;
 
+      // Never hijack internal UI controls (Accordion triggers, Dialog close/triggers, Form submits, local copy buttons)
+      const isLocalControl =
+        interactive.hasAttribute('data-brick-local-control') ||
+        interactive.hasAttribute('aria-expanded') ||
+        interactive.hasAttribute('data-claim-code') ||
+        (interactive.tagName === 'BUTTON' && (interactive as HTMLButtonElement).type === 'submit') ||
+        Boolean(interactive.closest('[role="dialog"]'));
+      if (isLocalControl && !interactive.hasAttribute('data-brick-cta')) {
+        return;
+      }
+
       const matched = collectMatchedInteractionActions({
         trigger: 'onClick',
         blockId,
@@ -497,6 +544,7 @@ export const RuntimeBrickWrapper: React.FC<RuntimeBrickWrapperProps> = ({
         blockType,
         componentBinding,
         componentData,
+        ownerDocument: e.currentTarget.ownerDocument,
         extraPayload: { clickedText: interactive.textContent?.trim() || '' },
       });
     },
@@ -504,6 +552,23 @@ export const RuntimeBrickWrapper: React.FC<RuntimeBrickWrapperProps> = ({
   );
 
   if (resolved.hidden) {
+    if (isEditMode) {
+      return (
+        <div
+          data-brick-id={blockId}
+          data-brick-type={blockType}
+          data-brick-hidden-in-edit="true"
+          className="mx-auto my-2 flex max-w-6xl items-center justify-between gap-3 rounded-xl border border-dashed border-amber-400/80 bg-amber-50/75 px-4 py-3 text-xs text-amber-900"
+        >
+          <span>
+            <strong>{blockType}</strong> 当前已被动态 API 规则隐藏（发布/预览时不可见，编辑态保留占位以便点击调整属性）
+          </span>
+          <span className="shrink-0 rounded-full bg-amber-200/80 px-2 py-0.5 text-[10px] font-semibold">
+            API 条件隐藏
+          </span>
+        </div>
+      );
+    }
     return null;
   }
 
@@ -514,7 +579,7 @@ export const RuntimeBrickWrapper: React.FC<RuntimeBrickWrapperProps> = ({
       data-brick-type={blockType}
       data-api-bound={componentBinding?.enabled ? componentBinding.sourceMode : undefined}
     >
-      {children(resolved.props)}
+      {children(resolved.props, componentData)}
     </div>
   );
 };

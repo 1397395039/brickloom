@@ -16,11 +16,18 @@ import { SandboxBrickHost, SandboxRuntimeConfigContext } from './custom/SandboxB
 import { ApiBindingField, StudioApiBridgeContext } from './fields/ApiBindingField.js';
 import { ColorPickerField } from './fields/ColorPickerField.js';
 import {
+  DateTimePickerField,
+  ImagePickerField,
+  StringListField,
+  UrlInputField,
+} from './fields/RichFields.js';
+import {
   RuntimeBrickWrapper,
   RuntimeDataProvider,
   useRuntimeData,
 } from './runtime/RuntimeDataProvider.js';
-import { BrandThemeProvider, useBrandTheme } from './theme/BrandThemeProvider.js';
+import { BrandThemeProvider, useBrandPortalContainer, useBrandTheme } from './theme/BrandThemeProvider.js';
+import * as BrickUi from './ui/index.js';
 import { CountdownBar } from './blocks/countdown-bar/index.js';
 import { countdownBarCatalogEntry } from './blocks/countdown-bar/schema.js';
 import { CouponStrip } from './blocks/coupon-strip/index.js';
@@ -92,24 +99,23 @@ class BrickErrorBoundary extends React.Component<
 }
 
 /**
- * Dynamically detects the iframe document head at mount time so Ant Design v5 cssinjs
- * injects styles inside Puck's iframe instead of leaking into the parent document!
+ * Dynamically detects the iframe document body at mount time so Base UI portals
+ * (`Dialog.Portal`, `Popover.Portal`, etc.) render inside Puck's iframe cleanly.
  */
 const AdaptiveThemeRoot: React.FC<{
   theme: BrandThemeTokens;
   dataSource?: PageApiConfig;
   initialApiResponse?: GoogleApiResponse | null;
+  editMode?: boolean;
   sandboxRuntimeBase?: string;
   children: React.ReactNode;
-}> = ({ theme, dataSource, initialApiResponse, sandboxRuntimeBase, children }) => {
+}> = ({ theme, dataSource, initialApiResponse, editMode = false, sandboxRuntimeBase, children }) => {
   const hostRef = React.useRef<HTMLDivElement | null>(null);
-  const [iframeHead, setIframeHead] = React.useState<HTMLElement | undefined>(undefined);
-  const [iframeBody, setIframeBody] = React.useState<HTMLElement | undefined>(undefined);
+  const [iframeBody, setIframeBody] = React.useState<HTMLElement | null>(null);
 
   React.useLayoutEffect(() => {
     const ownerDoc = hostRef.current?.ownerDocument;
     if (ownerDoc && ownerDoc !== document) {
-      setIframeHead(ownerDoc.head);
       setIframeBody(ownerDoc.body);
     }
   }, []);
@@ -122,8 +128,8 @@ const AdaptiveThemeRoot: React.FC<{
   return (
     <div ref={hostRef} className="min-h-screen">
       <SandboxRuntimeConfigContext.Provider value={sandboxCtx}>
-        <BrandThemeProvider theme={theme} styleContainer={iframeHead} popupContainer={iframeBody}>
-          <RuntimeDataProvider config={dataSource} initialResponse={initialApiResponse}>
+        <BrandThemeProvider theme={theme} popupContainer={iframeBody}>
+          <RuntimeDataProvider config={dataSource} initialResponse={initialApiResponse} editMode={editMode}>
             {children}
           </RuntimeDataProvider>
         </BrandThemeProvider>
@@ -137,6 +143,34 @@ const createColorFieldRenderer = (label: string, key: string) => {
     <ColorPickerField label={label} fieldKey={key} value={value ?? ''} onChange={onChange} />
   );
   return RenderColorField;
+};
+
+const createImageFieldRenderer = (label: string) => {
+  const RenderImageField = ({ value, onChange }: { value?: string; onChange: (val: string) => void }) => (
+    <ImagePickerField label={label} value={value ?? ''} onChange={onChange} />
+  );
+  return RenderImageField;
+};
+
+const createDateTimeFieldRenderer = (label: string) => {
+  const RenderDateTimeField = ({ value, onChange }: { value?: string; onChange: (val: string) => void }) => (
+    <DateTimePickerField label={label} value={value ?? ''} onChange={onChange} />
+  );
+  return RenderDateTimeField;
+};
+
+const createUrlFieldRenderer = (label: string, _key: string, kind: 'url' | 'webhook') => {
+  const RenderUrlField = ({ value, onChange }: { value?: string; onChange: (val: string) => void }) => (
+    <UrlInputField label={label} kind={kind} value={value ?? ''} onChange={onChange} />
+  );
+  return RenderUrlField;
+};
+
+const createStringArrayFieldRenderer = (label: string) => {
+  const RenderStringListField = ({ value, onChange }: { value?: unknown; onChange: (val: string[]) => void }) => (
+    <StringListField label={label} value={value} onChange={onChange} />
+  );
+  return RenderStringListField;
 };
 
 const createApiBindingFieldRenderer = (meta: {
@@ -173,6 +207,10 @@ export function buildPuckConfig(
   const components: Record<string, any> = {};
   const fieldOptions = {
     colorFieldRenderer: createColorFieldRenderer,
+    imageFieldRenderer: createImageFieldRenderer,
+    datetimeFieldRenderer: createDateTimeFieldRenderer,
+    urlFieldRenderer: createUrlFieldRenderer,
+    stringArrayFieldRenderer: createStringArrayFieldRenderer,
     apiBindingFieldRenderer: createApiBindingFieldRenderer,
   };
 
@@ -189,7 +227,7 @@ export function buildPuckConfig(
       },
       render: (props: any) => (
         <BrickErrorBoundary brickName={def.meta.name}>
-          <RuntimeBrickWrapper blockType={def.meta.name} props={props}>
+          <RuntimeBrickWrapper blockType={def.meta.name} props={props} editMode={runtimeOptions?.editMode}>
             {(resolvedProps) => <Comp {...resolvedProps} />}
           </RuntimeBrickWrapper>
         </BrickErrorBoundary>
@@ -214,14 +252,15 @@ export function buildPuckConfig(
       },
       render: (props: any) => (
         <BrickErrorBoundary brickName={spec.name}>
-          <RuntimeBrickWrapper blockType={spec.name} props={props}>
-            {(resolvedProps) =>
+          <RuntimeBrickWrapper blockType={spec.name} props={props} editMode={runtimeOptions?.editMode}>
+            {(resolvedProps, componentData) =>
               isCode ? (
                 <SandboxBrickHost
                   componentName={spec.name}
                   label={spec.label}
                   spec={spec}
                   props={resolvedProps}
+                  componentData={componentData}
                   blockId={typeof props.id === 'string' ? props.id : spec.name}
                   mode={runtimeOptions?.editMode ? 'edit' : 'preview'}
                   runtimeBasePath={runtimeOptions?.sandboxRuntimeBase}
@@ -268,6 +307,7 @@ export function buildPuckConfig(
           theme={theme ?? fallbackTheme}
           dataSource={runtimeOptions?.dataSource ?? dataSource}
           initialApiResponse={runtimeOptions?.initialApiResponse}
+          editMode={runtimeOptions?.editMode}
           sandboxRuntimeBase={runtimeOptions?.sandboxRuntimeBase}
         >
           {children}
@@ -279,7 +319,9 @@ export function buildPuckConfig(
 }
 
 export * from './catalog.js';
+export * from './ui/index.js';
 export {
+  BrickUi,
   ArtVisual,
   ApiBindingField,
   StudioApiBridgeContext,
@@ -292,6 +334,7 @@ export {
   useRuntimeData,
   BrandThemeProvider,
   useBrandTheme,
+  useBrandPortalContainer,
   HeroPromo,
   CountdownBar,
   CouponStrip,

@@ -11,6 +11,10 @@
     "./catalog": {
       "types": "./dist/catalog.d.ts",
       "default": "./dist/catalog.js"
+    },
+    "./ui": {
+      "types": "./dist/ui/index.d.ts",
+      "default": "./dist/ui/index.js"
     }
   },
   "scripts": {
@@ -18,12 +22,13 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@ant-design/cssinjs": "^1.23.0",
+    "@base-ui/react": "^1.9.0",
     "@brick/spec": "workspace:*",
-    "antd": "^5.24.6",
+    "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.487.0",
     "motion": "^12.6.0",
+    "tailwind-merge": "^3.7.1",
     "zod": "^3.24.2"
   },
   "peerDependencies": {
