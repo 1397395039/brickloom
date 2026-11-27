@@ -62,6 +62,7 @@ export const DeploymentVersionSchema = z.object({
   slug: z.string(),
   shortCode: z.string(),
   provider: DeployProviderIdSchema,
+  providerDeploymentId: z.string().optional(),
   url: z.string(),
   shortUrl: z.string(),
   qrUrl: z.string(),

@@ -1,5 +1,5 @@
 import type { BrickCatalogEntry } from './brick.js';
-import type { BrickNode, PageDocument, UploadedAsset } from './page.js';
+import { walkPageBlocks, type BrickNode, type PageDocument, type UploadedAsset } from './page.js';
 
 export interface ValidationIssue {
   layer: 'schema' | 'semantic';
@@ -115,12 +115,47 @@ export function sanitizeAndValidateBlock(
 
   const parsed = entry.propsSchema.safeParse(sanitizedRaw);
   if (parsed.success) {
+    const finalProps = { ...(parsed.data as Record<string, unknown>) };
+
+    // Recursively sanitize & validate nested blocks inside declared slotFields (e.g. SectionSplit)
+    if (entry.meta.slotFields && entry.meta.slotFields.length > 0) {
+      for (const slotField of entry.meta.slotFields) {
+        const rawSlot = sanitizedRaw[slotField];
+        if (Array.isArray(rawSlot)) {
+          const validChildren: unknown[] = [];
+          for (let i = 0; i < rawSlot.length; i++) {
+            const child = rawSlot[i] as Record<string, any>;
+            if (!child || typeof child !== 'object' || typeof child.type !== 'string') continue;
+            const childProps = (child.props ?? {}) as Record<string, unknown>;
+            const childId =
+              typeof child.id === 'string' && child.id
+                ? child.id
+                : typeof childProps.id === 'string' && childProps.id
+                  ? childProps.id
+                  : `${child.type}-${slotField}-${i + 1}`;
+            const childRes = sanitizeAndValidateBlock(
+              { id: childId, type: child.type, props: childProps },
+              catalogMap,
+              uploadedAssets,
+              fallbackArt,
+            );
+            if (childRes.ok) {
+              validChildren.push(childRes.block);
+            } else if (childRes.fallbackBlock) {
+              validChildren.push(childRes.fallbackBlock);
+            }
+          }
+          finalProps[slotField] = validChildren;
+        }
+      }
+    }
+
     return {
       ok: true,
       block: {
         id: node.id,
         type: node.type,
-        props: parsed.data as Record<string, unknown>,
+        props: finalProps,
       },
     };
   }
@@ -166,8 +201,10 @@ export function validatePageDocument(
 
   const counts = new Map<string, number>();
   let hasConversion = false;
+  let totalBlocks = 0;
 
-  doc.blocks.forEach((block, index) => {
+  walkPageBlocks(doc, (block, ctx) => {
+    totalBlocks += 1;
     const entry = catalogMap.get(block.type);
     if (!entry) {
       errors.push({
@@ -204,12 +241,12 @@ export function validatePageDocument(
       });
     }
 
-    if (entry.meta.mustBeLast && index !== doc.blocks.length - 1) {
+    if (entry.meta.mustBeLast && (ctx.depth > 0 || ctx.topLevelIndex !== doc.blocks.length - 1)) {
       errors.push({
         layer: 'semantic',
         blockId: block.id,
         blockType: block.type,
-        message: `积木 ${block.type}（吸底栏）必须放置在页面末尾。`,
+        message: `积木 ${block.type}（吸底栏）必须放置在页面最末尾（不可嵌套在分栏中）。`,
       });
     }
 
@@ -229,7 +266,7 @@ export function validatePageDocument(
     }
   });
 
-  if (doc.blocks.length >= 2 && !hasConversion) {
+  if (totalBlocks >= 2 && !hasConversion) {
     warnings.push({
       layer: 'semantic',
       message: '页面缺少明显的营销转化入口（如领券、商品卡、留资表单或吸底转化栏）。',

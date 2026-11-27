@@ -279,11 +279,18 @@ export function parseGoogleApiResponse(raw: unknown): GoogleApiParseResult {
   };
 }
 
+const FORBIDDEN_PATH_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+
+function hasForbiddenPathKey(tokens: readonly string[]): boolean {
+  return tokens.some((t) => FORBIDDEN_PATH_KEYS.has(t));
+}
+
 function walkNestedPath(root: unknown, expr: string): unknown {
   const tokens = expr
     .replace(/\[(\d+)\]/g, '.$1')
     .split('.')
     .filter(Boolean);
+  if (hasForbiddenPathKey(tokens)) return undefined;
   let curr: unknown = root;
   for (const token of tokens) {
     if (curr === null || curr === undefined) return undefined;
@@ -292,6 +299,7 @@ function walkNestedPath(root: unknown, expr: string): unknown {
       if (!Number.isInteger(idx) || idx < 0 || idx >= curr.length) return undefined;
       curr = curr[idx];
     } else if (typeof curr === 'object') {
+      if (!Object.prototype.hasOwnProperty.call(curr, token)) return undefined;
       curr = (curr as Record<string, unknown>)[token];
     } else {
       return undefined;
@@ -416,7 +424,7 @@ function setByPathImmutable(target: Record<string, unknown>, path: string, value
     .replace(/\[(\d+)\]/g, '.$1')
     .split('.')
     .filter(Boolean);
-  if (tokens.length === 0) return target;
+  if (tokens.length === 0 || hasForbiddenPathKey(tokens)) return target;
 
   // Shallow structural copy along the updated path only (safe for non-cloneable Puck props/functions)
   const rootClone: Record<string, unknown> = { ...target };
@@ -424,7 +432,8 @@ function setByPathImmutable(target: Record<string, unknown>, path: string, value
   for (let i = 0; i < tokens.length - 1; i++) {
     const key = tokens[i]!;
     const nextKey = tokens[i + 1]!;
-    const existing = curr[key];
+    if (FORBIDDEN_PATH_KEYS.has(key) || FORBIDDEN_PATH_KEYS.has(nextKey)) return target;
+    const existing = Object.prototype.hasOwnProperty.call(curr, key) ? curr[key] : undefined;
     if (Array.isArray(existing)) {
       curr[key] = [...existing];
     } else if (isPlainObject(existing)) {
@@ -435,6 +444,7 @@ function setByPathImmutable(target: Record<string, unknown>, path: string, value
     curr = curr[key];
   }
   const last = tokens[tokens.length - 1]!;
+  if (FORBIDDEN_PATH_KEYS.has(last)) return target;
   curr[last] = value;
   return rootClone;
 }

@@ -16,10 +16,14 @@ import {
   pageDocumentToPuckData,
   parseGoogleApiResponse,
   puckDataToPageDocument,
+  reconcileBrickVersions,
   resolveBlockWithRuntimeData,
   resolveBrickColors,
   sanitizeAndValidateBlock,
+  themeToCssVariables,
+  themeToShadcnVariables,
   validatePageDocument,
+  walkPageBlocks,
   type BrickCatalogEntry,
   type CustomBrickSpec,
 } from '../index.js';
@@ -36,6 +40,23 @@ describe('@brick/spec theme engine (OKLCH + WCAG)', () => {
       expect(contrastRatio(darkTheme.primaryColor, darkTheme.onPrimaryColor)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(darkTheme.surfaceColor, darkTheme.textPrimary)).toBeGreaterThanOrEqual(7);
     }
+  });
+
+  it('derives Shadcn semantic CSS variables aligned with --brick-* tokens', () => {
+    const theme = generateSafeThemeFromSeed({ seedHex: '#0047FF', preset: 'promo-vitality' });
+    const shadcnVars = themeToShadcnVariables(theme);
+    expect(shadcnVars['--primary']).toBe(theme.primaryColor);
+    expect(shadcnVars['--primary-foreground']).toBe(theme.onPrimaryColor);
+    expect(shadcnVars['--background']).toBe(theme.surfaceColor);
+    expect(shadcnVars['--foreground']).toBe(theme.textPrimary);
+    expect(shadcnVars['--card']).toBe(theme.surfaceElevated);
+    expect(shadcnVars['--border']).toBe(theme.borderColor);
+    expect(shadcnVars['--radius']).toBe(`${theme.radiusPx}px`);
+
+    const allVars = themeToCssVariables(theme);
+    expect(allVars['--brick-primary']).toBe(theme.primaryColor);
+    expect(allVars['--primary']).toBe(theme.primaryColor);
+    expect(allVars['--ring']).toBe(theme.primaryColor);
   });
 });
 
@@ -200,17 +221,78 @@ describe('@brick/spec page validation & Puck adapter', () => {
     expect(report.errors.some((e) => e.blockType === 'StickyBottomCta' && e.layer === 'semantic')).toBe(true);
   });
 
-  it('round-trips PageDocument <-> PuckData without losing data', () => {
+  it('round-trips PageDocument <-> PuckData preserving zones, inline slots, and brickVersions', () => {
     const doc = createEmptyPageDocument({
       title: '双十一专场',
-      blocks: [{ id: 'hero-1', type: 'HeroPromo', props: { ...heroEntry.defaultProps, headline: '大促开启' } }],
+      brickVersions: { CustomFlash: '1.2.0' },
+      blocks: [
+        { id: 'hero-1', type: 'HeroPromo', props: { ...heroEntry.defaultProps, headline: '大促开启' } },
+        {
+          id: 'split-1',
+          type: 'SectionSplit',
+          props: {
+            visibility: 'all',
+            ratio: '50-50',
+            gapPx: 24,
+            leftSlot: [{ id: 'nested-1', type: 'CustomFlash', props: { title: '左栏自定义' } }],
+          },
+        },
+      ],
+      zones: {
+        'split-1:rightSlot': [{ id: 'zone-1', type: 'StickyBottomCta', props: { visibility: 'h5-only', ctaText: '抢购' } }],
+      },
     });
     const puck = pageDocumentToPuckData(doc);
+    expect(puck.zones?.['split-1:rightSlot']).toHaveLength(1);
+
     const back = puckDataToPageDocument(puck, doc);
     expect(back.title).toBe('双十一专场');
-    expect(back.blocks).toHaveLength(1);
-    expect(back.blocks[0]?.id).toBe('hero-1');
-    expect(back.blocks[0]?.props.headline).toBe('大促开启');
+    expect(back.blocks).toHaveLength(2);
+    expect(back.zones?.['split-1:rightSlot']).toHaveLength(1);
+    expect(back.brickVersions.CustomFlash).toBe('1.2.0');
+
+    const visited: string[] = [];
+    walkPageBlocks(back, (b) => visited.push(`${b.type}:${b.id}`));
+    expect(visited).toContain('HeroPromo:hero-1');
+    expect(visited).toContain('CustomFlash:nested-1');
+    expect(visited).toContain('StickyBottomCta:zone-1');
+
+    // reconcileBrickVersions preserves locked versions for nested code bricks and auto-locks new ones
+    const reconciled = reconcileBrickVersions(
+      back,
+      [
+        {
+          id: 'c1',
+          kind: 'code',
+          name: 'CustomFlash',
+          label: '闪购',
+          category: 'promotion',
+          description: 'desc',
+          tags: [],
+          layout: 'media-split',
+          supportedViewports: ['h5', 'pc'],
+          isConversionBlock: true,
+          referenceImageUrl: '',
+          designPrompt: '',
+          defaultProps: {},
+          compliance: { passed: true, checks: [] },
+          codeMeta: {
+            activeVersion: '2.0.0',
+            bundleUrl: '',
+            styleUrl: '',
+            integritySha256: '',
+            bundleSizeBytes: 0,
+            usesBaseUi: false,
+            usesMotion: false,
+            versions: [],
+          },
+          createdAt: '',
+          updatedAt: '',
+        },
+      ],
+      { CustomFlash: '1.2.0', RemovedBrick: '1.0.0' },
+    );
+    expect(reconciled).toEqual({ CustomFlash: '1.2.0' });
   });
 });
 
@@ -435,5 +517,46 @@ describe('@brick/spec per-component colors & Google API runtime engine', () => {
       componentData: compApi.data,
     });
     expect(hiddenRes.hidden).toBe(true);
+  });
+
+  it('blocks prototype pollution paths (__proto__, constructor, prototype) in API bindings', () => {
+    const evilApi = parseGoogleApiResponse({
+      apiVersion: '1.0',
+      data: {
+        kind: 'brick#pageConfig',
+        fields: { payload: 'pwned' },
+        items: [],
+        interactions: [
+          {
+            id: 'proto-attack',
+            enabled: true,
+            trigger: 'onDataLoad',
+            actions: [
+              { type: 'setProp', target: '*', prop: '__proto__.polluted', value: 'yes' },
+              { type: 'setProp', target: '*', prop: 'constructor.prototype.polluted', value: 'yes' },
+            ],
+          },
+        ],
+      },
+    });
+    expect(evilApi.ok).toBe(true);
+
+    const res = resolveBlockWithRuntimeData({
+      blockId: 'hero-1',
+      blockType: 'HeroPromo',
+      props: { headline: 'safe' },
+      config: {
+        ...createDefaultPageApiConfig(),
+        enabled: true,
+        fieldBindings: [
+          { id: 'f1', targetBlock: '*', propPath: '__proto__.hacked', sourcePath: 'fields.payload', fallback: '' },
+        ],
+      },
+      data: evilApi.data,
+    });
+
+    expect(({} as any).polluted).toBeUndefined();
+    expect(({} as any).hacked).toBeUndefined();
+    expect(res.props.headline).toBe('safe');
   });
 });

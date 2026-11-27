@@ -14,11 +14,28 @@ export type PuckFieldConfig =
   | { type: 'slot' };
 
 export type ColorFieldRendererFactory = (label: string, key: string) => (params: any) => any;
+export type ImageFieldRendererFactory = (label: string, key: string) => (params: any) => any;
+export type DateTimeFieldRendererFactory = (label: string, key: string) => (params: any) => any;
+export type UrlFieldRendererFactory = (
+  label: string,
+  key: string,
+  kind: 'url' | 'webhook',
+) => (params: any) => any;
+export type StringArrayFieldRendererFactory = (label: string, key: string) => (params: any) => any;
 export type ApiBindingFieldRendererFactory = (meta: {
   brickName: string;
   brickLabel: string;
   propOptions: Array<{ value: string; label: string; isArray?: boolean }>;
 }) => (params: any) => any;
+
+export interface PuckFieldRendererOptions {
+  colorFieldRenderer?: ColorFieldRendererFactory;
+  imageFieldRenderer?: ImageFieldRendererFactory;
+  datetimeFieldRenderer?: DateTimeFieldRendererFactory;
+  urlFieldRenderer?: UrlFieldRendererFactory;
+  stringArrayFieldRenderer?: StringArrayFieldRendererFactory;
+  apiBindingFieldRenderer?: ApiBindingFieldRendererFactory;
+}
 
 function unwrapZod(schema: z.ZodTypeAny): z.ZodTypeAny {
   let curr: z.ZodTypeAny = schema;
@@ -94,13 +111,13 @@ function zodTypeToPuckField(
   key: string,
   rawSchema: z.ZodTypeAny,
   hint?: FieldHint,
-  colorFieldRenderer?: ColorFieldRendererFactory,
+  renderers?: PuckFieldRendererOptions,
 ): PuckFieldConfig {
   const schema = unwrapZod(rawSchema);
   const label = hint?.label ?? humanizeKey(key);
 
   if (
-    colorFieldRenderer &&
+    renderers?.colorFieldRenderer &&
     (hint?.widget === 'color' ||
       key === 'buttonBgColor' ||
       key === 'buttonTextColor' ||
@@ -110,7 +127,44 @@ function zodTypeToPuckField(
     return {
       type: 'custom',
       label,
-      render: colorFieldRenderer(label, key),
+      render: renderers.colorFieldRenderer(label, key),
+    };
+  }
+
+  if (
+    renderers?.imageFieldRenderer &&
+    (hint?.widget === 'image' || /^(?:image|avatar|cover|banner|photo|logo|qr)Url$/i.test(key) || key === 'imageUrl')
+  ) {
+    return {
+      type: 'custom',
+      label,
+      render: renderers.imageFieldRenderer(label, key),
+    };
+  }
+
+  if (
+    renderers?.datetimeFieldRenderer &&
+    (hint?.widget === 'datetime' || /^(?:end|start)TimeIso$/i.test(key))
+  ) {
+    return {
+      type: 'custom',
+      label,
+      render: renderers.datetimeFieldRenderer(label, key),
+    };
+  }
+
+  if (
+    renderers?.urlFieldRenderer &&
+    (hint?.widget === 'url' ||
+      hint?.widget === 'webhook' ||
+      key === 'webhookUrl' ||
+      /(?:Url|Link|Href)$/.test(key))
+  ) {
+    const kind = hint?.widget === 'webhook' || key === 'webhookUrl' ? 'webhook' : 'url';
+    return {
+      type: 'custom',
+      label,
+      render: renderers.urlFieldRenderer(label, key, kind),
     };
   }
 
@@ -158,7 +212,7 @@ function zodTypeToPuckField(
     const shape = schema.shape as Record<string, z.ZodTypeAny>;
     const objectFields: Record<string, PuckFieldConfig> = {};
     for (const [childKey, childSchema] of Object.entries(shape)) {
-      objectFields[childKey] = zodTypeToPuckField(childKey, childSchema);
+      objectFields[childKey] = zodTypeToPuckField(childKey, childSchema, undefined, renderers);
     }
     return { type: 'object', label, objectFields };
   }
@@ -169,17 +223,23 @@ function zodTypeToPuckField(
       const shape = elem.shape as Record<string, z.ZodTypeAny>;
       const arrayFields: Record<string, PuckFieldConfig> = {};
       for (const [childKey, childSchema] of Object.entries(shape)) {
-        arrayFields[childKey] = zodTypeToPuckField(childKey, childSchema);
+        arrayFields[childKey] = zodTypeToPuckField(childKey, childSchema, undefined, renderers);
       }
       return {
         type: 'array',
         label,
         arrayFields,
         getItemSummary: (item: any, idx?: number) =>
-          item?.title || item?.name || item?.question || item?.author || item?.discount || `条目 ${(idx ?? 0) + 1}`,
+          item?.title || item?.name || item?.label || item?.question || item?.author || item?.discount || `条目 ${(idx ?? 0) + 1}`,
       };
     }
-    // Array of strings -> array of objects or textarea fallback
+    if (renderers?.stringArrayFieldRenderer) {
+      return {
+        type: 'custom',
+        label,
+        render: renderers.stringArrayFieldRenderer(label, key),
+      };
+    }
     return {
       type: 'array',
       label,
@@ -201,10 +261,7 @@ function zodTypeToPuckField(
  */
 export function brickSchemaToPuckFields(
   entry: BrickCatalogEntry,
-  options?: {
-    colorFieldRenderer?: ColorFieldRendererFactory;
-    apiBindingFieldRenderer?: ApiBindingFieldRendererFactory;
-  },
+  options?: PuckFieldRendererOptions,
 ): Record<string, PuckFieldConfig> {
   const shape = entry.propsSchema.shape as Record<string, z.ZodTypeAny>;
   const fields: Record<string, PuckFieldConfig> = {};
@@ -237,7 +294,10 @@ export function brickSchemaToPuckFields(
       }
       continue;
     }
-    fields[key] = zodTypeToPuckField(key, fieldSchema, entry.fieldHints?.[key], options?.colorFieldRenderer);
+    if (entry.meta.slotFields?.includes(key)) {
+      continue;
+    }
+    fields[key] = zodTypeToPuckField(key, fieldSchema, entry.fieldHints?.[key], options);
   }
 
   if (entry.meta.slotFields) {
@@ -370,10 +430,7 @@ export function jsonSchemaToPuckFields(
   rawJsonSchema: Record<string, unknown> | undefined,
   defaultProps: Record<string, unknown>,
   fieldHints?: Record<string, FieldHint>,
-  options?: {
-    colorFieldRenderer?: ColorFieldRendererFactory;
-    apiBindingFieldRenderer?: ApiBindingFieldRendererFactory;
-  },
+  options?: PuckFieldRendererOptions,
 ): Record<string, PuckFieldConfig> {
   const propsSchema = jsonSchemaToZodObject(rawJsonSchema, defaultProps);
   return brickSchemaToPuckFields(

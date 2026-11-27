@@ -328,6 +328,31 @@ export function generateSafeThemeFromSeed(params: {
   });
 }
 
+export function themeToShadcnVariables(theme: BrandThemeTokens): Record<string, string> {
+  return {
+    '--background': theme.surfaceColor,
+    '--foreground': theme.textPrimary,
+    '--card': theme.surfaceElevated,
+    '--card-foreground': theme.textPrimary,
+    '--popover': theme.surfaceColor,
+    '--popover-foreground': theme.textPrimary,
+    '--primary': theme.primaryColor,
+    '--primary-foreground': theme.onPrimaryColor,
+    '--secondary': theme.surfaceElevated,
+    '--secondary-foreground': theme.textPrimary,
+    '--muted': theme.surfaceElevated,
+    '--muted-foreground': theme.textSecondary,
+    '--accent': theme.primaryTint,
+    '--accent-foreground': theme.primaryColor,
+    '--destructive': '#DC2626',
+    '--destructive-foreground': '#FFFFFF',
+    '--border': theme.borderColor,
+    '--input': theme.borderColor,
+    '--ring': theme.primaryColor,
+    '--radius': `${theme.radiusPx}px`,
+  };
+}
+
 export function themeToCssVariables(theme: BrandThemeTokens): Record<string, string> {
   return {
     '--brick-primary': theme.primaryColor,
@@ -344,18 +369,6 @@ export function themeToCssVariables(theme: BrandThemeTokens): Record<string, str
     '--brick-radius-lg': `${Math.min(20, theme.radiusPx + 6)}px`,
     '--brick-font-display': theme.fontDisplay,
     '--brick-font-body': theme.fontBody,
-  };
-}
-
-export function themeToAntdToken(theme: BrandThemeTokens) {
-  return {
-    colorPrimary: theme.primaryColor,
-    colorBgContainer: theme.surfaceColor,
-    colorBgElevated: theme.surfaceElevated,
-    colorBorder: theme.borderColor,
-    colorText: theme.textPrimary,
-    colorTextSecondary: theme.textSecondary,
-    borderRadius: theme.radiusPx,
-    fontFamily: theme.fontBody,
+    ...themeToShadcnVariables(theme),
   };
 }
