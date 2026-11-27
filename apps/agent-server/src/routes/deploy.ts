@@ -8,6 +8,7 @@ import {
   PageDocumentSchema,
 } from '@brick/spec';
 import { assembleStaticSite } from '../deploy/assembler.js';
+import { getMimeType } from '../deploy/mime.js';
 import { runPreflightAudit } from '../deploy/preflight.js';
 import { getDeployProvider, listDeployProviders } from '../deploy/providers.js';
 import {
@@ -100,7 +101,20 @@ deployApiRoutes.post('/deploy/publish', async (c) => {
   try {
     const existingSite = parsed.data.siteId ? await findSiteById(parsed.data.siteId) : null;
     const siteId = existingSite?.siteId ?? `site_${Date.now().toString(36)}`;
-    const slug = existingSite?.slug ?? generateSlug(doc.theme.brandName || doc.title, parsed.data.slug);
+    let slug = existingSite?.slug ?? generateSlug(doc.theme.brandName || doc.title, parsed.data.slug);
+    if (!existingSite && parsed.data.slug?.trim()) {
+      const slugConflict = await findSiteBySlug(slug);
+      if (slugConflict) {
+        return c.json(
+          { error: `站点短路径 slug "${slug}" 已被「${slugConflict.title}」占用，请更换其他路径。` },
+          409,
+        );
+      }
+    } else if (!existingSite) {
+      while (await findSiteBySlug(slug)) {
+        slug = generateSlug(doc.theme.brandName || doc.title);
+      }
+    }
     const shortCode = existingSite?.shortCode ?? generateShortCode();
     const nextVersionNumber = existingSite
       ? Math.max(0, ...existingSite.versions.map((v) => v.versionNumber)) + 1
@@ -127,6 +141,7 @@ deployApiRoutes.post('/deploy/publish', async (c) => {
       slug,
       shortCode,
       provider: providerId,
+      providerDeploymentId: deployed.providerDeploymentId,
       url: deployed.url,
       shortUrl: deployed.shortUrl,
       qrUrl: deployed.qrUrl,
@@ -180,7 +195,18 @@ deployApiRoutes.post('/deploy/sites/:siteId/rollback', async (c) => {
   if (!versionId) return c.json({ error: '请提供目标 versionId' }, 400);
 
   try {
-    const site = await rollbackSiteVersion(siteId, versionId);
+    const existing = await findSiteById(siteId);
+    if (!existing) return c.json({ error: `未找到站点 ${siteId}` }, 404);
+    const targetVer = existing.versions.find((v) => v.versionId === versionId);
+    if (!targetVer) return c.json({ error: `未找到站点 ${siteId} 的发布版本 ${versionId}` }, 404);
+
+    let overrides: { liveUrl?: string; versionUrl?: string } | undefined;
+    const provider = getDeployProvider(targetVer.provider);
+    if (provider.rollback) {
+      overrides = await provider.rollback({ site: existing, targetVersion: targetVer });
+    }
+
+    const site = await rollbackSiteVersion(siteId, versionId, overrides);
     return c.json({ site });
   } catch (err: any) {
     return c.json({ error: err?.message || '回滚失败' }, 400);
@@ -201,22 +227,6 @@ deployApiRoutes.delete('/deploy/sites/:siteId', async (c) => {
 // Public Static Site Hosting & Short-Link Gateway (`/p/:slug/*` & `/s/:code`)
 // ---------------------------------------------------------------------------
 
-const MIME_MAP: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.mjs': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.png': 'image/png',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-  '.svg': 'image/svg+xml',
-  '.woff2': 'font/woff2',
-  '.ico': 'image/x-icon',
-};
-
 async function serveStaticFromVersionDir(c: any, versionDir: string, rawSubPath: string) {
   const cleanSub = (rawSubPath || 'index.html').replace(/^\/+/, '') || 'index.html';
   const normalized = normalize(cleanSub);
@@ -231,7 +241,7 @@ async function serveStaticFromVersionDir(c: any, versionDir: string, rawSubPath:
   try {
     const data = await readFile(absPath);
     const ext = extname(absPath).toLowerCase();
-    c.header('Content-Type', MIME_MAP[ext] ?? 'application/octet-stream');
+    c.header('Content-Type', getMimeType(absPath));
     c.header(
       'Cache-Control',
       ext === '.html' || ext === '.json'
@@ -244,11 +254,25 @@ async function serveStaticFromVersionDir(c: any, versionDir: string, rawSubPath:
   }
 }
 
+function safeDecodeSubPath(encoded: string): string | null {
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return null;
+  }
+}
+
 publicSiteRoutes.get('/s/:shortCode', async (c) => {
   const shortCode = c.req.param('shortCode');
   const site = await findSiteByShortCode(shortCode);
   if (!site) return c.text('短链不存在或已下线', 404);
-  void incrementSiteVisits(site.siteId);
+
+  // For cloud-hosted deployments, count visit here and redirect directly to the live cloud URL.
+  // For local-hosted deployments, /p/:slug/ counts the visit so a single click is never double-counted.
+  if (site.activeProvider !== 'local' && /^https?:\/\//i.test(site.liveUrl)) {
+    incrementSiteVisits(site.siteId);
+    return c.redirect(site.liveUrl, 302);
+  }
   return c.redirect(`/p/${encodeURIComponent(site.slug)}/`, 302);
 });
 
@@ -271,7 +295,8 @@ publicSiteRoutes.get('/p/:slug/v/:versionId/*', async (c) => {
 
   const prefix = `/p/${encodeURIComponent(slug)}/v/${encodeURIComponent(versionId)}/`;
   const rawPath = new URL(c.req.url).pathname;
-  const subPath = rawPath.startsWith(prefix) ? decodeURIComponent(rawPath.slice(prefix.length)) : 'index.html';
+  const subPath = rawPath.startsWith(prefix) ? safeDecodeSubPath(rawPath.slice(prefix.length)) : 'index.html';
+  if (subPath === null) return c.text('Bad Request: invalid URL encoding', 400);
   const versionDir = getVersionOutputDir(site.siteId, versionId);
   return await serveStaticFromVersionDir(c, versionDir, subPath);
 });
@@ -283,9 +308,10 @@ publicSiteRoutes.get('/p/:slug/*', async (c) => {
 
   const prefix = `/p/${encodeURIComponent(slug)}/`;
   const rawPath = new URL(c.req.url).pathname;
-  const subPath = rawPath.startsWith(prefix) ? decodeURIComponent(rawPath.slice(prefix.length)) : 'index.html';
+  const subPath = rawPath.startsWith(prefix) ? safeDecodeSubPath(rawPath.slice(prefix.length)) : 'index.html';
+  if (subPath === null) return c.text('Bad Request: invalid URL encoding', 400);
   if (!subPath || subPath === 'index.html') {
-    void incrementSiteVisits(site.siteId);
+    incrementSiteVisits(site.siteId);
   }
   const versionDir = getVersionOutputDir(site.siteId, site.activeVersionId);
   return await serveStaticFromVersionDir(c, versionDir, subPath);

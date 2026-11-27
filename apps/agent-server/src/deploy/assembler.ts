@@ -8,6 +8,7 @@ import { getSandboxRuntimeBundle } from '@brick/compiler';
 import {
   isCodeCustomBrick,
   themeToCssVariables,
+  walkPageBlocks,
   type CustomBrickSpec,
   type PageDocument,
 } from '@brick/spec';
@@ -42,7 +43,7 @@ const MIME_TO_EXT: Record<string, string> = {
 
 let runtimeBuildPromise: Promise<void> | null = null;
 
-async function ensureRuntimeShellBuilt(): Promise<void> {
+export async function ensureRuntimeShellBuilt(): Promise<void> {
   try {
     await stat(resolve(DIST_RUNTIME_DIR, 'runtime.html'));
     return;
@@ -150,8 +151,17 @@ export async function assembleStaticSite(params: {
     return relPath;
   };
 
+  const assetById = new Map(originalDoc.assets.map((a) => [a.id, a.dataUrl]));
+
   const rewriteValue = async (val: unknown): Promise<unknown> => {
     if (typeof val === 'string') {
+      if (val.startsWith('asset://')) {
+        const resolved = assetById.get(val.slice('asset://'.length));
+        if (resolved) {
+          return await rewriteValue(resolved);
+        }
+        return './assets/campaigns/hero-coffee.jpg';
+      }
       if (val.startsWith('data:image/')) {
         return await extractDataImage(val);
       }
@@ -179,15 +189,18 @@ export async function assembleStaticSite(params: {
 
   const deployDoc = (await rewriteValue(structuredClone(originalDoc))) as PageDocument;
 
-  // 4. Collect & package referenced custom bricks (declarative + version-locked code sandbox bundles)
+  // 4. Collect & package referenced custom bricks (including inside SectionSplit slots & zones)
   const allCustomBricks = await listCustomBricks();
   const customMap = new Map(allCustomBricks.map((b) => [b.name, b]));
-  const usedBlockTypes = new Set(deployDoc.blocks.map((b) => b.type));
+  const usedBlockTypes = new Set<string>();
+  walkPageBlocks(deployDoc, (block) => {
+    usedBlockTypes.add(block.type);
+  });
   const usedCustomBricks: CustomBrickSpec[] = [];
   const customBricksUsedLabels: string[] = [];
 
   let needsSandboxCore = false;
-  let needsSandboxAntd = false;
+  let needsSandboxBaseUi = false;
   let needsSandboxMotion = false;
 
   for (const typeName of usedBlockTypes) {
@@ -217,9 +230,9 @@ export async function assembleStaticSite(params: {
       ]);
 
       const manifestObj = manifestRaw ? JSON.parse(manifestRaw) : null;
-      const usesAntd = Boolean(manifestObj?.usesAntd ?? spec.codeMeta.usesAntd);
+      const usesBaseUi = Boolean(manifestObj?.usesBaseUi ?? spec.codeMeta.usesBaseUi);
       const usesMotion = Boolean(manifestObj?.usesMotion ?? spec.codeMeta.usesMotion);
-      if (usesAntd) needsSandboxAntd = true;
+      if (usesBaseUi) needsSandboxBaseUi = true;
       if (usesMotion) needsSandboxMotion = true;
 
       const relBase = `./custom-bricks/${encodeURIComponent(`${spec.name}@${lockedVer}`)}`;
@@ -230,7 +243,7 @@ export async function assembleStaticSite(params: {
           activeVersion: lockedVer,
           bundleUrl: `${relBase}/bundle.mjs`,
           styleUrl: `${relBase}/style.css`,
-          usesAntd,
+          usesBaseUi,
           usesMotion,
           schemaSource: undefined,
           componentSource: undefined,
@@ -250,9 +263,9 @@ export async function assembleStaticSite(params: {
     await mkdir(sandboxDir, { recursive: true });
     const coreCode = await getSandboxRuntimeBundle({ chunk: 'core', workspaceRoot: WORKSPACE_ROOT });
     await writeFile(resolve(sandboxDir, 'core.js'), coreCode, 'utf8');
-    if (needsSandboxAntd) {
-      const antdCode = await getSandboxRuntimeBundle({ chunk: 'antd', workspaceRoot: WORKSPACE_ROOT });
-      await writeFile(resolve(sandboxDir, 'antd.js'), antdCode, 'utf8');
+    if (needsSandboxBaseUi) {
+      const baseUiCode = await getSandboxRuntimeBundle({ chunk: 'base-ui', workspaceRoot: WORKSPACE_ROOT });
+      await writeFile(resolve(sandboxDir, 'base-ui.js'), baseUiCode, 'utf8');
     }
     if (needsSandboxMotion) {
       const motionCode = await getSandboxRuntimeBundle({ chunk: 'motion', workspaceRoot: WORKSPACE_ROOT });

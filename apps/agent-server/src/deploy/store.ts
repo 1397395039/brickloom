@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -9,12 +9,17 @@ import {
   type DeploymentVersion,
   type PageDocument,
 } from '@brick/spec';
+import { withFileLock, writeJsonAtomic } from '../store/atomic-json.js';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 export const DEPLOYMENTS_ROOT = resolve(currentDir, '../../data/deployments');
 const SITES_INDEX_PATH = resolve(DEPLOYMENTS_ROOT, 'sites.json');
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{2,64}$/;
+
+// In-memory buffered visit counters to avoid disk thrashing and torn writes under concurrent page views
+const pendingVisitDeltas = new Map<string, number>();
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function isSafeDeployId(id: string): boolean {
   return SAFE_ID_RE.test(id);
@@ -54,7 +59,7 @@ async function ensureDeploymentsRoot() {
   await mkdir(DEPLOYMENTS_ROOT, { recursive: true });
 }
 
-export async function listDeployedSites(): Promise<DeployedSite[]> {
+async function readSitesRaw(): Promise<DeployedSite[]> {
   try {
     const raw = await readFile(SITES_INDEX_PATH, 'utf8');
     const parsed = JSON.parse(raw);
@@ -70,9 +75,18 @@ export async function listDeployedSites(): Promise<DeployedSite[]> {
   }
 }
 
-async function writeSites(sites: DeployedSite[]) {
+export async function listDeployedSites(): Promise<DeployedSite[]> {
+  const sites = await readSitesRaw();
+  if (pendingVisitDeltas.size === 0) return sites;
+  return sites.map((s) => {
+    const delta = pendingVisitDeltas.get(s.siteId) ?? 0;
+    return delta > 0 ? { ...s, visits: (s.visits ?? 0) + delta } : s;
+  });
+}
+
+async function writeSitesUnlocked(sites: DeployedSite[]) {
   await ensureDeploymentsRoot();
-  await writeFile(SITES_INDEX_PATH, JSON.stringify(sites, null, 2), 'utf8');
+  await writeJsonAtomic(SITES_INDEX_PATH, sites);
 }
 
 export async function findSiteById(siteId: string): Promise<DeployedSite | null> {
@@ -97,77 +111,120 @@ export async function upsertSiteDeployment(params: {
   title: string;
   version: DeploymentVersion;
 }): Promise<DeployedSite> {
-  const sites = await listDeployedSites();
-  const now = new Date().toISOString();
-  const idx = sites.findIndex((s) => s.siteId === params.siteId);
+  return await withFileLock(SITES_INDEX_PATH, async () => {
+    const sites = await readSitesRaw();
+    const now = new Date().toISOString();
+    const idx = sites.findIndex((s) => s.siteId === params.siteId);
 
-  let updated: DeployedSite;
-  if (idx >= 0) {
-    const existing = sites[idx]!;
-    updated = DeployedSiteSchema.parse({
-      ...existing,
-      title: params.title,
-      activeVersionId: params.version.versionId,
-      activeProvider: params.version.provider,
-      liveUrl: params.version.url,
-      shortUrl: params.version.shortUrl,
-      qrUrl: params.version.qrUrl,
-      updatedAt: now,
-      versions: [params.version, ...existing.versions.filter((v) => v.versionId !== params.version.versionId)],
+    let updated: DeployedSite;
+    if (idx >= 0) {
+      const existing = sites[idx]!;
+      const pendingDelta = pendingVisitDeltas.get(existing.siteId) ?? 0;
+      if (pendingDelta > 0) pendingVisitDeltas.delete(existing.siteId);
+      updated = DeployedSiteSchema.parse({
+        ...existing,
+        title: params.title,
+        visits: (existing.visits ?? 0) + pendingDelta,
+        activeVersionId: params.version.versionId,
+        activeProvider: params.version.provider,
+        liveUrl: params.version.url,
+        shortUrl: params.version.shortUrl,
+        qrUrl: params.version.qrUrl,
+        updatedAt: now,
+        versions: [params.version, ...existing.versions.filter((v) => v.versionId !== params.version.versionId)],
+      });
+      sites[idx] = updated;
+    } else {
+      updated = DeployedSiteSchema.parse({
+        siteId: params.siteId,
+        slug: params.slug,
+        shortCode: params.shortCode,
+        title: params.title,
+        activeVersionId: params.version.versionId,
+        activeProvider: params.version.provider,
+        liveUrl: params.version.url,
+        shortUrl: params.version.shortUrl,
+        qrUrl: params.version.qrUrl,
+        visits: 0,
+        createdAt: now,
+        updatedAt: now,
+        versions: [params.version],
+      });
+      sites.unshift(updated);
+    }
+
+    await writeSitesUnlocked(sites);
+    return updated;
+  });
+}
+
+export async function rollbackSiteVersion(
+  siteId: string,
+  versionId: string,
+  overrides?: { liveUrl?: string; versionUrl?: string },
+): Promise<DeployedSite> {
+  return await withFileLock(SITES_INDEX_PATH, async () => {
+    const sites = await readSitesRaw();
+    const idx = sites.findIndex((s) => s.siteId === siteId);
+    if (idx < 0) throw new Error(`未找到站点 ${siteId}`);
+    const site = sites[idx]!;
+    const targetVer = site.versions.find((v) => v.versionId === versionId);
+    if (!targetVer) throw new Error(`未找到站点 ${siteId} 的发布版本 ${versionId}`);
+
+    const updated = DeployedSiteSchema.parse({
+      ...site,
+      activeVersionId: targetVer.versionId,
+      activeProvider: targetVer.provider,
+      title: targetVer.pageTitle,
+      liveUrl: overrides?.liveUrl ?? targetVer.url,
+      shortUrl: targetVer.shortUrl,
+      qrUrl: targetVer.qrUrl,
+      updatedAt: new Date().toISOString(),
     });
     sites[idx] = updated;
-  } else {
-    updated = DeployedSiteSchema.parse({
-      siteId: params.siteId,
-      slug: params.slug,
-      shortCode: params.shortCode,
-      title: params.title,
-      activeVersionId: params.version.versionId,
-      activeProvider: params.version.provider,
-      liveUrl: params.version.url,
-      shortUrl: params.version.shortUrl,
-      qrUrl: params.version.qrUrl,
-      visits: 0,
-      createdAt: now,
-      updatedAt: now,
-      versions: [params.version],
-    });
-    sites.unshift(updated);
-  }
-
-  await writeSites(sites);
-  return updated;
-}
-
-export async function rollbackSiteVersion(siteId: string, versionId: string): Promise<DeployedSite> {
-  const sites = await listDeployedSites();
-  const idx = sites.findIndex((s) => s.siteId === siteId);
-  if (idx < 0) throw new Error(`未找到站点 ${siteId}`);
-  const site = sites[idx]!;
-  const targetVer = site.versions.find((v) => v.versionId === versionId);
-  if (!targetVer) throw new Error(`未找到站点 ${siteId} 的发布版本 ${versionId}`);
-
-  const updated = DeployedSiteSchema.parse({
-    ...site,
-    activeVersionId: targetVer.versionId,
-    activeProvider: targetVer.provider,
-    title: targetVer.pageTitle,
-    liveUrl: targetVer.url,
-    shortUrl: targetVer.shortUrl,
-    qrUrl: targetVer.qrUrl,
-    updatedAt: new Date().toISOString(),
+    await writeSitesUnlocked(sites);
+    return updated;
   });
-  sites[idx] = updated;
-  await writeSites(sites);
-  return updated;
 }
 
-export async function incrementSiteVisits(siteId: string): Promise<void> {
-  const sites = await listDeployedSites();
-  const idx = sites.findIndex((s) => s.siteId === siteId);
-  if (idx < 0) return;
-  sites[idx] = { ...sites[idx]!, visits: (sites[idx]!.visits ?? 0) + 1 };
-  await writeSites(sites);
+export async function flushPendingVisits(): Promise<void> {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (pendingVisitDeltas.size === 0) return;
+
+  const snapshot = new Map(pendingVisitDeltas);
+  pendingVisitDeltas.clear();
+
+  await withFileLock(SITES_INDEX_PATH, async () => {
+    const sites = await readSitesRaw();
+    let dirty = false;
+    for (let i = 0; i < sites.length; i++) {
+      const s = sites[i]!;
+      const delta = snapshot.get(s.siteId);
+      if (delta && delta > 0) {
+        sites[i] = { ...s, visits: (s.visits ?? 0) + delta };
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      await writeSitesUnlocked(sites);
+    }
+  });
+}
+
+export function incrementSiteVisits(siteId: string): void {
+  pendingVisitDeltas.set(siteId, (pendingVisitDeltas.get(siteId) ?? 0) + 1);
+  if (!flushTimer) {
+    flushTimer = setTimeout(() => {
+      flushTimer = null;
+      void flushPendingVisits().catch(() => {});
+    }, 5000);
+    if (typeof flushTimer.unref === 'function') {
+      flushTimer.unref();
+    }
+  }
 }
 
 export async function readDeploymentVersionSchema(
@@ -185,9 +242,12 @@ export async function readDeploymentVersionSchema(
 
 export async function deleteDeployedSite(siteId: string): Promise<DeployedSite[]> {
   if (!isSafeDeployId(siteId)) throw new Error('非法 siteId');
-  const sites = await listDeployedSites();
-  const next = sites.filter((s) => s.siteId !== siteId);
-  await writeSites(next);
-  await rm(resolve(DEPLOYMENTS_ROOT, siteId), { recursive: true, force: true }).catch(() => {});
-  return next;
+  pendingVisitDeltas.delete(siteId);
+  return await withFileLock(SITES_INDEX_PATH, async () => {
+    const sites = await readSitesRaw();
+    const next = sites.filter((s) => s.siteId !== siteId);
+    await writeSitesUnlocked(next);
+    await rm(resolve(DEPLOYMENTS_ROOT, siteId), { recursive: true, force: true }).catch(() => {});
+    return next;
+  });
 }

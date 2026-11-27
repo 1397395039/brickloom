@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { parseGoogleApiResponse, type GoogleApiResponse } from '@brick/spec';
+import { readResponseTextBounded, safeFetch, SsrfBlockedError } from '../security/safe-fetch.js';
 
 export const googleApiRoutes = new Hono();
 
@@ -498,16 +499,9 @@ const proxyReqSchema = z.object({
   body: z.string().optional(),
 });
 
-function isBlockedPrivateHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  if (lower === '169.254.169.254' || lower === 'metadata.google.internal') return true;
-  if (lower.startsWith('169.254.')) return true;
-  return false;
-}
-
 /**
  * Fetches & validates a Google JSON Style Guide endpoint directly in-process (for built-in /api/mock/*)
- * or via safe server-side HTTP fetch (for external https:// endpoints), used by both proxy and Agent tools.
+ * or via SSRF-hardened server-side HTTP fetch (for external https:// endpoints), used by both proxy and Agent tools.
  */
 export async function fetchAndValidateGoogleEndpoint(params: {
   endpoint: string;
@@ -553,24 +547,8 @@ export async function fetchAndValidateGoogleEndpoint(params: {
     return { status: 200, raw, parsed: parseGoogleApiResponse(raw) };
   }
 
-  const parsedUrl = new URL(endpoint);
-  if (!['http:', 'https:'].includes(parsedUrl.protocol) || isBlockedPrivateHost(parsedUrl.hostname)) {
-    const blocked = {
-      apiVersion: '1.0',
-      error: {
-        code: 403,
-        message: '不允许访问该协议或受保护元数据地址',
-        status: 'PERMISSION_DENIED',
-        errors: [],
-      },
-    };
-    return { status: 403, raw: blocked, parsed: parseGoogleApiResponse(blocked) };
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
   try {
-    const upstream = await fetch(parsedUrl.toString(), {
+    const upstream = await safeFetch(endpoint, {
       method: params.method || 'GET',
       headers: {
         Accept: 'application/json',
@@ -578,9 +556,16 @@ export async function fetchAndValidateGoogleEndpoint(params: {
         ...params.headers,
       },
       body: params.method === 'POST' && params.body ? params.body : undefined,
-      signal: controller.signal,
+      timeoutMs: 10_000,
+      maxRedirects: 3,
     });
-    const json = await upstream.json().catch(() => null);
+    const text = await readResponseTextBounded(upstream, 2 * 1024 * 1024);
+    let json: unknown = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
     if (!json) {
       const badGw = {
         apiVersion: '1.0',
@@ -594,8 +579,29 @@ export async function fetchAndValidateGoogleEndpoint(params: {
       return { status: 502, raw: badGw, parsed: parseGoogleApiResponse(badGw) };
     }
     return { status: upstream.status, raw: json, parsed: parseGoogleApiResponse(json) };
-  } finally {
-    clearTimeout(timer);
+  } catch (err: any) {
+    if (err instanceof SsrfBlockedError) {
+      const blocked = {
+        apiVersion: '1.0',
+        error: {
+          code: 403,
+          message: err.message,
+          status: 'PERMISSION_DENIED',
+          errors: [],
+        },
+      };
+      return { status: 403, raw: blocked, parsed: parseGoogleApiResponse(blocked) };
+    }
+    const unavailable = {
+      apiVersion: '1.0',
+      error: {
+        code: 502,
+        message: err?.message || '请求远程接口失败或超时',
+        status: 'UNAVAILABLE',
+        errors: [],
+      },
+    };
+    return { status: 502, raw: unavailable, parsed: parseGoogleApiResponse(unavailable) };
   }
 }
 
@@ -621,91 +627,14 @@ googleApiRoutes.post('/proxy/google-api', async (c) => {
     );
   }
 
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(parsed.data.endpoint);
-  } catch {
-    return c.json(
-      {
-        apiVersion: '1.0',
-        error: {
-          code: 400,
-          message: '接口 URL 格式非法',
-          status: 'INVALID_ARGUMENT',
-          errors: [],
-        },
-      },
-      400,
-    );
-  }
+  const result = await fetchAndValidateGoogleEndpoint({
+    endpoint: parsed.data.endpoint,
+    method: parsed.data.method,
+    headers: parsed.data.headers,
+    body: parsed.data.body,
+  });
 
-  if (!['http:', 'https:'].includes(parsedUrl.protocol) || isBlockedPrivateHost(parsedUrl.hostname)) {
-    return c.json(
-      {
-        apiVersion: '1.0',
-        error: {
-          code: 403,
-          message: '不允许访问该协议或受保护元数据地址',
-          status: 'PERMISSION_DENIED',
-          errors: [],
-        },
-      },
-      403,
-    );
-  }
-
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
-    const upstream = await fetch(parsedUrl.toString(), {
-      method: parsed.data.method,
-      headers: {
-        Accept: 'application/json',
-        ...(parsed.data.method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
-        ...parsed.data.headers,
-      },
-      body: parsed.data.method === 'POST' && parsed.data.body ? parsed.data.body : undefined,
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-
-    const json = await upstream.json().catch(() => null);
-    if (!json) {
-      return c.json(
-        {
-          apiVersion: '1.0',
-          error: {
-            code: 502,
-            message: `目标接口返回了非 JSON 内容 (HTTP ${upstream.status})`,
-            status: 'BAD_GATEWAY',
-            errors: [],
-          },
-        },
-        502,
-      );
-    }
-
-    const validation = parseGoogleApiResponse(json);
-    c.header('X-Brick-Google-Protocol-Valid', String(validation.protocolValid));
-    return c.json(json, upstream.status >= 200 && upstream.status < 600 ? (upstream.status as any) : 200);
-  } catch (err: any) {
-    return c.json(
-      {
-        apiVersion: '1.0',
-        error: {
-          code: 502,
-          message: err?.message || '请求远程接口失败或超时',
-          status: 'UNAVAILABLE',
-          errors: [
-            {
-              domain: 'brick.proxy',
-              reason: 'upstreamError',
-              message: err?.message || 'Fetch error',
-            },
-          ],
-        },
-      },
-      502,
-    );
-  }
+  c.header('X-Brick-Google-Protocol-Valid', String(result.parsed.protocolValid));
+  const status = result.status >= 200 && result.status < 600 ? (result.status as any) : 200;
+  return c.json(result.raw, status);
 });

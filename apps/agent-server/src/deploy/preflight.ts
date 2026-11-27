@@ -5,6 +5,7 @@ import {
   isCodeCustomBrick,
   resolveBrickColors,
   validatePageDocument,
+  walkPageBlocks,
   type BrickApiBinding,
   type DeployProviderId,
   type PageDocument,
@@ -12,27 +13,10 @@ import {
   type PreflightReport,
 } from '@brick/spec';
 import { fetchAndValidateGoogleEndpoint } from '../routes/google-api.js';
+import { isBlockedHostnameString, safeFetch, SsrfBlockedError } from '../security/safe-fetch.js';
 import { getCodeBrickArtifact, getMergedCatalog } from '../store/custom-bricks.js';
 
 const BUILTIN_ART_SET = new Set<string>(BUILTIN_ART_TOKENS);
-
-function isPrivateOrMetaHost(hostname: string): boolean {
-  const h = hostname.toLowerCase();
-  if (
-    h === 'localhost' ||
-    h === '127.0.0.1' ||
-    h === '::1' ||
-    h === '0.0.0.0' ||
-    h === 'metadata.google.internal' ||
-    h.startsWith('169.254.') ||
-    h.startsWith('10.') ||
-    h.startsWith('192.168.')
-  ) {
-    return true;
-  }
-  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(h)) return true;
-  return false;
-}
 
 async function probeExternalUrl(url: string): Promise<{
   ok: boolean;
@@ -49,25 +33,24 @@ async function probeExternalUrl(url: string): Promise<{
   if (!['http:', 'https:'].includes(parsed.protocol)) {
     return { ok: false, networkError: `不支持的协议 ${parsed.protocol}` };
   }
-  if (isPrivateOrMetaHost(parsed.hostname)) {
-    return { ok: true, skipped: '内网/本地地址已跳过公网可达探测' };
+  if (isBlockedHostnameString(parsed.hostname)) {
+    return { ok: true, skipped: '内网/本地或受保护地址已跳过公网可达探测' };
   }
   if (parsed.hostname === 'example.com' || parsed.hostname.endsWith('.example.com')) {
     return { ok: true, skipped: '演示占位域名 (example.com)' };
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4000);
   try {
-    let res = await fetch(url, { method: 'HEAD', redirect: 'follow', signal: controller.signal });
+    let res = await safeFetch(url, { method: 'HEAD', timeoutMs: 4000, maxRedirects: 3 });
     if (res.status === 405 || res.status === 403) {
-      res = await fetch(url, { method: 'GET', redirect: 'follow', signal: controller.signal });
+      res = await safeFetch(url, { method: 'GET', timeoutMs: 4000, maxRedirects: 3 });
     }
     return { ok: res.ok, status: res.status };
   } catch (err: any) {
+    if (err instanceof SsrfBlockedError) {
+      return { ok: false, networkError: err.message };
+    }
     return { ok: false, networkError: err?.name === 'AbortError' ? '请求超时 (4s)' : err?.message || '网络不可达' };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -125,9 +108,9 @@ function collectDocumentUrls(doc: PageDocument): CollectedUrls {
   for (const asset of doc.assets) {
     inspectString(asset.dataUrl, 'imageUrl');
   }
-  for (const block of doc.blocks) {
+  walkPageBlocks(doc, (block) => {
     walk(block.props, 'props', block.id);
-  }
+  });
 
   return out;
 }
@@ -192,14 +175,14 @@ export async function runPreflightAudit(params: {
     }
   }
 
-  // Verify referenced code-backed custom brick bundles exist on disk
+  // Verify referenced code-backed custom brick bundles exist on disk (including inside SectionSplit slots/zones)
   const usedCodeBricks = new Set<string>();
-  for (const block of doc.blocks) {
+  walkPageBlocks(doc, (block) => {
     const spec = customSpecMap.get(block.type);
     if (spec && isCodeCustomBrick(spec)) {
       usedCodeBricks.add(spec.name);
     }
-  }
+  });
 
   for (const brickName of usedCodeBricks) {
     const spec = customSpecMap.get(brickName)!;
@@ -341,7 +324,7 @@ export async function runPreflightAudit(params: {
     });
   }
 
-  for (const block of doc.blocks) {
+  walkPageBlocks(doc, (block) => {
     const binding = (block.props as Record<string, unknown>)?.apiBinding as BrickApiBinding | undefined;
     if (binding?.enabled && binding.sourceMode === 'custom' && binding.endpoint.trim()) {
       apiTargets.push({
@@ -353,7 +336,7 @@ export async function runPreflightAudit(params: {
         blockId: block.id,
       });
     }
-  }
+  });
 
   if (apiTargets.length === 0) {
     checks.push({
@@ -478,9 +461,14 @@ export async function runPreflightAudit(params: {
     });
   }
 
-  // Check per-block custom buttonBgColor vs buttonTextColor
+  // Check per-block custom buttonBgColor vs buttonTextColor (recursively across nested slots/zones)
   let customContrastIssues = 0;
-  for (const block of doc.blocks) {
+  const allBlocks: Array<{ id: string; type: string; props: Record<string, unknown> }> = [];
+  walkPageBlocks(doc, (block) => {
+    allBlocks.push(block);
+  });
+
+  for (const block of allBlocks) {
     const p = block.props as Record<string, unknown>;
     const bg = typeof p.buttonBgColor === 'string' ? p.buttonBgColor.trim() : '';
     const fg = typeof p.buttonTextColor === 'string' ? p.buttonTextColor.trim() : '';
@@ -514,8 +502,8 @@ export async function runPreflightAudit(params: {
   }
 
   // Check H5 visibility & mobile readiness
-  const h5VisibleBlocks = doc.blocks.filter((b) => (b.props as any)?.visibility !== 'pc-only');
-  if (doc.blocks.length > 0 && h5VisibleBlocks.length === 0) {
+  const h5VisibleBlocks = allBlocks.filter((b) => (b.props as any)?.visibility !== 'pc-only');
+  if (allBlocks.length > 0 && h5VisibleBlocks.length === 0) {
     checks.push({
       id: 'h5-visibility',
       category: 'h5-wcag',
@@ -524,13 +512,13 @@ export async function runPreflightAudit(params: {
       detail: '当前页面所有区块都被设为 pc-only，手机扫码打开将呈现空白页面。',
       fixHint: '请至少保留核心首屏与转化区块在 H5 端可见（all 或 h5-only）。',
     });
-  } else if (doc.blocks.length > 0) {
+  } else if (allBlocks.length > 0) {
     checks.push({
       id: 'h5-visibility',
       category: 'h5-wcag',
       title: 'H5 移动端真机适配就绪',
       status: 'passed',
-      detail: `移动端 (375px-390px) 将呈现 ${h5VisibleBlocks.length}/${doc.blocks.length} 个响应式区块，支持扫码即开。`,
+      detail: `移动端 (375px-390px) 将呈现 ${h5VisibleBlocks.length}/${allBlocks.length} 个响应式区块，支持扫码即开。`,
     });
   }
 

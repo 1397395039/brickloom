@@ -4,45 +4,109 @@ import dotenv from 'dotenv';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { flushPendingVisits } from './deploy/store.js';
+import { getGatewayStatus } from './llm/gateway.js';
 import { agentRoutes } from './routes/agent.js';
 import { customBrickCodeRoutes } from './routes/custom-bricks-code.js';
 import { deployApiRoutes, publicSiteRoutes } from './routes/deploy.js';
+import { exportRoutes } from './routes/export.js';
 import { googleApiRoutes } from './routes/google-api.js';
-import { getGatewayStatus } from './llm/gateway.js';
+import { leadsRoutes } from './routes/leads.js';
+import {
+  adminAuthMiddleware,
+  createBodySizeLimitMiddleware,
+  createRateLimitMiddleware,
+  isOriginAllowed,
+} from './security/middleware.js';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: resolve(currentDir, '../.env') });
 
-const app = new Hono();
+export function createAgentApp() {
+  const app = new Hono();
 
-app.use(
-  '/api/*',
-  cors({
-    origin: '*',
-    allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization'],
-  }),
-);
-
-app.route('/api', agentRoutes);
-app.route('/api', customBrickCodeRoutes);
-app.route('/api', deployApiRoutes);
-app.route('/api', googleApiRoutes);
-app.route('/', publicSiteRoutes);
-
-app.get('/', (c) => {
-  return c.json({
-    service: 'brick-agent-server',
-    status: 'running',
-    gateway: getGatewayStatus(),
-  });
-});
-
-const port = Number(process.env.PORT || 8787);
-
-serve({ fetch: app.fetch, port }, (info) => {
-  const gw = getGatewayStatus();
-  console.log(
-    `[brick-agent-server] Listening on http://localhost:${info.port} (provider=${gw.activeProvider}, model=${gw.defaultModel})`,
+  app.use(
+    '/api/*',
+    cors({
+      origin: (origin) => isOriginAllowed(origin),
+      allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+      allowHeaders: ['Content-Type', 'Authorization', 'X-Brick-Token'],
+    }),
   );
-});
+
+  // Enforce optional BRICK_ADMIN_TOKEN auth on protected /api/* routes
+  app.use('/api/*', adminAuthMiddleware());
+
+  // Enforce tiered request payload size limits
+  app.use('/api/deploy/*', createBodySizeLimitMiddleware(25 * 1024 * 1024));
+  app.use('/api/export/*', createBodySizeLimitMiddleware(25 * 1024 * 1024));
+  app.use('/api/agent/*', createBodySizeLimitMiddleware(15 * 1024 * 1024));
+  app.use('/api/custom-bricks/*', createBodySizeLimitMiddleware(5 * 1024 * 1024));
+  app.use('/api/proxy/*', createBodySizeLimitMiddleware(2 * 1024 * 1024));
+
+  // Enforce tiered per-IP rate limits (bypassed only when BRICK_DISABLE_RATE_LIMIT=1)
+  if (process.env.BRICK_DISABLE_RATE_LIMIT !== '1') {
+    app.use('/api/agent/*', createRateLimitMiddleware({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'agent' }));
+    app.use(
+      '/api/custom-bricks/generate',
+      createRateLimitMiddleware({ windowMs: 60_000, maxRequests: 20, keyPrefix: 'brick-gen' }),
+    );
+    app.use(
+      '/api/proxy/*',
+      createRateLimitMiddleware({ windowMs: 60_000, maxRequests: 90, keyPrefix: 'proxy' }),
+    );
+    app.use(
+      '/api/deploy/publish',
+      createRateLimitMiddleware({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'deploy' }),
+    );
+    app.use(
+      '/api/leads/submit',
+      createRateLimitMiddleware({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'leads' }),
+    );
+  }
+
+  app.route('/api', agentRoutes);
+  app.route('/api', customBrickCodeRoutes);
+  app.route('/api', deployApiRoutes);
+  app.route('/api', exportRoutes);
+  app.route('/api', googleApiRoutes);
+  app.route('/api', leadsRoutes);
+  app.route('/', publicSiteRoutes);
+
+  app.get('/', (c) => {
+    return c.json({
+      service: 'brick-agent-server',
+      status: 'running',
+      authEnabled: Boolean(process.env.BRICK_ADMIN_TOKEN?.trim()),
+      gateway: getGatewayStatus(),
+    });
+  });
+
+  return app;
+}
+
+export const app = createAgentApp();
+
+const isMainEntry =
+  process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+
+function handleGracefulShutdown() {
+  void flushPendingVisits().finally(() => {
+    process.exit(0);
+  });
+}
+
+if (isMainEntry) {
+  const port = Number(process.env.PORT || 8787);
+
+  process.on('SIGINT', handleGracefulShutdown);
+  process.on('SIGTERM', handleGracefulShutdown);
+
+  serve({ fetch: app.fetch, port }, (info) => {
+    const gw = getGatewayStatus();
+    const authMode = process.env.BRICK_ADMIN_TOKEN?.trim() ? 'token-protected' : 'local-open';
+    console.log(
+      `[brick-agent-server] Listening on http://localhost:${info.port} (provider=${gw.activeProvider}, model=${gw.defaultModel}, auth=${authMode})`,
+    );
+  });
+}
