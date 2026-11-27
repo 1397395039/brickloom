@@ -1,11 +1,26 @@
 import { resolve } from 'node:path';
-import { compileBrickComponent, type CompileBrickResult } from '@brick/compiler';
-import { BUILTIN_ART_TOKENS, THEME_PRESETS, type BrickCategory } from '@brick/spec';
+import {
+  compileBrickComponent,
+  scaffoldBrickComponent as compilerScaffoldBrickComponent,
+  type CompileBrickResult,
+  type ScaffoldBrickParams,
+  type ScaffoldBrickResult,
+} from '@brick/compiler';
+import {
+  BUILTIN_ART_TOKENS,
+  THEME_PRESETS,
+  type DeployProviderId,
+} from '@brick/spec';
+import {
+  fetchCustomBricksFromServer,
+  getBrickServerBaseUrl,
+  getBrickServerHeaders,
+} from '../catalog-loader.js';
 
 export function getBrickSpecDocument(): string {
-  return `# Brick Frontend 自定义营销积木开发规范 (v2.0 — 真实代码沙箱版)
+  return `# Brick Frontend 自定义营销积木开发规范 (v2.1 — 真实代码沙箱 & 全链路 MCP 版)
 
-所有接入 Brick Studio 的 React/TSX 积木组件将经过 **AST 白名单审计 → Oxlint 校验 → 隔离 Schema 求值 → esbuild + Tailwind v4 增量编译 → null-origin iframe 安全沙箱渲染** 完整流水线，必须严格遵守以下契约：
+所有接入 Brick Studio 的 React/TSX 积木组件将经过 **AST 白名单审计 → TypeScript 语义类型检查 → Oxlint 校验 → 隔离进程 Schema 求值 → esbuild + Tailwind v4 增量编译 → SHA-256 完整性校验 & null-origin iframe 安全沙箱渲染** 完整流水线，必须严格遵守以下契约：
 
 ## 1. 文件结构约定
 每个积木需提供两份核心源码：
@@ -15,7 +30,8 @@ export function getBrickSpecDocument(): string {
 ## 2. 依赖白名单（AST 强制门禁）
 - \`react\` (React 19, 支持 \`useState\` / \`useMemo\` / \`useEffect\` 等 Hooks)
 - \`lucide-react\` (统一线性图标)
-- \`antd\` (复杂交互原语，按需注入沙箱)
+- \`@base-ui/react\` 及子路径（如 \`@base-ui/react/dialog\`、\`@base-ui/react/accordion\`、\`@base-ui/react/tabs\`，无样式无障碍交互原语，搭配 Tailwind 实现 Shadcn Blocks 风格，按需注入沙箱）
+- \`class-variance-authority\` / \`tailwind-merge\` (Shadcn 风格组件变体与 Tailwind 类名合并)
 - \`motion/react\` (轻量动效，按需注入沙箱)
 - \`clsx\` (条件类名拼接)
 - \`@brick/spec\` (\`baseBrickPropsSchema\`, \`visibilityClassName\`, \`resolveBrickColors\`)
@@ -28,127 +44,30 @@ export function getBrickSpecDocument(): string {
 - 表面与边框：\`var(--brick-surface)\`, \`var(--brick-surface-elevated)\`, \`var(--brick-border)\`
 - 文字与圆角：\`var(--brick-text)\`, \`var(--brick-text-muted)\`, \`var(--brick-radius)\`, \`var(--brick-radius-lg)\`
 - 字体族：\`var(--brick-font-display)\`, \`var(--brick-font-body)\`
+- Shadcn 语义令牌：\`var(--background)\`, \`var(--foreground)\`, \`var(--card)\`, \`var(--primary)\`, \`var(--primary-foreground)\`, \`var(--muted)\`, \`var(--border)\`, \`var(--radius)\`（已与 \`--brick-*\` 自动同步派生）
 - 推荐调用 \`resolveBrickColors({ buttonBgColor, buttonTextColor, numberColor })\`，自动支持单块按钮色与数字/价格色覆写。
 
 ## 4. 安全沙箱与网络边界
 - 根节点必须应用 \`visibilityClassName(props.visibility)\`，并推荐使用 \`@container\` 响应 H5 (375px) 与 PC (1280px)。
-- 严禁使用 \`eval\`、\`new Function\`、动态 \`import()\`、\`require()\`、\`document.cookie\`、\`window.top\`、\`window.parent\`、\`localStorage\`、\`dangerouslySetInnerHTML\`、\`<script>\`、\`<iframe>\` 或 \`javascript:\` 伪协议。
+- 严禁使用 \`eval\`、\`new Function\`、动态 \`import()\`、\`require()\`、\`Reflect\`、\`Proxy\`、\`globalThis\`、\`document.cookie\`、\`window.top\`、\`window.parent\`、\`localStorage\`、\`dangerouslySetInnerHTML\`、\`<script>\`、\`<iframe>\` 或 \`javascript:\` 伪协议。
 - **零裸 \`fetch\` 边界**：沙箱组件禁止直接调用 \`fetch\` / \`XMLHttpRequest\` / \`WebSocket\`，动态数据与点击交互由宿主 \`RuntimeBrickWrapper\` 通过组件级 \`apiBinding\` 协议统一注入与派发。
 - 内置可控视觉素材令牌：${BUILTIN_ART_TOKENS.join(', ')}。
 - 预设风格列表：${Object.keys(THEME_PRESETS).join(', ')}。
 
-## 5. 开发与发布闭环
-1. 调用 \`scaffold_brick_component\` 生成标准脚手架；
+## 5. 开发、治理与发布全闭环
+1. 调用 \`scaffold_brick_component\` 生成 \`basic\` 或 \`interactive\`（含 Base UI Dialog + CVA + twMerge）脚手架；
 2. 编写业务交互与视觉后，调用 \`validate_brick_component\` 运行完整编译与安全审计；
-3. 通过后调用 \`publish_brick_component\` 一键推送至本地 Brick Studio 组件库，即可在画布热加载、预览并一键上线。
+3. 调用 \`publish_brick_component\` 推送至 Brick Studio 组件库，并通过 \`list_custom_bricks\` / \`rollback_custom_brick\` / \`delete_custom_brick\` 管理版本生命周期；
+4. 组装页面后调用 \`validate_page_document\`（自动包含实时已发布自定义积木）、\`preflight_page_document\` 与 \`deploy_page_document\` 完成上线。
 `;
 }
 
-export function scaffoldBrickComponent(params: {
-  name: string;
-  label: string;
-  category: BrickCategory;
-  description: string;
-}) {
-  const pascalName = params.name.replace(/[^a-zA-Z0-9]/g, '');
-  const camelName = pascalName.charAt(0).toLowerCase() + pascalName.slice(1);
-
-  const schemaSource = `import { z } from 'zod';
-import { baseBrickPropsSchema, type BrickCatalogEntry } from '@brick/spec';
-
-export const ${camelName}Schema = baseBrickPropsSchema.extend({
-  title: z.string().min(2).max(40).default('${params.label}').describe('区块主标题'),
-  subtitle: z.string().max(120).default('${params.description}').describe('区块副标题'),
-  ctaText: z.string().max(16).default('立即了解').describe('按钮文案'),
-  ctaUrl: z.string().default('#lead-form').describe('按钮跳转链接或锚点'),
-});
-
-export type ${pascalName}Props = z.infer<typeof ${camelName}Schema>;
-
-export const ${camelName}CatalogEntry: BrickCatalogEntry<typeof ${camelName}Schema> = {
-  meta: {
-    name: '${pascalName}',
-    label: '${params.label}',
-    category: '${params.category}',
-    description: '${params.description}',
-    tags: ['${params.category}', '${params.label}'],
-    supportedViewports: ['h5', 'pc'],
-    isConversionBlock: ${params.category === 'conversion' || params.category === 'commerce'},
-  },
-  propsSchema: ${camelName}Schema,
-  defaultProps: {
-    visibility: 'all',
-    title: '${params.label}',
-    subtitle: '${params.description}',
-    ctaText: '立即了解',
-    ctaUrl: '#lead-form',
-  },
-};
-`;
-
-  const componentSource = `import React from 'react';
-import { ArrowRight } from 'lucide-react';
-import { resolveBrickColors, visibilityClassName } from '@brick/spec';
-import type { ${pascalName}Props } from './schema.js';
-
-export const ${pascalName}: React.FC<${pascalName}Props> = ({
-  visibility,
-  buttonBgColor,
-  buttonTextColor,
-  numberColor,
-  title,
-  subtitle,
-  ctaText,
-  ctaUrl,
-}) => {
-  const colors = resolveBrickColors({ buttonBgColor, buttonTextColor, numberColor });
-  return (
-    <section
-      className={\`\${visibilityClassName(visibility)} @container py-12 @2xl:py-16\`}
-      style={{ backgroundColor: 'var(--brick-surface)', color: 'var(--brick-text)' }}
-    >
-      <div className="mx-auto max-w-6xl px-5 @2xl:px-8">
-        <div
-          className="p-6 @2xl:p-10"
-          style={{
-            backgroundColor: 'var(--brick-surface-elevated)',
-            border: '1px solid var(--brick-border)',
-            borderRadius: 'var(--brick-radius-lg)',
-          }}
-        >
-          <h2
-            className="text-2xl font-bold tracking-tight @2xl:text-3xl"
-            style={{ fontFamily: 'var(--brick-font-display)', color: 'var(--brick-text)' }}
-          >
-            {title}
-          </h2>
-          {subtitle && (
-            <p className="mt-2.5 max-w-2xl text-sm leading-relaxed @2xl:text-base" style={{ color: 'var(--brick-text-muted)' }}>
-              {subtitle}
-            </p>
-          )}
-          {ctaText && (
-            <a
-              href={ctaUrl || '#lead-form'}
-              className="mt-6 inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold transition-opacity hover:opacity-90"
-              style={{
-                backgroundColor: colors.buttonBg,
-                color: colors.buttonText,
-                borderRadius: 'var(--brick-radius)',
-              }}
-            >
-              <span>{ctaText}</span>
-              <ArrowRight className="h-4 w-4" />
-            </a>
-          )}
-        </div>
-      </div>
-    </section>
-  );
-};
-`;
-
-  return { pascalName, schemaSource, componentSource };
+/**
+ * Delegates to `@brick/compiler`'s single-source scaffold generator so Studio Workbench
+ * and MCP clients share identical escaping and Base UI / Tailwind v4 templates.
+ */
+export function scaffoldBrickComponent(params: ScaffoldBrickParams): ScaffoldBrickResult {
+  return compilerScaffoldBrickComponent(params);
 }
 
 export interface BrickComplianceResult {
@@ -167,8 +86,8 @@ export interface BrickComplianceResult {
 
 /**
  * Validates & dry-compiles candidate Brick component source files using the full `@brick/compiler`
- * pipeline: AST import whitelist + security audit + Oxlint + isolated Schema extraction +
- * esbuild sandbox bundling + Tailwind v4 CSS extraction.
+ * pipeline: AST import whitelist + security audit + TypeScript typecheck + Oxlint + isolated Schema
+ * extraction + esbuild sandbox bundling + Tailwind v4 CSS extraction.
  */
 export async function validateBrickComponent(params: {
   schemaSource: string;
@@ -232,11 +151,11 @@ export async function publishBrickComponentToServer(params: {
     };
   }
 
-  const baseUrl = (params.serverUrl || process.env.BRICK_SERVER_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '');
+  const baseUrl = getBrickServerBaseUrl(params.serverUrl);
   try {
     const res = await fetch(`${baseUrl}/api/custom-bricks/code`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getBrickServerHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         schemaSource: params.schemaSource,
         componentSource: params.componentSource,
@@ -268,6 +187,194 @@ export async function publishBrickComponentToServer(params: {
       publishedToServer: false,
       error: `组件本地校验已通过，但连接 Brick Server (${baseUrl}) 失败：${err?.message || '请先启动 pnpm dev:server'}`,
       validation,
+    };
+  }
+}
+
+export async function listCustomBricksFromServer(params?: { serverUrl?: string }) {
+  const live = await fetchCustomBricksFromServer(params?.serverUrl, 5000);
+  return {
+    ok: live.reachable,
+    serverUrl: live.serverUrl,
+    count: live.items.length,
+    ...(live.error ? { error: live.error } : {}),
+    items: live.items.map((spec) => ({
+      id: spec.id,
+      name: spec.name,
+      label: spec.label,
+      kind: spec.kind,
+      category: spec.category,
+      description: spec.description,
+      activeVersion: spec.codeMeta?.activeVersion,
+      versions: (spec.codeMeta?.versions ?? []).map((v) => ({
+        version: v.version,
+        changelog: v.changelog,
+        sourceOrigin: v.sourceOrigin,
+        bundleSizeBytes: v.bundleSizeBytes,
+        createdAt: v.createdAt,
+      })),
+      updatedAt: spec.updatedAt,
+    })),
+  };
+}
+
+export async function rollbackCustomBrickOnServer(params: {
+  name: string;
+  version: string;
+  serverUrl?: string;
+}) {
+  const baseUrl = getBrickServerBaseUrl(params.serverUrl);
+  try {
+    const res = await fetch(
+      `${baseUrl}/api/custom-bricks/code/${encodeURIComponent(params.name)}/rollback`,
+      {
+        method: 'POST',
+        headers: getBrickServerHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ version: params.version }),
+      },
+    );
+    const data = (await res.json().catch(() => null)) as any;
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: data?.error || `Server 返回 HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      name: data?.rolledBack?.name ?? params.name,
+      activeVersion: data?.rolledBack?.codeMeta?.activeVersion ?? params.version,
+      rolledBack: data?.rolledBack,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: `连接 Brick Server (${baseUrl}) 失败：${err?.message || '请先启动 pnpm dev:server'}`,
+    };
+  }
+}
+
+export async function deleteCustomBrickOnServer(params: {
+  idOrName: string;
+  serverUrl?: string;
+}) {
+  const baseUrl = getBrickServerBaseUrl(params.serverUrl);
+  let targetId = params.idOrName.trim();
+  if (!targetId) {
+    return { ok: false, error: '请提供要删除的自定义组件 ID 或英文名' };
+  }
+
+  // Allow deleting by either component ID or PascalCase component name
+  const live = await fetchCustomBricksFromServer(params.serverUrl, 5000);
+  if (live.reachable) {
+    const matched = live.items.find((item) => item.id === targetId || item.name === targetId);
+    if (matched) {
+      targetId = matched.id;
+    }
+  }
+
+  try {
+    const res = await fetch(`${baseUrl}/api/custom-bricks/${encodeURIComponent(targetId)}`, {
+      method: 'DELETE',
+      headers: getBrickServerHeaders(),
+    });
+    const data = (await res.json().catch(() => null)) as any;
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: data?.error || `Server 返回 HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      deletedId: targetId,
+      remainingCount: Array.isArray(data?.items) ? data.items.length : undefined,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: `连接 Brick Server (${baseUrl}) 失败：${err?.message || '请先启动 pnpm dev:server'}`,
+    };
+  }
+}
+
+export async function preflightPageDocumentOnServer(params: {
+  document: Record<string, unknown>;
+  provider?: DeployProviderId;
+  serverUrl?: string;
+}) {
+  const baseUrl = getBrickServerBaseUrl(params.serverUrl);
+  try {
+    const res = await fetch(`${baseUrl}/api/deploy/preflight`, {
+      method: 'POST',
+      headers: getBrickServerHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        document: params.document,
+        provider: params.provider ?? 'local',
+      }),
+    });
+    const data = (await res.json().catch(() => null)) as any;
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: data?.error || `Server 返回 HTTP ${res.status}`,
+        issues: data?.issues,
+      };
+    }
+    return {
+      ok: true,
+      report: data?.report,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: `连接 Brick Server (${baseUrl}) 失败：${err?.message || '请先启动 pnpm dev:server'}`,
+    };
+  }
+}
+
+export async function deployPageDocumentOnServer(params: {
+  document: Record<string, unknown>;
+  provider?: DeployProviderId;
+  siteId?: string;
+  slug?: string;
+  note?: string;
+  allowWarnings?: boolean;
+  serverUrl?: string;
+}) {
+  const baseUrl = getBrickServerBaseUrl(params.serverUrl);
+  try {
+    const res = await fetch(`${baseUrl}/api/deploy/publish`, {
+      method: 'POST',
+      headers: getBrickServerHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        document: params.document,
+        provider: params.provider ?? 'local',
+        siteId: params.siteId,
+        slug: params.slug,
+        note: params.note,
+        allowWarnings: params.allowWarnings ?? true,
+      }),
+    });
+    const data = (await res.json().catch(() => null)) as any;
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: data?.error || `Server 返回 HTTP ${res.status}`,
+        preflight: data?.preflight,
+        issues: data?.issues,
+      };
+    }
+    return {
+      ok: true,
+      site: data?.site,
+      version: data?.version,
+      preflight: data?.preflight,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: `连接 Brick Server (${baseUrl}) 失败：${err?.message || '请先启动 pnpm dev:server'}`,
     };
   }
 }
