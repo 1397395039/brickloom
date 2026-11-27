@@ -3,7 +3,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/logo-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./docs/assets/logo-light.svg" />
-  <img alt="Brickloom" src="./docs/assets/logo-light.svg" width="340" />
+  <img alt="Brickloom" src="./docs/assets/logo-light.svg" width="312" />
 </picture>
 
 <br />
