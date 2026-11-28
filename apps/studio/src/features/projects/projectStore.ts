@@ -155,14 +155,26 @@ export const CAMPAIGN_TEMPLATES: readonly CampaignTemplateDef[] = [
   },
 ];
 
-function persistProjectsRaw(projects: StudioProjectRecord[], activeId: string): boolean {
+export function persistProjectsToStorage(
+  projects: StudioProjectRecord[],
+  activeId: string,
+): { ok: boolean; message?: string } {
   try {
     window.localStorage.setItem(PROJECTS_LIST_KEY, JSON.stringify(projects));
     window.localStorage.setItem(ACTIVE_PROJECT_KEY, activeId);
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err?.name === 'QuotaExceededError'
+        ? '多项目本地存储空间已接近上限，建议清理不再使用的旧项目或导出备份'
+        : '项目列表保存失败',
+    };
   }
+}
+
+function persistProjectsRaw(projects: StudioProjectRecord[], activeId: string): boolean {
+  return persistProjectsToStorage(projects, activeId).ok;
 }
 
 export function loadStudioProjects(): { projects: StudioProjectRecord[]; activeId: string } {
@@ -199,24 +211,31 @@ export function loadStudioProjects(): { projects: StudioProjectRecord[]; activeI
   return { projects: [initial], activeId: initial.id };
 }
 
+export function updateProjectListInMemory(
+  projects: StudioProjectRecord[],
+  activeId: string,
+  updatedDoc?: PageDocument,
+): StudioProjectRecord[] {
+  if (!updatedDoc) return projects;
+  const now = new Date().toISOString();
+  return projects.map((p) =>
+    p.id === activeId
+      ? {
+          ...p,
+          name: updatedDoc.title || p.name,
+          updatedAt: now,
+          document: updatedDoc,
+        }
+      : p,
+  );
+}
+
 export function saveProjectState(
   projects: StudioProjectRecord[],
   activeId: string,
   updatedDoc?: PageDocument,
 ): StudioProjectRecord[] {
-  const now = new Date().toISOString();
-  const next = updatedDoc
-    ? projects.map((p) =>
-        p.id === activeId
-          ? {
-              ...p,
-              name: updatedDoc.title || p.name,
-              updatedAt: now,
-              document: updatedDoc,
-            }
-          : p,
-      )
-    : projects;
+  const next = updateProjectListInMemory(projects, activeId, updatedDoc);
   persistProjectsRaw(next, activeId);
   if (updatedDoc) {
     savePageDocument(updatedDoc);

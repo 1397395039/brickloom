@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BRICK_CATALOG, BRICK_CATALOG_MAP } from '@brick/bricks/catalog';
@@ -49,11 +49,21 @@ async function ensureBricksDir() {
 }
 
 async function readJsonFile<T>(filePath: string): Promise<T | null> {
+  let raw: string;
   try {
-    const raw = await readFile(filePath, 'utf8');
+    raw = await readFile(filePath, 'utf8');
+  } catch (err: any) {
+    if (err?.code === 'ENOENT') {
+      return null;
+    }
+    throw err;
+  }
+
+  try {
     return JSON.parse(raw) as T;
-  } catch {
-    return null;
+  } catch (parseErr) {
+    await copyFile(filePath, `${filePath}.corrupt.${Date.now()}`).catch(() => {});
+    throw parseErr;
   }
 }
 

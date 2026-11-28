@@ -42,9 +42,7 @@ const Module = require('node:module');
   }
   try { Object.defineProperty(process, 'binding', { value: () => { throw new Error('blocked'); } }); } catch {}
   try { Object.defineProperty(process, 'dlopen', { value: () => { throw new Error('blocked'); } }); } catch {}
-
-  const exportsObj = {};
-  const moduleObj = { exports: exportsObj };
+  try { Object.defineProperty(process, 'getBuiltinModule', { value: () => { throw new Error('blocked'); } }); } catch {}
 
   const safeRequire = (id) => {
     if (id === 'zod') return { z, default: z, ...z };
@@ -52,15 +50,15 @@ const Module = require('node:module');
     throw new Error('schema.ts 沙箱拒绝加载外部模块: ' + id);
   };
 
-  // Do NOT inject host Object/Array/Function constructors — VM uses its own realm intrinsics
+  // Create exports/module inside the VM realm itself to avoid exposing host Object.prototype
   const sandbox = Object.create(null);
-  sandbox.exports = exportsObj;
-  sandbox.module = moduleObj;
-  sandbox.require = safeRequire;
-
   const context = vm.createContext(sandbox, {
     codeGeneration: { strings: false, wasm: false },
   });
+  const realmHolder = vm.runInContext('({ module: { exports: {} } })', context);
+  sandbox.module = realmHolder.module;
+  sandbox.exports = realmHolder.module.exports;
+  sandbox.require = safeRequire;
 
   try {
     const script = new vm.Script(input.compiledCode, { filename: 'brick-schema-sandbox.cjs' });
@@ -70,7 +68,7 @@ const Module = require('node:module');
     process.exit(0);
   }
 
-  const modExports = moduleObj.exports || {};
+  const modExports = (realmHolder.module && realmHolder.module.exports) || {};
   let foundEntry = null;
   let fallbackZodSchema = null;
 
@@ -240,7 +238,6 @@ export async function extractSchemaContract(schemaSource: string): Promise<Extra
       stdin: {
         contents: schemaSource,
         loader: 'ts',
-        resolveDir: process.cwd(),
         sourcefile: 'schema.ts',
       },
       bundle: true,
@@ -248,7 +245,22 @@ export async function extractSchemaContract(schemaSource: string): Promise<Extra
       format: 'cjs',
       platform: 'neutral',
       target: 'es2022',
-      external: ['zod', '@brick/spec'],
+      plugins: [
+        {
+          name: 'schema-strict-whitelist',
+          setup(build) {
+            build.onResolve({ filter: /.*/ }, (args) => {
+              if (args.kind === 'entry-point') return null;
+              if (args.path === 'zod' || args.path === '@brick/spec') {
+                return { path: args.path, external: true };
+              }
+              return {
+                errors: [{ text: `schema.ts 严禁导入非白名单路径 "${args.path}"（仅允许 zod 与 @brick/spec）` }],
+              };
+            });
+          },
+        },
+      ],
       logLevel: 'silent',
     });
     compiledCode = result.outputFiles?.[0]?.text ?? '';
@@ -304,6 +316,9 @@ export async function extractSchemaContract(schemaSource: string): Promise<Extra
     maxPerPage: typeof rawMeta.maxPerPage === 'number' ? rawMeta.maxPerPage : undefined,
     mustBeLast: Boolean(rawMeta.mustBeLast),
     isConversionBlock: Boolean(rawMeta.isConversionBlock),
+    ...(Array.isArray(rawMeta.slotFields) && rawMeta.slotFields.length > 0
+      ? { slotFields: rawMeta.slotFields.map(String) }
+      : {}),
   };
 
   return {

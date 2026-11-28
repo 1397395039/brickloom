@@ -41,6 +41,7 @@ interface CustomBrickWorkbenchProps {
   customBricks: CustomBrickSpec[];
   onSavedCustomBricks: (items: CustomBrickSpec[]) => void;
   onInsertIntoCanvas: (spec: CustomBrickSpec) => void;
+  initialCodeDraft?: { schemaSource: string; componentSource: string } | null;
 }
 
 const LAYOUT_OPTIONS: Array<{ value: CustomBrickLayout; label: string }> = [
@@ -64,8 +65,11 @@ export const CustomBrickWorkbench: React.FC<CustomBrickWorkbenchProps> = ({
   customBricks,
   onSavedCustomBricks,
   onInsertIntoCanvas,
+  initialCodeDraft,
 }) => {
-  const [workbenchMode, setWorkbenchMode] = useState<'nocode' | 'code'>('nocode');
+  const [workbenchMode, setWorkbenchMode] = useState<'nocode' | 'code'>(() =>
+    initialCodeDraft ? 'code' : 'nocode',
+  );
   const [prompt, setPrompt] = useState('');
   const [labelInput, setLabelInput] = useState('');
   const [preferredLayout, setPreferredLayout] = useState<CustomBrickLayout | ''>('');
@@ -338,6 +342,7 @@ export const CustomBrickWorkbench: React.FC<CustomBrickWorkbenchProps> = ({
             onSavedCustomBricks={onSavedCustomBricks}
             onInsertIntoCanvas={onInsertIntoCanvas}
             onClose={onClose}
+            initialDraft={initialCodeDraft}
           />
         ) : (
         /* 3-Column Dedicated Design Studio (Zero-code declarative flow) */

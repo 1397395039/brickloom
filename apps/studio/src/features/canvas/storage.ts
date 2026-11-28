@@ -75,8 +75,18 @@ export function loadSavedPageDocument(): PageDocument {
 export function savePageDocument(doc: PageDocument): SaveDocumentResult {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
-    // Asynchronously mirror large assets to IndexedDB so future saves stay lightweight
-    void offloadDocumentBlobsToIndexedDb(doc).catch(() => {});
+    // Offload large Base64 assets to IndexedDB and write back the compact reference document
+    void offloadDocumentBlobsToIndexedDb(doc)
+      .then((compact) => {
+        if (compact !== doc) {
+          try {
+            window.localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
+          } catch {
+            // Ignore secondary write error
+          }
+        }
+      })
+      .catch(() => {});
     return { ok: true };
   } catch (err: any) {
     const isQuota =

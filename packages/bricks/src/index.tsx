@@ -3,6 +3,7 @@ import {
   brickSchemaToPuckFields,
   customBrickToCatalogEntry,
   isCodeCustomBrick,
+  isExternalCustomBrick,
   type BrickDefinition,
   type BrandThemeTokens,
   type CustomBrickSpec,
@@ -10,9 +11,11 @@ import {
   type PageApiConfig,
   generateSafeThemeFromSeed,
 } from '@brick/spec';
-import { ArtVisual } from './art/ArtVisual.js';
+import { ArtVisual, AssetRegistryContext } from './art/ArtVisual.js';
 import { CustomBrickRenderer } from './custom/CustomBrickRenderer.js';
 import { SandboxBrickHost, SandboxRuntimeConfigContext } from './custom/SandboxBrickHost.js';
+import { ExternalBrickHost } from './external/ExternalBrickHost.js';
+import { ensureHostReactBridge } from './external/hostReactBridge.js';
 import { ApiBindingField, StudioApiBridgeContext } from './fields/ApiBindingField.js';
 import { ColorPickerField } from './fields/ColorPickerField.js';
 import {
@@ -98,6 +101,10 @@ class BrickErrorBoundary extends React.Component<
   }
 }
 
+if (typeof window !== 'undefined') {
+  ensureHostReactBridge(window);
+}
+
 /**
  * Dynamically detects the iframe document body at mount time so Base UI portals
  * (`Dialog.Portal`, `Popover.Portal`, etc.) render inside Puck's iframe cleanly.
@@ -108,13 +115,26 @@ const AdaptiveThemeRoot: React.FC<{
   initialApiResponse?: GoogleApiResponse | null;
   editMode?: boolean;
   sandboxRuntimeBase?: string;
+  uploadedAssets?: ReadonlyArray<{ id: string; dataUrl: string }>;
   children: React.ReactNode;
-}> = ({ theme, dataSource, initialApiResponse, editMode = false, sandboxRuntimeBase, children }) => {
+}> = ({
+  theme,
+  dataSource,
+  initialApiResponse,
+  editMode = false,
+  sandboxRuntimeBase,
+  uploadedAssets,
+  children,
+}) => {
   const hostRef = React.useRef<HTMLDivElement | null>(null);
+  const bridge = React.useContext(StudioApiBridgeContext);
   const [iframeBody, setIframeBody] = React.useState<HTMLElement | null>(null);
 
   React.useLayoutEffect(() => {
     const ownerDoc = hostRef.current?.ownerDocument;
+    if (ownerDoc?.defaultView) {
+      ensureHostReactBridge(ownerDoc.defaultView);
+    }
     if (ownerDoc && ownerDoc !== document) {
       setIframeBody(ownerDoc.body);
     }
@@ -125,15 +145,22 @@ const AdaptiveThemeRoot: React.FC<{
     [sandboxRuntimeBase],
   );
 
+  const assetMap = React.useMemo(() => {
+    const list = uploadedAssets ?? bridge.uploadedAssets ?? [];
+    return new Map(list.map((a) => [a.id, a.dataUrl]));
+  }, [uploadedAssets, bridge.uploadedAssets]);
+
   return (
     <div ref={hostRef} className="min-h-screen">
-      <SandboxRuntimeConfigContext.Provider value={sandboxCtx}>
-        <BrandThemeProvider theme={theme} popupContainer={iframeBody}>
-          <RuntimeDataProvider config={dataSource} initialResponse={initialApiResponse} editMode={editMode}>
-            {children}
-          </RuntimeDataProvider>
-        </BrandThemeProvider>
-      </SandboxRuntimeConfigContext.Provider>
+      <AssetRegistryContext.Provider value={assetMap}>
+        <SandboxRuntimeConfigContext.Provider value={sandboxCtx}>
+          <BrandThemeProvider theme={theme} popupContainer={iframeBody}>
+            <RuntimeDataProvider config={dataSource} initialResponse={initialApiResponse} editMode={editMode}>
+              {children}
+            </RuntimeDataProvider>
+          </BrandThemeProvider>
+        </SandboxRuntimeConfigContext.Provider>
+      </AssetRegistryContext.Provider>
     </div>
   );
 };
@@ -194,7 +221,7 @@ const createApiBindingFieldRenderer = (meta: {
  * Builds a complete @puckeditor/core Config object from our owned BrickDefinitions.
  * Thin adapter layer — swap out Puck anytime without rewriting any brick or spec!
  */
-export function buildPuckConfig(
+  export function buildPuckConfig(
   fallbackTheme: BrandThemeTokens = generateSafeThemeFromSeed({}),
   customBricks: readonly CustomBrickSpec[] = [],
   runtimeOptions?: {
@@ -202,6 +229,7 @@ export function buildPuckConfig(
     initialApiResponse?: GoogleApiResponse | null;
     editMode?: boolean;
     sandboxRuntimeBase?: string;
+    uploadedAssets?: ReadonlyArray<{ id: string; dataUrl: string }>;
   },
 ) {
   const components: Record<string, any> = {};
@@ -235,12 +263,24 @@ export function buildPuckConfig(
     };
   }
 
-  // Dynamically register all persisted user-designed custom bricks (declarative + compiled code sandbox) into Puck!
+  // Dynamically register all persisted user-designed custom bricks (declarative + compiled code sandbox + external UI packs) into Puck!
   const customNames: string[] = [];
+  const externalGroups = new Map<string, string[]>();
+
   for (const spec of customBricks) {
     const entry = customBrickToCatalogEntry(spec);
     const isCode = isCodeCustomBrick(spec);
-    customNames.push(spec.name);
+    const isExternal = isExternalCustomBrick(spec);
+
+    if (isExternal && spec.externalMeta) {
+      const pkg = spec.externalMeta.packageName;
+      const list = externalGroups.get(pkg) ?? [];
+      list.push(spec.name);
+      externalGroups.set(pkg, list);
+    } else {
+      customNames.push(spec.name);
+    }
+
     components[spec.name] = {
       label: isCode ? `${spec.label} [源码]` : spec.label,
       fields: brickSchemaToPuckFields(entry, fieldOptions),
@@ -254,7 +294,15 @@ export function buildPuckConfig(
         <BrickErrorBoundary brickName={spec.name}>
           <RuntimeBrickWrapper blockType={spec.name} props={props} editMode={runtimeOptions?.editMode}>
             {(resolvedProps, componentData) =>
-              isCode ? (
+              isExternal ? (
+                <ExternalBrickHost
+                  spec={spec}
+                  props={resolvedProps}
+                  componentData={componentData}
+                  blockId={typeof props.id === 'string' ? props.id : spec.name}
+                  mode={runtimeOptions?.editMode ? 'edit' : 'preview'}
+                />
+              ) : isCode ? (
                 <SandboxBrickHost
                   componentName={spec.name}
                   label={spec.label}
@@ -275,10 +323,20 @@ export function buildPuckConfig(
     };
   }
 
+  const externalCategories: Record<string, { title: string; components: string[] }> = {};
+  for (const [pkg, names] of externalGroups.entries()) {
+    const catKey = `ext_${pkg.replace(/[^a-zA-Z0-9]/g, '_')}`;
+    externalCategories[catKey] = {
+      title: `组件库 · ${pkg}`,
+      components: names,
+    };
+  }
+
   const categories: Record<string, { title: string; components: string[] }> = {
     ...(customNames.length > 0
       ? { custom: { title: '我的定制组件', components: customNames } }
       : {}),
+    ...externalCategories,
     hero: { title: '首屏视觉', components: ['HeroPromo'] },
     promotion: { title: '促销氛围', components: ['CountdownBar', 'CouponStrip'] },
     commerce: { title: '商品与套餐', components: ['ProductShowcase', 'PricingTiers'] },
@@ -309,6 +367,7 @@ export function buildPuckConfig(
           initialApiResponse={runtimeOptions?.initialApiResponse}
           editMode={runtimeOptions?.editMode}
           sandboxRuntimeBase={runtimeOptions?.sandboxRuntimeBase}
+          uploadedAssets={runtimeOptions?.uploadedAssets}
         >
           {children}
         </AdaptiveThemeRoot>
@@ -323,10 +382,13 @@ export * from './ui/index.js';
 export {
   BrickUi,
   ArtVisual,
+  AssetRegistryContext,
   ApiBindingField,
   StudioApiBridgeContext,
   ColorPickerField,
   CustomBrickRenderer,
+  ExternalBrickHost,
+  ensureHostReactBridge,
   SandboxBrickHost,
   SandboxRuntimeConfigContext,
   RuntimeDataProvider,

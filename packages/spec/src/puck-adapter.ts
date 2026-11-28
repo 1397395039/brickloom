@@ -39,12 +39,23 @@ export interface PuckFieldRendererOptions {
 
 function unwrapZod(schema: z.ZodTypeAny): z.ZodTypeAny {
   let curr: z.ZodTypeAny = schema;
-  while (
-    curr instanceof z.ZodDefault ||
-    curr instanceof z.ZodOptional ||
-    curr instanceof z.ZodNullable
-  ) {
-    curr = curr._def.innerType;
+  while (curr && typeof curr === 'object') {
+    const def = (curr as any)._def;
+    if (
+      curr instanceof z.ZodDefault ||
+      curr instanceof z.ZodOptional ||
+      curr instanceof z.ZodNullable ||
+      curr instanceof z.ZodReadonly ||
+      curr instanceof z.ZodCatch
+    ) {
+      curr = def.innerType;
+    } else if (curr instanceof z.ZodEffects) {
+      curr = def.schema;
+    } else if (curr instanceof z.ZodBranded) {
+      curr = def.type;
+    } else {
+      break;
+    }
   }
   return curr;
 }
@@ -204,8 +215,37 @@ function zodTypeToPuckField(
     };
   }
 
+  if (schema instanceof z.ZodLiteral) {
+    const val = schema.value;
+    if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+      return {
+        type: 'select',
+        label,
+        options: [{ label: String(val), value: val }],
+      };
+    }
+  }
+
+  if (schema instanceof z.ZodUnion) {
+    const opts = (schema.options as z.ZodTypeAny[]).map(unwrapZod);
+    if (opts.length > 0 && opts.every((o) => o instanceof z.ZodLiteral)) {
+      const literalValues = opts
+        .map((o) => (o as z.ZodLiteral<any>).value)
+        .filter((v): v is string | number | boolean => ['string', 'number', 'boolean'].includes(typeof v));
+      if (literalValues.length > 0) {
+        return {
+          type: 'select',
+          label,
+          options: literalValues.map((v) => ({ label: String(v), value: v })),
+        };
+      }
+    }
+  }
+
   if (schema instanceof z.ZodNumber) {
-    return { type: 'number', label };
+    const min = typeof schema.minValue === 'number' ? schema.minValue : undefined;
+    const max = typeof schema.maxValue === 'number' ? schema.maxValue : undefined;
+    return { type: 'number', label, ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) };
   }
 
   if (schema instanceof z.ZodObject) {
@@ -336,21 +376,61 @@ function jsonSchemaNodeToZod(node: unknown, fallbackDefault?: unknown): z.ZodTyp
     return fallbackDefault !== undefined ? z.unknown().default(fallbackDefault) : z.unknown().optional();
   }
   const s = node as Record<string, unknown>;
+  let isNullable = false;
+  let effectiveType = s.type;
+  if (Array.isArray(s.type)) {
+    const nonNull = s.type.filter((t) => t !== 'null');
+    isNullable = s.type.includes('null');
+    effectiveType = nonNull[0];
+  }
+
+  const unionList = (Array.isArray(s.anyOf) ? s.anyOf : Array.isArray(s.oneOf) ? s.oneOf : null) as
+    | Array<Record<string, unknown>>
+    | null;
+  if (unionList && unionList.length > 0) {
+    const nonNullBranches = unionList.filter((b) => b && b.type !== 'null');
+    if (nonNullBranches.length < unionList.length) isNullable = true;
+    if (
+      nonNullBranches.length > 0 &&
+      nonNullBranches.every((b) => typeof b.const === 'string')
+    ) {
+      const vals = nonNullBranches.map((b) => b.const as string) as [string, ...string[]];
+      let res: z.ZodTypeAny = z.enum(vals);
+      if (isNullable) res = res.nullable();
+      const effDef = s.default !== undefined ? s.default : fallbackDefault;
+      if (effDef !== undefined) res = res.default(effDef);
+      if (typeof s.description === 'string' && s.description.trim()) res = res.describe(s.description);
+      return res;
+    }
+    if (nonNullBranches.length === 1) {
+      let inner = jsonSchemaNodeToZod(nonNullBranches[0], fallbackDefault);
+      if (isNullable) inner = inner.nullable();
+      return inner;
+    }
+  }
+
   let result: z.ZodTypeAny;
 
-  if (Array.isArray(s.enum) && s.enum.length > 0 && s.enum.every((v) => typeof v === 'string')) {
+  if (typeof s.const === 'string' || typeof s.const === 'number' || typeof s.const === 'boolean') {
+    result = z.literal(s.const);
+  } else if (Array.isArray(s.enum) && s.enum.length > 0 && s.enum.every((v) => typeof v === 'string')) {
     const vals = s.enum as [string, ...string[]];
     result = z.enum(vals);
-  } else if (s.type === 'boolean') {
+  } else if (effectiveType === 'boolean') {
     result = z.boolean();
-  } else if (s.type === 'number' || s.type === 'integer') {
-    let num = z.number();
+  } else if (effectiveType === 'number' || effectiveType === 'integer') {
+    let num = effectiveType === 'integer' ? z.number().int() : z.number();
     if (typeof s.minimum === 'number') num = num.min(s.minimum);
+    if (typeof s.exclusiveMinimum === 'number') num = num.gt(s.exclusiveMinimum);
     if (typeof s.maximum === 'number') num = num.max(s.maximum);
+    if (typeof s.exclusiveMaximum === 'number') num = num.lt(s.exclusiveMaximum);
     result = num;
-  } else if (s.type === 'array') {
-    result = z.array(jsonSchemaNodeToZod(s.items));
-  } else if (s.type === 'object') {
+  } else if (effectiveType === 'array') {
+    let arr = z.array(jsonSchemaNodeToZod(s.items));
+    if (typeof s.minItems === 'number') arr = arr.min(s.minItems);
+    if (typeof s.maxItems === 'number') arr = arr.max(s.maxItems);
+    result = arr;
+  } else if (effectiveType === 'object') {
     const props = s.properties as Record<string, unknown> | undefined;
     if (props && typeof props === 'object') {
       const reqSet = new Set(Array.isArray(s.required) ? (s.required as string[]) : []);
@@ -375,6 +455,10 @@ function jsonSchemaNodeToZod(node: unknown, fallbackDefault?: unknown): z.ZodTyp
     if (typeof s.minLength === 'number') str = str.min(s.minLength);
     if (typeof s.maxLength === 'number') str = str.max(s.maxLength);
     result = str;
+  }
+
+  if (isNullable) {
+    result = result.nullable();
   }
 
   const effectiveDefault = s.default !== undefined ? s.default : fallbackDefault;

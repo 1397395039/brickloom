@@ -9,6 +9,7 @@ import {
   type SandboxRuntimeChunk,
 } from '@brick/compiler';
 import { BrickCategorySchema } from '@brick/spec';
+import { getInstalledNpmPoolContext } from '../npm-pool/manager.js';
 import {
   getCodeBrickArtifact,
   getCodeBrickVersions,
@@ -89,10 +90,13 @@ customBrickCodeRoutes.post('/custom-bricks/compile', async (c) => {
     return c.json({ error: '请提供 schema.ts 与 index.tsx 源码', issues: parsed.error.issues }, 400);
   }
 
+  const poolCtx = await getInstalledNpmPoolContext();
   const result = await compileBrickComponent({
     schemaSource: parsed.data.schemaSource,
     componentSource: parsed.data.componentSource,
     workspaceRoot: WORKSPACE_ROOT,
+    extraAllowedPackages: poolCtx.extraAllowedPackages,
+    npmPoolWorkspaceDir: poolCtx.npmPoolWorkspaceDir,
   });
 
   return c.json(result, result.ok ? 200 : 422);
@@ -108,10 +112,13 @@ customBrickCodeRoutes.post('/custom-bricks/code', async (c) => {
     return c.json({ error: '上传参数不合法', issues: parsed.error.issues }, 400);
   }
 
+  const poolCtx = await getInstalledNpmPoolContext();
   const compileResult = await compileBrickComponent({
     schemaSource: parsed.data.schemaSource,
     componentSource: parsed.data.componentSource,
     workspaceRoot: WORKSPACE_ROOT,
+    extraAllowedPackages: poolCtx.extraAllowedPackages,
+    npmPoolWorkspaceDir: poolCtx.npmPoolWorkspaceDir,
   });
 
   if (!compileResult.ok) {

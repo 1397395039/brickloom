@@ -12,6 +12,7 @@ import {
   ListTree,
   MessageSquareQuote,
   MousePointerClick,
+  PackagePlus,
   Plus,
   Search,
   ShoppingBag,
@@ -22,7 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { BRICK_CATALOG_MAP } from '@brick/bricks/catalog';
-import { isCodeCustomBrick } from '@brick/spec';
+import { isCodeCustomBrick, isExternalCustomBrick } from '@brick/spec';
 import { AgentChatPanel } from '../agent-chat/AgentChatPanel.js';
 import { useStudioContext, type StudioNavigatorTab } from '../canvas/StudioContext.js';
 import { BRICK_VISUAL_META, type BrickIconKey } from './studioDictionary.js';
@@ -76,6 +77,7 @@ export const StudioDrawerItem: React.FC<{ children: React.ReactNode; name: strin
   const visualMeta = BRICK_VISUAL_META[name];
 
   const isCode = Boolean(customSpec && isCodeCustomBrick(customSpec));
+  const isExternal = Boolean(customSpec && isExternalCustomBrick(customSpec));
   const isCustom = Boolean(customSpec);
 
   const rawLabel =
@@ -85,16 +87,25 @@ export const StudioDrawerItem: React.FC<{ children: React.ReactNode; name: strin
   const cleanLabel = rawLabel.replace(/\s*\[源码\]\s*$/, '');
 
   const summary =
+    (isExternal && customSpec?.externalMeta
+      ? `${customSpec.externalMeta.packageName} · ${customSpec.description}`
+      : undefined) ||
     visualMeta?.summary ||
     customSpec?.description ||
     builtinEntry?.meta.description ||
     '拖拽至画布或点击右侧加号快速添加';
 
-  const iconKey: BrickIconKey = visualMeta?.iconKey ?? (isCode ? 'code' : 'custom');
+  const iconKey: BrickIconKey = visualMeta?.iconKey ?? (isCode || isExternal ? 'code' : 'custom');
   const tintBg =
     visualMeta?.tintBg ??
-    (isCode ? 'rgba(88, 86, 214, 0.11)' : 'rgba(0, 113, 227, 0.1)');
-  const tintColor = visualMeta?.tintColor ?? (isCode ? '#5856D6' : '#0071E3');
+    (isExternal
+      ? 'rgba(13, 148, 136, 0.11)'
+      : isCode
+        ? 'rgba(88, 86, 214, 0.11)'
+        : 'rgba(0, 113, 227, 0.1)');
+  const tintColor =
+    visualMeta?.tintColor ??
+    (isExternal ? '#0d9488' : isCode ? '#5856D6' : '#0071E3');
 
   const handleQuickInsert = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -137,11 +148,15 @@ export const StudioDrawerItem: React.FC<{ children: React.ReactNode; name: strin
             <span
               className="shrink-0 rounded-full px-1.5 py-[1px] text-[9.5px] font-semibold"
               style={{
-                backgroundColor: isCode ? 'rgba(88, 86, 214, 0.1)' : 'rgba(0, 113, 227, 0.1)',
-                color: isCode ? '#5856D6' : '#0071E3',
+                backgroundColor: isExternal
+                  ? 'rgba(13, 148, 136, 0.11)'
+                  : isCode
+                    ? 'rgba(88, 86, 214, 0.1)'
+                    : 'rgba(0, 113, 227, 0.1)',
+                color: isExternal ? '#0d9488' : isCode ? '#5856D6' : '#0071E3',
               }}
             >
-              {isCode ? '源码' : '定制'}
+              {isExternal ? '组件库' : isCode ? '源码' : '定制'}
             </span>
           )}
         </div>
@@ -168,21 +183,17 @@ export const StudioDrawerItem: React.FC<{ children: React.ReactNode; name: strin
   );
 };
 
-type QuickFilterId = 'all' | 'custom' | 'promo' | 'commerce' | 'conversion';
+type QuickFilterId = 'all' | 'external' | 'custom' | 'promo' | 'commerce' | 'conversion';
 
 const FILTER_CHIPS: Array<{ id: QuickFilterId; label: string }> = [
   { id: 'all', label: '全部' },
+  { id: 'external', label: '组件库' },
   { id: 'custom', label: '定制' },
   { id: 'promo', label: '营销' },
   { id: 'commerce', label: '商品' },
   { id: 'conversion', label: '转化' },
 ];
 
-/**
- * Unified Apple macOS Left Navigator Sidebar.
- * Replaces Puck's redundant 68px icon rail with an integrated top macOS Segmented Control
- * switching seamlessly between 积木库 (with Spotlight Search), 大纲 (Layers), and AI 助手.
- */
 export const StudioNavigator: React.FC = () => {
   const {
     customBricks,
@@ -190,6 +201,7 @@ export const StudioNavigator: React.FC = () => {
     activeNavigatorTab,
     onActiveNavigatorTabChange,
     onOpenBrickWorkbench,
+    onOpenExternalPackages,
     blockSearchFocusSignal,
   } = useStudioContext();
 
@@ -225,19 +237,23 @@ export const StudioNavigator: React.FC = () => {
       const visual = BRICK_VISUAL_META[name];
       const label = custom?.label || builtin?.meta.label || String(compMap[name]?.label || name);
       const description = visual?.summary || custom?.description || builtin?.meta.description || '';
-      const group: QuickFilterId = customSet.has(name)
-        ? 'custom'
-        : visual?.filterGroup === 'promo' ||
-            visual?.filterGroup === 'commerce' ||
-            visual?.filterGroup === 'conversion'
-          ? visual.filterGroup
-          : 'conversion';
+      const isExt = Boolean(custom && isExternalCustomBrick(custom));
+      const group: QuickFilterId = isExt
+        ? 'external'
+        : customSet.has(name)
+          ? 'custom'
+          : visual?.filterGroup === 'promo' ||
+              visual?.filterGroup === 'commerce' ||
+              visual?.filterGroup === 'conversion'
+            ? visual.filterGroup
+            : 'conversion';
+      const pkgTag = custom?.externalMeta?.packageName ?? '';
       return {
         name,
         label,
         description,
         group,
-        searchBlob: `${name} ${label} ${description} ${(builtin?.meta.tags ?? []).join(' ')}`.toLowerCase(),
+        searchBlob: `${name} ${label} ${description} ${pkgTag} ${(builtin?.meta.tags ?? []).join(' ')}`.toLowerCase(),
       };
     });
   }, [config.components, customBricks]);
@@ -338,7 +354,11 @@ export const StudioNavigator: React.FC = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-1">
-              {FILTER_CHIPS.filter((c) => c.id !== 'custom' || customBricks.length > 0).map((chip) => {
+              {FILTER_CHIPS.filter((c) => {
+                if (c.id === 'external') return customBricks.some((b) => isExternalCustomBrick(b));
+                if (c.id === 'custom') return customBricks.some((b) => !isExternalCustomBrick(b));
+                return true;
+              }).map((chip) => {
                 const active = activeFilter === chip.id;
                 return (
                   <button
@@ -406,20 +426,28 @@ export const StudioNavigator: React.FC = () => {
             )}
           </div>
 
-          {/* Quiet Footer Entry to Component Workbench */}
-          <div className="shrink-0 border-t border-black/[0.07] bg-[#f5f5f7]/90 px-3 py-2.5">
+          {/* Footer Entries: External UI Library Pool + Custom Brick Workbench */}
+          <div className="grid shrink-0 grid-cols-2 gap-2 border-t border-black/[0.07] bg-[#f5f5f7]/90 px-3 py-2.5">
+            <button
+              type="button"
+              onClick={onOpenExternalPackages}
+              className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white px-2.5 py-2 text-[11.5px] font-semibold text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-black/[0.07] transition hover:ring-[#0d9488]/45 active:scale-[0.98]"
+            >
+              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#0d9488]/12 text-[#0d9488]">
+                <PackagePlus className="h-3.5 w-3.5" />
+              </span>
+              <span>引入组件库</span>
+            </button>
+
             <button
               type="button"
               onClick={onOpenBrickWorkbench}
-              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-left text-[12px] font-medium text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-black/[0.07] transition hover:ring-[#0071e3]/40 active:scale-[0.985]"
+              className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white px-2.5 py-2 text-[11.5px] font-semibold text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-black/[0.07] transition hover:ring-[#0071e3]/45 active:scale-[0.98]"
             >
-              <span className="inline-flex items-center gap-2">
-                <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#0071e3]/10 text-[#0071e3]">
-                  <Layers className="h-3.5 w-3.5" />
-                </span>
-                <span>定制专属积木</span>
+              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#0071e3]/12 text-[#0071e3]">
+                <Layers className="h-3.5 w-3.5" />
               </span>
-              <span className="text-[11px] font-semibold text-[#0071e3]">打开工坊</span>
+              <span>定制积木</span>
             </button>
           </div>
         </div>

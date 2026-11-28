@@ -1,10 +1,17 @@
-import React from 'react';
+import React, { createContext, useContext } from 'react';
+
+export const AssetRegistryContext = createContext<ReadonlyMap<string, string>>(new Map());
+
+export function useAssetRegistry(): ReadonlyMap<string, string> {
+  return useContext(AssetRegistryContext);
+}
 
 interface ArtVisualProps {
   src?: string;
   alt: string;
   className?: string;
   aspectClass?: string;
+  priority?: boolean;
 }
 
 /**
@@ -22,7 +29,7 @@ export const ART_PHOTO_MAP: Record<string, string> = {
   'art://tech-wave': '/assets/campaigns/hero-audio.jpg',
 };
 
-export function resolveVisualSrc(src?: string): string {
+export function resolveVisualSrc(src?: string, assetMap?: ReadonlyMap<string, string>): string {
   const trimmed = (src ?? '').trim();
   const assetBase =
     typeof globalThis !== 'undefined' && typeof (globalThis as any).__BRICK_ASSET_BASE__ === 'string'
@@ -42,6 +49,12 @@ export function resolveVisualSrc(src?: string): string {
   };
 
   if (!trimmed) return normalizePath(ART_PHOTO_MAP['art://coffee-roast']!);
+  if (trimmed.startsWith('asset://')) {
+    const id = trimmed.slice('asset://'.length);
+    const hit = assetMap?.get(id);
+    if (hit) return hit;
+    return normalizePath(ART_PHOTO_MAP['art://coffee-roast']!);
+  }
   if (trimmed.startsWith('art://')) {
     return normalizePath(ART_PHOTO_MAP[trimmed] ?? ART_PHOTO_MAP['art://coffee-roast']!);
   }
@@ -53,8 +66,10 @@ export const ArtVisual: React.FC<ArtVisualProps> = ({
   alt,
   className = '',
   aspectClass = 'aspect-[4/3]',
+  priority = false,
 }) => {
-  const resolvedSrc = resolveVisualSrc(src);
+  const assetMap = useAssetRegistry();
+  const resolvedSrc = resolveVisualSrc(src, assetMap);
   const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
   const isBroken = failedSrc === resolvedSrc;
 
@@ -81,7 +96,9 @@ export const ArtVisual: React.FC<ArtVisualProps> = ({
         <img
           src={resolvedSrc}
           alt={alt}
-          loading="lazy"
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : undefined}
+          decoding="async"
           onError={() => setFailedSrc(resolvedSrc)}
           className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
         />

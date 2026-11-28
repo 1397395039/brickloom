@@ -7,3 +7,5 @@ export * from './bundle-builder.js';
 export * from './sandbox-runtime-builder.js';
 export * from './scaffold.js';
 export * from './compile-brick.js';
+export * from './dts-introspector.js';
+export * from './external-pack-builder.js';

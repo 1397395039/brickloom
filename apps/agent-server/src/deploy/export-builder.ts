@@ -1,15 +1,17 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
-import { dirname, extname, resolve } from 'node:path';
+import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getSandboxRuntimeBundle } from '@brick/compiler';
 import {
   isCodeCustomBrick,
+  isExternalCustomBrick,
   themeToCssVariables,
   walkPageBlocks,
   type CustomBrickSpec,
   type PageDocument,
 } from '@brick/spec';
+import { encodePackageCacheKey, readExternalPoolArtifact } from '../npm-pool/manager.js';
 import { getCodeBrickArtifact, listCustomBricks } from '../store/custom-bricks.js';
 import { ensureRuntimeShellBuilt } from './assembler.js';
 
@@ -61,10 +63,26 @@ function escapeInlineScriptTag(code: string): string {
   return code.replace(/<\/script/gi, '<\\/script');
 }
 
+const SAFE_CAMPAIGN_FILE_RE = /^[a-zA-Z0-9._-]+$/;
+
+function resolveSafeCampaignAssetPath(fileName: string): string | null {
+  const clean = fileName.trim();
+  if (!clean || !SAFE_CAMPAIGN_FILE_RE.test(clean) || clean.includes('..')) {
+    return null;
+  }
+  const abs = resolve(CAMPAIGN_ASSETS_DIR, clean);
+  if (!abs.startsWith(CAMPAIGN_ASSETS_DIR + sep)) {
+    return null;
+  }
+  return abs;
+}
+
 async function readCampaignPhotoAsDataUrl(fileName: string): Promise<string> {
+  const abs = resolveSafeCampaignAssetPath(fileName);
+  if (!abs) return '';
   try {
-    const buf = await readFile(resolve(CAMPAIGN_ASSETS_DIR, fileName));
-    const mime = EXT_TO_MIME[extname(fileName).toLowerCase()] ?? 'image/jpeg';
+    const buf = await readFile(abs);
+    const mime = EXT_TO_MIME[extname(abs).toLowerCase()] ?? 'image/jpeg';
     return `data:${mime};base64,${buf.toString('base64')}`;
   } catch {
     return '';
@@ -132,6 +150,7 @@ export async function buildUnifiedStandaloneHtml(originalDoc: PageDocument): Pro
 
   const usedCustomBricks: CustomBrickSpec[] = [];
   const inlineSandboxMap: Record<string, string> = {};
+  const inlineExternalMap: Record<string, string> = {};
   let needsCore = false;
   let needsBaseUi = false;
   let needsMotion = false;
@@ -172,6 +191,27 @@ export async function buildUnifiedStandaloneHtml(originalDoc: PageDocument): Pro
           schemaSource: undefined,
           componentSource: undefined,
           versions: [],
+        },
+      });
+    } else if (isExternalCustomBrick(spec) && spec.externalMeta) {
+      const ext = spec.externalMeta;
+      const pkgKey = encodePackageCacheKey(ext.packageName);
+      const fileStem = ext.exportName.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const [esmCode, styleCss] = await Promise.all([
+        readExternalPoolArtifact(pkgKey, 'comp', `${fileStem}.mjs`),
+        readExternalPoolArtifact(pkgKey, 'style'),
+      ]);
+      if (!esmCode) continue;
+      const esmKey = `inline://external/${pkgKey}/comp/${fileStem}.mjs`;
+      const styleKey = `inline://external/${pkgKey}/style.css`;
+      inlineExternalMap[esmKey] = esmCode;
+      if (styleCss) inlineExternalMap[styleKey] = styleCss;
+      usedCustomBricks.push({
+        ...spec,
+        externalMeta: {
+          ...ext,
+          esmUrl: esmKey,
+          styleUrl: styleCss ? styleKey : '',
         },
       });
     } else {
@@ -217,18 +257,34 @@ export async function buildUnifiedStandaloneHtml(originalDoc: PageDocument): Pro
     inlinedEntryJs = await readFile(resolve(DIST_RUNTIME_DIR, relJs), 'utf8');
   }
 
+  // Sanitize private merchant credentials from offline export payload
+  if (offlineDoc.dataSource) {
+    offlineDoc.dataSource = { ...offlineDoc.dataSource, headers: [] };
+  }
+  offlineDoc.links = [];
+  walkPageBlocks(offlineDoc, (block) => {
+    if (block.type === 'LeadForm' && block.props && 'webhookUrl' in block.props) {
+      block.props.webhookUrl = '';
+    }
+  });
+
   const cssVars = themeToCssVariables(offlineDoc.theme);
   const cssVarsStr = Object.entries(cssVars)
     .map(([k, v]) => `${k}: ${v};`)
-    .join('\n      ');
+    .join('\n      ')
+    .replace(/<\/style/gi, '<\\/style');
 
   const bootJson = JSON.stringify({
     doc: offlineDoc,
     customBricks: usedCustomBricks,
     sandboxRuntimeBase: 'inline://sandbox',
-  }).replace(/</g, '\\u003c');
+  })
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 
   const sandboxMapJson = JSON.stringify(inlineSandboxMap).replace(/</g, '\\u003c');
+  const externalMapJson = JSON.stringify(inlineExternalMap).replace(/</g, '\\u003c');
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -247,6 +303,7 @@ export async function buildUnifiedStandaloneHtml(originalDoc: PageDocument): Pro
   <script>
     window.__BRICK_ASSET_BASE__ = "./";
     window.__BRICK_INLINE_SANDBOX__ = ${sandboxMapJson};
+    window.__BRICK_INLINE_EXTERNAL__ = ${externalMapJson};
     window.__BRICK_BOOT__ = ${bootJson};
   </script>
 </head>
@@ -301,6 +358,9 @@ export async function buildViteProjectFiles(originalDoc: PageDocument): Promise<
       }
       if (val.startsWith('/assets/campaigns/')) {
         const file = val.replace(/^\/assets\/campaigns\//, '');
+        if (!resolveSafeCampaignAssetPath(file)) {
+          return './assets/campaigns/hero-coffee.jpg';
+        }
         usedCampaignFiles.add(file);
         return `./assets/campaigns/${file}`;
       }
@@ -321,8 +381,10 @@ export async function buildViteProjectFiles(originalDoc: PageDocument): Promise<
 
   // Include referenced campaign photos in public/assets/campaigns/
   for (const file of usedCampaignFiles) {
+    const abs = resolveSafeCampaignAssetPath(file);
+    if (!abs) continue;
     try {
-      const buf = await readFile(resolve(CAMPAIGN_ASSETS_DIR, file));
+      const buf = await readFile(abs);
       files.push({ path: `public/assets/campaigns/${file}`, contentBase64: buf.toString('base64') });
     } catch {
       // Skip missing optional asset

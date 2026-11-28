@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 const fileMutexQueues = new Map<string, Promise<unknown>>();
@@ -46,14 +46,26 @@ export async function writeJsonAtomic(filePath: string, data: unknown): Promise<
 }
 
 /**
- * Reads and parses a JSON file safely, returning `fallback` when missing or corrupted.
+ * Reads and parses a JSON file safely:
+ * - Returns `fallback` ONLY when the file does not exist yet (`ENOENT`)
+ * - Backs up corrupted JSON before rethrowing so transient I/O or syntax errors NEVER wipe historical data!
  */
 export async function readJsonSafe<T>(filePath: string, fallback: T): Promise<T> {
+  let raw: string;
   try {
-    const raw = await readFile(filePath, 'utf8');
+    raw = await readFile(filePath, 'utf8');
+  } catch (err: any) {
+    if (err?.code === 'ENOENT') {
+      return fallback;
+    }
+    throw err;
+  }
+
+  try {
     return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
+  } catch (parseErr) {
+    await copyFile(filePath, `${filePath}.corrupt.${Date.now()}`).catch(() => {});
+    throw parseErr;
   }
 }
 

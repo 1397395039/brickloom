@@ -13,11 +13,30 @@ export function getBrickServerBaseUrl(serverUrl?: string): string {
   return (serverUrl || process.env.BRICK_SERVER_URL || DEFAULT_BRICK_SERVER_URL).replace(/\/+$/, '');
 }
 
-export function getBrickServerHeaders(extra?: Record<string, string>): Record<string, string> {
+export function getBrickServerHeaders(
+  extra?: Record<string, string>,
+  targetBaseUrl?: string,
+): Record<string, string> {
   const headers: Record<string, string> = { ...extra };
   const token = process.env.BRICK_ADMIN_TOKEN?.trim();
   if (token) {
-    headers.Authorization = `Bearer ${token}`;
+    const trustedBase = (process.env.BRICK_SERVER_URL || DEFAULT_BRICK_SERVER_URL).replace(/\/+$/, '');
+    const effective = (targetBaseUrl || trustedBase).replace(/\/+$/, '');
+    let isTrusted = effective === trustedBase;
+    if (!isTrusted) {
+      try {
+        const parsed = new URL(effective);
+        isTrusted =
+          parsed.hostname === '127.0.0.1' ||
+          parsed.hostname === 'localhost' ||
+          parsed.hostname.endsWith('.test');
+      } catch {
+        isTrusted = false;
+      }
+    }
+    if (isTrusted) {
+      headers.Authorization = `Bearer ${token}`;
+    }
   }
   return headers;
 }
@@ -41,7 +60,7 @@ export async function fetchCustomBricksFromServer(
   try {
     const res = await fetch(`${baseUrl}/api/custom-bricks`, {
       method: 'GET',
-      headers: getBrickServerHeaders(),
+      headers: getBrickServerHeaders(undefined, baseUrl),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) {
@@ -171,7 +190,9 @@ export async function getLiveBrickSchemas(names: string[], serverUrl?: string) {
         jsonSchema:
           custom?.kind === 'code' && custom.codeMeta?.propsJsonSchema
             ? custom.codeMeta.propsJsonSchema
-            : brickToJsonSchema(entry),
+            : custom?.kind === 'external' && custom.externalMeta?.propsJsonSchema
+              ? custom.externalMeta.propsJsonSchema
+              : brickToJsonSchema(entry),
         defaultProps: entry.defaultProps,
         isCustom: Boolean(custom),
         ...(custom?.codeMeta?.activeVersion

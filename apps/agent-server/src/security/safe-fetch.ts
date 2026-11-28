@@ -30,8 +30,50 @@ function inIpv4Cidr(ipInt: number, baseIp: string, prefixLen: number): boolean {
 }
 
 /**
+ * Expands any valid IPv6 string (compressed `::`, expanded `0:0:0:0:0:0:0:1`, or trailing IPv4 `::ffff:127.0.0.1`)
+ * into a canonical 16-byte Uint8Array for exact prefix/range checks.
+ */
+function parseIpv6ToBytes(ip: string): Uint8Array | null {
+  let working = ip;
+  const lastColon = working.lastIndexOf(':');
+  if (lastColon >= 0 && working.includes('.')) {
+    const v4Part = working.slice(lastColon + 1);
+    const v4Int = parseIpv4ToInt(v4Part);
+    if (v4Int === null) return null;
+    const hiHex = ((v4Int >>> 16) & 0xffff).toString(16);
+    const loHex = (v4Int & 0xffff).toString(16);
+    working = `${working.slice(0, lastColon)}:${hiHex}:${loHex}`;
+  }
+
+  const dblParts = working.split('::');
+  if (dblParts.length > 2) return null;
+
+  let hextets: string[] = [];
+  if (dblParts.length === 2) {
+    const left = dblParts[0] ? dblParts[0].split(':') : [];
+    const right = dblParts[1] ? dblParts[1].split(':') : [];
+    const fillCount = 8 - (left.length + right.length);
+    if (fillCount < 1) return null;
+    hextets = [...left, ...Array.from({ length: fillCount }, () => '0'), ...right];
+  } else {
+    hextets = working.split(':');
+  }
+
+  if (hextets.length !== 8) return null;
+  const bytes = new Uint8Array(16);
+  for (let i = 0; i < 8; i++) {
+    const h = hextets[i]!;
+    if (!/^[0-9a-f]{1,4}$/i.test(h)) return null;
+    const val = Number.parseInt(h, 16);
+    bytes[i * 2] = (val >> 8) & 0xff;
+    bytes[i * 2 + 1] = val & 0xff;
+  }
+  return bytes;
+}
+
+/**
  * Checks whether an IPv4 or IPv6 address belongs to a private, loopback, link-local,
- * carrier-grade NAT (including Aliyun metadata 100.100.100.200), multicast, or unspecified range.
+ * carrier-grade NAT (including Aliyun metadata 100.100.100.200), NAT64, 6to4, Teredo, multicast, or unspecified range.
  */
 export function isPrivateOrReservedIp(rawIp: string): boolean {
   const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -59,28 +101,54 @@ export function isPrivateOrReservedIp(rawIp: string): boolean {
   }
 
   if (ipVersion === 6) {
-    if (cleanIp === '::' || cleanIp === '::1') return true;
-    // IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
-    if (cleanIp.startsWith('::ffff:')) {
-      const tail = cleanIp.slice(7);
-      if (isIP(tail) === 4) {
-        return isPrivateOrReservedIp(tail);
-      }
-      const hexMatch = tail.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
-      if (hexMatch) {
-        const hi = parseInt(hexMatch[1]!, 16);
-        const lo = parseInt(hexMatch[2]!, 16);
-        const mappedV4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
-        return isPrivateOrReservedIp(mappedV4);
-      }
+    const b = parseIpv6ToBytes(cleanIp);
+    if (!b) return true;
+
+    // ::/128 (unspecified) or ::1/128 (loopback)
+    const first15Zero = b.slice(0, 15).every((v) => v === 0);
+    if (first15Zero && (b[15] === 0 || b[15] === 1)) return true;
+
+    // Deprecated IPv4-compatible IPv6 (`::w.x.y.z`, first 12 bytes zero)
+    const first12Zero = b.slice(0, 12).every((v) => v === 0);
+    if (first12Zero) {
+      const embeddedV4 = `${b[12]}.${b[13]}.${b[14]}.${b[15]}`;
+      return isPrivateOrReservedIp(embeddedV4);
+    }
+
+    // IPv4-mapped IPv6 (`::ffff:0:0/96`, first 10 bytes zero, bytes 10..11 = 0xff)
+    const first10Zero = b.slice(0, 10).every((v) => v === 0);
+    if (first10Zero && b[10] === 0xff && b[11] === 0xff) {
+      const mappedV4 = `${b[12]}.${b[13]}.${b[14]}.${b[15]}`;
+      return isPrivateOrReservedIp(mappedV4);
+    }
+
+    // NAT64 well-known prefix `64:ff9b::/96` & `64:ff9b:1::/48`
+    if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b) {
       return true;
     }
-    // Unique local (fc00::/7), link-local (fe80::/10), multicast (ff00::/8)
-    const firstHextet = parseInt(cleanIp.split(':')[0] || '0', 16);
-    if (Number.isNaN(firstHextet)) return true;
-    if ((firstHextet & 0xfe00) === 0xfc00) return true; // fc00::/7
-    if ((firstHextet & 0xffc0) === 0xfe80) return true; // fe80::/10
-    if ((firstHextet & 0xff00) === 0xff00) return true; // ff00::/8
+
+    // Discard-Only `100::/64`
+    if (b[0] === 0x01 && b[1] === 0x00 && b.slice(2, 8).every((v) => v === 0)) {
+      return true;
+    }
+
+    // Teredo `2001:0000::/32` & Documentation `2001:db8::/32`
+    if (b[0] === 0x20 && b[1] === 0x01) {
+      if (b[2] === 0x00 && b[3] === 0x00) return true;
+      if (b[2] === 0x0d && b[3] === 0xb8) return true;
+    }
+
+    // 6to4 `2002::/16` -> inspect embedded IPv4 in bytes 2..5
+    if (b[0] === 0x20 && b[1] === 0x02) {
+      const v4 = `${b[2]}.${b[3]}.${b[4]}.${b[5]}`;
+      return isPrivateOrReservedIp(v4);
+    }
+
+    // Unique local `fc00::/7`, Link-local `fe80::/10`, Multicast `ff00::/8`
+    if ((b[0]! & 0xfe) === 0xfc) return true;
+    if (b[0] === 0xfe && (b[1]! & 0xc0) === 0x80) return true;
+    if (b[0] === 0xff) return true;
+
     return false;
   }
 
@@ -105,10 +173,6 @@ export interface AssertSafeUrlOptions {
   resolveDns?: boolean;
 }
 
-/**
- * Validates that a URL uses http/https, targets a public host, and (when DNS lookup is enabled)
- * that every resolved DNS address is outside private/loopback/metadata IP ranges.
- */
 export async function assertSafeOutboundUrl(
   rawUrl: string,
   options: AssertSafeUrlOptions = {},
@@ -168,16 +232,27 @@ export interface SafeFetchOptions extends Omit<RequestInit, 'redirect'> {
   resolveDns?: boolean;
 }
 
+const SENSITIVE_REDIRECT_HEADERS = ['authorization', 'cookie', 'proxy-authorization', 'x-brick-token'];
+
+function stripSensitiveHeadersForCrossOrigin(headersInit?: HeadersInit): Headers {
+  const h = new Headers(headersInit);
+  for (const key of SENSITIVE_REDIRECT_HEADERS) {
+    h.delete(key);
+  }
+  return h;
+}
+
 /**
  * SSRF-hardened outbound HTTP fetch wrapper:
- * - Validates initial URL and every 3xx redirect target against private/metadata IP ranges
- * - Enforces request timeout via AbortController
- * - Optionally caps response body bytes
+ * - Validates initial URL and every 3xx redirect target against private/metadata IPv4/IPv6 ranges
+ * - Strips sensitive credentials on cross-origin redirects and releases 3xx sockets
+ * - Enforces request timeout via AbortController and optional `maxResponseBytes` ceiling
  */
 export async function safeFetch(rawUrl: string, options: SafeFetchOptions = {}): Promise<Response> {
   const {
     timeoutMs = 8000,
     maxRedirects = 3,
+    maxResponseBytes,
     allowLoopbackForTest = false,
     resolveDns = true,
     signal: externalSignal,
@@ -187,6 +262,7 @@ export async function safeFetch(rawUrl: string, options: SafeFetchOptions = {}):
   let currentUrl = rawUrl;
   let method = (fetchInit.method || 'GET').toUpperCase();
   let body = fetchInit.body;
+  let currentHeaders: HeadersInit | undefined = fetchInit.headers;
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
     const validated = await assertSafeOutboundUrl(currentUrl, {
@@ -203,6 +279,7 @@ export async function safeFetch(rawUrl: string, options: SafeFetchOptions = {}):
     try {
       res = await fetch(validated.toString(), {
         ...fetchInit,
+        headers: currentHeaders,
         method,
         body,
         redirect: 'manual',
@@ -215,18 +292,31 @@ export async function safeFetch(rawUrl: string, options: SafeFetchOptions = {}):
 
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get('location');
+      await res.body?.cancel().catch(() => {});
       if (!location) {
         return res;
       }
       if (hop === maxRedirects) {
         throw new SsrfBlockedError(`重定向次数超过上限 (${maxRedirects})`);
       }
-      currentUrl = new URL(location, validated).toString();
+      const nextUrl = new URL(location, validated);
+      if (nextUrl.origin !== validated.origin && currentHeaders) {
+        currentHeaders = stripSensitiveHeadersForCrossOrigin(currentHeaders);
+      }
+      currentUrl = nextUrl.toString();
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
         method = 'GET';
         body = undefined;
       }
       continue;
+    }
+
+    if (typeof maxResponseBytes === 'number' && maxResponseBytes > 0) {
+      const cl = Number(res.headers.get('content-length') || 0);
+      if (cl > maxResponseBytes) {
+        await res.body?.cancel().catch(() => {});
+        throw new Error(`上游响应体超过上限 (${Math.round(maxResponseBytes / 1024)}KB)`);
+      }
     }
 
     return res;
@@ -259,8 +349,8 @@ export async function readResponseTextBounded(res: Response, maxBytes = 2 * 1024
     if (value) {
       total += value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
-        throw new Error(`上游响应体超过上限 (${Math.round(maxBytes / 1024)}KB)`);
+        await reader.cancel();
+        throw new Error(`上游流式响应超过安全上限 (${Math.round(maxBytes / 1024)}KB)`);
       }
       chunks.push(value);
     }

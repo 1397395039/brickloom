@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -11,6 +12,7 @@ import {
 import { assembleStaticSite } from '../deploy/assembler.js';
 import { runPreflightAudit } from '../deploy/preflight.js';
 import { listDeployProviders } from '../deploy/providers.js';
+import { deleteDeployedSite, readDeploymentVersionSchema, saveDeploymentVersionSchema } from '../deploy/store.js';
 
 function createSampleValidPage() {
   const theme = generateSafeThemeFromSeed({
@@ -109,8 +111,16 @@ describe('Phase 2 Pre-flight Audit, Site Assembler & Deploy Providers', () => {
       expect(indexHtml).toContain('./assets/media/');
       expect(indexHtml).toContain('./assets/campaigns/hero-coffee.jpg');
 
-      const schemaJson = await readFile(resolve(tmpDir, 'page.schema.json'), 'utf8');
-      expect(JSON.parse(schemaJson).title).toBe(doc.title);
+      // Raw page.schema.json is kept out of public outputDir and archived privately in snapshots/
+      expect(existsSync(resolve(tmpDir, 'page.schema.json'))).toBe(false);
+      const testSiteId = `site_phase2_${Date.now()}`;
+      try {
+        await saveDeploymentVersionSchema(testSiteId, 'v1', doc);
+        const archived = await readDeploymentVersionSchema(testSiteId, 'v1');
+        expect(archived?.title).toBe(doc.title);
+      } finally {
+        await deleteDeployedSite(testSiteId).catch(() => {});
+      }
 
       const mediaFiles = assembled.files.filter((f) => f.relPath.startsWith('assets/media/'));
       expect(mediaFiles.length).toBe(1);

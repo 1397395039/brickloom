@@ -1,4 +1,5 @@
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   compileBrickComponent,
   scaffoldBrickComponent as compilerScaffoldBrickComponent,
@@ -94,11 +95,31 @@ export async function validateBrickComponent(params: {
   componentSource: string;
   workspaceRoot?: string;
 }): Promise<BrickComplianceResult> {
-  const root = params.workspaceRoot ?? resolve(process.cwd());
+  const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
+  const root = params.workspaceRoot ?? defaultRoot;
+  const poolDir = resolve(root, 'apps/agent-server/data/npm-pool');
+  let extraAllowedPackages: Set<string> | undefined;
+  let npmPoolWorkspaceDir: string | undefined;
+  try {
+    const { readFile } = await import('node:fs/promises');
+    const raw = await readFile(resolve(poolDir, 'registry.json'), 'utf8');
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      extraAllowedPackages = new Set(
+        parsed.map((p: any) => String(p?.packageName || '')).filter(Boolean),
+      );
+      npmPoolWorkspaceDir = resolve(poolDir, 'workspace');
+    }
+  } catch {
+    // Optional npm-pool not initialized yet
+  }
+
   const compiled = await compileBrickComponent({
     schemaSource: params.schemaSource,
     componentSource: params.componentSource,
     workspaceRoot: root,
+    extraAllowedPackages,
+    npmPoolWorkspaceDir,
   });
 
   return {

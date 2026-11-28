@@ -24,6 +24,33 @@ export function isAllowedBaseUiImport(specifier: string): boolean {
   return specifier === '@base-ui/react' || BASE_UI_SUBPATH_RE.test(specifier);
 }
 
+export function isAllowedExternalPackageImport(
+  specifier: string,
+  extraAllowedPackages?: ReadonlySet<string>,
+): boolean {
+  if (!extraAllowedPackages || extraAllowedPackages.size === 0) return false;
+  if (specifier.includes('..') || specifier.startsWith('.') || specifier.startsWith('/')) return false;
+  if (extraAllowedPackages.has(specifier)) return true;
+  for (const pkg of extraAllowedPackages) {
+    if (specifier.startsWith(`${pkg}/`)) return true;
+  }
+  return false;
+}
+
+function unwrapExpression(expr: ts.Expression): ts.Expression {
+  let curr = expr;
+  while (
+    ts.isParenthesizedExpression(curr) ||
+    ts.isAsExpression(curr) ||
+    ts.isTypeAssertionExpression(curr) ||
+    ts.isNonNullExpression(curr) ||
+    (typeof ts.isSatisfiesExpression === 'function' && ts.isSatisfiesExpression(curr))
+  ) {
+    curr = curr.expression;
+  }
+  return curr;
+}
+
 export interface AstAuditResult {
   passed: boolean;
   importErrors: string[];
@@ -51,6 +78,8 @@ const FORBIDDEN_IDENTIFIERS = new Set([
   'sessionStorage',
   'indexedDB',
   'process',
+  'global',
+  'Buffer',
   'require',
   'Reflect',
   'Proxy',
@@ -61,6 +90,12 @@ const FORBIDDEN_IDENTIFIERS = new Set([
   'frames',
   'ActiveXObject',
   'WebAssembly',
+  'Worker',
+  'SharedWorker',
+  'BroadcastChannel',
+  'RTCPeerConnection',
+  'cookieStore',
+  'open',
 ]);
 
 const FORBIDDEN_MEMBER_PROPERTIES: Record<string, string> = {
@@ -70,6 +105,10 @@ const FORBIDDEN_MEMBER_PROPERTIES: Record<string, string> = {
   opener: '禁止访问 window.opener',
   frames: '禁止访问 window.frames 突破沙箱边界',
   frameElement: '禁止访问 window.frameElement',
+  contentWindow: '禁止访问 iframe contentWindow',
+  contentDocument: '禁止访问 iframe contentDocument',
+  ownerDocument: '禁止通过 DOM ownerDocument 访问顶层文档对象',
+  defaultView: '禁止通过 defaultView 获取窗口引用',
   location: '禁止访问或篡改 location 进行跳转或嗅探',
   localStorage: '禁止直接访问宿主 localStorage',
   sessionStorage: '禁止直接访问宿主 sessionStorage',
@@ -82,6 +121,9 @@ const FORBIDDEN_MEMBER_PROPERTIES: Record<string, string> = {
   writeln: '禁止调用 document.writeln',
   innerHTML: '禁止操作 innerHTML（防 XSS）',
   outerHTML: '禁止操作 outerHTML（防 XSS）',
+  insertAdjacentHTML: '禁止调用 insertAdjacentHTML（防 XSS）',
+  createContextualFragment: '禁止调用 createContextualFragment（防 XSS）',
+  dangerouslySetInnerHTML: '禁止使用 dangerouslySetInnerHTML（防 XSS）',
   __proto__: '禁止操作原型链 __proto__',
   prototype: '禁止操作原型链 prototype',
   constructor: '禁止通过 constructor 链逃逸沙箱',
@@ -93,8 +135,18 @@ const FORBIDDEN_MEMBER_PROPERTIES: Record<string, string> = {
 
 const ALWAYS_FORBIDDEN_MEMBER_PROPS = new Set([
   'cookie',
+  'eval',
+  'Function',
+  'fetch',
+  'ownerDocument',
+  'defaultView',
+  'contentWindow',
+  'contentDocument',
   'innerHTML',
   'outerHTML',
+  'insertAdjacentHTML',
+  'createContextualFragment',
+  'dangerouslySetInnerHTML',
   '__proto__',
   'prototype',
   'constructor',
@@ -125,6 +177,7 @@ function scanSourceFile(params: {
   source: string;
   fileName: string;
   allowedImports: ReadonlySet<string>;
+  extraAllowedPackages?: ReadonlySet<string>;
   isSchemaFile: boolean;
 }): {
   importErrors: string[];
@@ -165,10 +218,15 @@ function scanSourceFile(params: {
       return;
     }
 
-    if (!params.allowedImports.has(spec) && !isLocalSchemaSpecifier(spec) && !isAllowedBaseUiImport(spec)) {
+    if (
+      !params.allowedImports.has(spec) &&
+      !isLocalSchemaSpecifier(spec) &&
+      !isAllowedBaseUiImport(spec) &&
+      !isAllowedExternalPackageImport(spec, params.extraAllowedPackages)
+    ) {
       pushUnique(
         importErrors,
-        `${params.fileName}:${line} 禁止导入未在白名单内的模块 "${spec}"（允许：react, lucide-react, @base-ui/react, class-variance-authority, tailwind-merge, motion/react, clsx, @brick/spec, ./schema）`,
+        `${params.fileName}:${line} 禁止导入未在白名单或依赖池内的模块 "${spec}"（允许内置白名单或先在「外部组件库」安装该依赖）`,
       );
     }
   };
@@ -176,11 +234,21 @@ function scanSourceFile(params: {
   const getLine = (node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
 
   const visit = (node: ts.Node) => {
-    // 1. Static import / re-export declarations
+    // 1. Static import / re-export declarations & TS import= / import() type nodes
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       checkSpecifier(node.moduleSpecifier.text, getLine(node));
     } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
       checkSpecifier(node.moduleSpecifier.text, getLine(node));
+    } else if (ts.isImportEqualsDeclaration(node)) {
+      pushUnique(
+        securityErrors,
+        `${params.fileName}:${getLine(node)} 禁止使用 import = require(...) 语法`,
+      );
+    } else if (ts.isImportTypeNode(node)) {
+      pushUnique(
+        securityErrors,
+        `${params.fileName}:${getLine(node)} 禁止使用动态 import(...) 类型导入`,
+      );
     }
 
     // 2. Dynamic import()
@@ -226,7 +294,8 @@ function scanSourceFile(params: {
     // 5. Property access: window.top, document.cookie, globalThis.fetch, obj.constructor, location.href, etc.
     if (ts.isPropertyAccessExpression(node)) {
       const propName = node.name.text;
-      const receiverText = node.expression.getText(sf);
+      const unwrappedRecv = unwrapExpression(node.expression);
+      const receiverText = ts.isIdentifier(unwrappedRecv) ? unwrappedRecv.text : unwrappedRecv.getText(sf);
       if (receiverText === 'location' && LOCATION_MEMBERS.has(propName)) {
         pushUnique(securityErrors, `${params.fileName}:${getLine(node)} 禁止访问或修改 location.${propName}`);
       } else if (propName in FORBIDDEN_MEMBER_PROPERTIES) {
@@ -238,15 +307,26 @@ function scanSourceFile(params: {
       }
     }
 
-    // 5b. Object destructuring escape: const { fetch } = window; const { constructor } = obj;
+    // 5b. Object destructuring escape: const { fetch } = window; const { constructor } = obj; const { ['constructor']: c } = z;
     if (ts.isObjectBindingPattern(node)) {
       let initializerText = '';
       if (ts.isVariableDeclaration(node.parent) && node.parent.initializer) {
-        initializerText = node.parent.initializer.getText(sf);
+        const unwrappedInit = unwrapExpression(node.parent.initializer);
+        initializerText = ts.isIdentifier(unwrappedInit) ? unwrappedInit.text : unwrappedInit.getText(sf);
       }
       const fromSensitive = SENSITIVE_RECEIVERS.has(initializerText);
       for (const el of node.elements) {
         const keyNode = el.propertyName ?? el.name;
+        if (ts.isComputedPropertyName(keyNode)) {
+          const lit = getStringLiteralValue(keyNode.expression);
+          if (!lit || lit in FORBIDDEN_MEMBER_PROPERTIES || ALWAYS_FORBIDDEN_MEMBER_PROPS.has(lit)) {
+            pushUnique(
+              securityErrors,
+              `${params.fileName}:${getLine(el)} 禁止使用动态计算属性解构对象`,
+            );
+          }
+          continue;
+        }
         const propKey = ts.isIdentifier(keyNode)
           ? keyNode.text
           : getStringLiteralValue(keyNode) ?? '';
@@ -263,22 +343,24 @@ function scanSourceFile(params: {
       }
     }
 
-    // 6. Element access obfuscation: window['eval'], globalThis['fetch'], document['cookie']
+    // 6. Element access obfuscation: window['eval'], globalThis['fetch'], document['cookie'], z[dyn] in schema.ts
     if (ts.isElementAccessExpression(node)) {
+      const unwrappedRecv = unwrapExpression(node.expression);
       const keyVal = getStringLiteralValue(node.argumentExpression);
       if (keyVal && keyVal in FORBIDDEN_MEMBER_PROPERTIES) {
         pushUnique(
           securityErrors,
           `${params.fileName}:${getLine(node)} 检测到计算属性访问 ["${keyVal}"]：${FORBIDDEN_MEMBER_PROPERTIES[keyVal]}`,
         );
-      } else if (
-        ts.isIdentifier(node.expression) &&
-        SENSITIVE_RECEIVERS.has(node.expression.text) &&
-        !ts.isNumericLiteral(node.argumentExpression)
-      ) {
+      } else if (ts.isIdentifier(unwrappedRecv) && SENSITIVE_RECEIVERS.has(unwrappedRecv.text)) {
         pushUnique(
           securityErrors,
-          `${params.fileName}:${getLine(node)} 禁止通过动态下标访问 ${node.expression.text}[...]`,
+          `${params.fileName}:${getLine(node)} 禁止通过下标访问受限宿主对象 ${unwrappedRecv.text}[...]`,
+        );
+      } else if (params.isSchemaFile && !ts.isNumericLiteral(node.argumentExpression) && keyVal === null) {
+        pushUnique(
+          securityErrors,
+          `${params.fileName}:${getLine(node)} schema.ts 禁止使用非常量动态属性下标访问`,
         );
       }
     }
@@ -297,43 +379,57 @@ function scanSourceFile(params: {
       if (!isPropKey) {
         if (node.text === 'localStorage' || node.text === 'sessionStorage' || node.text === 'indexedDB') {
           pushUnique(securityErrors, `${params.fileName}:${getLine(node)} 禁止访问浏览器持久化存储 ${node.text}`);
-        } else if (node.text === 'process') {
-          pushUnique(securityErrors, `${params.fileName}:${getLine(node)} 禁止访问 Node process 对象`);
+        } else if (node.text === 'process' || node.text === 'global' || node.text === 'Buffer') {
+          pushUnique(securityErrors, `${params.fileName}:${getLine(node)} 禁止访问 Node ${node.text} 对象`);
         } else if (node.text === 'importScripts') {
           pushUnique(securityErrors, `${params.fileName}:${getLine(node)} 禁止调用 importScripts`);
         } else if (
-          node.text === 'Reflect' ||
-          node.text === 'Proxy' ||
-          node.text === 'globalThis' ||
-          node.text === 'self' ||
-          node.text === 'top' ||
-          node.text === 'parent' ||
-          node.text === 'frames' ||
-          node.text === 'ActiveXObject' ||
-          node.text === 'WebAssembly'
+          !['eval', 'Function', 'fetch', 'require', 'XMLHttpRequest', 'WebSocket', 'EventSource'].includes(node.text)
         ) {
           pushUnique(securityErrors, `${params.fileName}:${getLine(node)} 禁止访问受限全局对象 ${node.text}`);
         }
       }
     }
 
-    // 8. JSX checks: dangerouslySetInnerHTML, <script>, <iframe>, javascript: href
+    // 8. JSX & createElement checks: dangerouslySetInnerHTML, <script>, <iframe>, <base>, <meta>, <link>, javascript: href
     if (ts.isJsxAttribute(node)) {
       const attrName = node.name.getText(sf);
       if (attrName === 'dangerouslySetInnerHTML') {
         pushUnique(securityErrors, `${params.fileName}:${getLine(node)} 禁止使用 dangerouslySetInnerHTML（防 XSS）`);
       }
       if (node.initializer) {
-        const initText = node.initializer.getText(sf);
-        if (/javascript\s*:/i.test(initText)) {
+        const initText = Array.from(node.initializer.getText(sf))
+          .filter((ch) => ch.charCodeAt(0) > 0x20)
+          .join('');
+        if (/javascript:/i.test(initText)) {
           pushUnique(securityErrors, `${params.fileName}:${getLine(node)} 禁止在 JSX 属性中使用 javascript: 伪协议`);
         }
       }
     }
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = node.tagName.getText(sf).toLowerCase();
-      if (tag === 'script' || tag === 'iframe' || tag === 'object' || tag === 'embed') {
+      if (
+        tag === 'script' ||
+        tag === 'iframe' ||
+        tag === 'object' ||
+        tag === 'embed' ||
+        tag === 'base' ||
+        tag === 'meta' ||
+        tag === 'link'
+      ) {
         pushUnique(securityErrors, `${params.fileName}:${getLine(node)} 禁止渲染 <${tag}> 标签`);
+      }
+    }
+    if (ts.isCallExpression(node) && node.arguments.length > 0) {
+      const calleeText = node.expression.getText(sf);
+      if (calleeText === 'createElement' || calleeText === 'React.createElement') {
+        const tagArg = getStringLiteralValue(node.arguments[0]!);
+        if (
+          tagArg &&
+          ['script', 'iframe', 'object', 'embed', 'base', 'meta', 'link'].includes(tagArg.toLowerCase())
+        ) {
+          pushUnique(securityErrors, `${params.fileName}:${getLine(node)} 禁止通过 createElement 创建 <${tagArg}> 标签`);
+        }
       }
     }
 
@@ -411,6 +507,7 @@ function scanSourceFile(params: {
 export function auditBrickSources(params: {
   schemaSource: string;
   componentSource: string;
+  extraAllowedPackages?: ReadonlySet<string>;
 }): AstAuditResult {
   const schemaScan = scanSourceFile({
     source: params.schemaSource,
@@ -423,6 +520,7 @@ export function auditBrickSources(params: {
     source: params.componentSource,
     fileName: 'index.tsx',
     allowedImports: COMPONENT_ALLOWED_IMPORTS,
+    extraAllowedPackages: params.extraAllowedPackages,
     isSchemaFile: false,
   });
 

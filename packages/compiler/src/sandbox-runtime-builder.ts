@@ -43,25 +43,77 @@ import * as TwMergeNS from 'tailwind-merge';
 import * as BrickSpec from '@brick/spec';
 import * as ZodNS from 'zod';
 
+function asEsmModule(ns, explicitDefault) {
+  const copy = Object.assign({}, ns);
+  if (explicitDefault !== undefined) {
+    copy.default = explicitDefault;
+  } else if (copy.default === undefined) {
+    copy.default = copy;
+  }
+  Object.defineProperty(copy, '__esModule', { value: true, enumerable: false });
+  return copy;
+}
+
+const legacyRootMap = new WeakMap();
+const ReactDOMWithCompat = Object.assign({}, ReactDOMNS, {
+  findDOMNode(instance) {
+    if (!instance) return null;
+    if (instance instanceof Element || instance instanceof Text) return instance;
+    if (instance.current instanceof Element) return instance.current;
+    const fiber = instance._reactInternals || instance._reactInternalFiber;
+    let curr = fiber;
+    while (curr) {
+      if (curr.stateNode instanceof Element || curr.stateNode instanceof Text) {
+        return curr.stateNode;
+      }
+      curr = curr.child;
+    }
+    return null;
+  },
+  render(element, container, callback) {
+    if (!container) return null;
+    let root = legacyRootMap.get(container);
+    if (!root) {
+      root = ReactDOMClient.createRoot(container);
+      legacyRootMap.set(container, root);
+    }
+    root.render(element);
+    if (typeof callback === 'function') setTimeout(callback, 0);
+    return null;
+  },
+  unmountComponentAtNode(container) {
+    const root = container ? legacyRootMap.get(container) : null;
+    if (root) {
+      root.unmount();
+      legacyRootMap.delete(container);
+      return true;
+    }
+    return false;
+  },
+});
+
 const deps = {
-  react: Object.assign({}, ReactNS, { default: React }),
-  'react-dom': ReactDOMNS,
-  'react-dom/client': ReactDOMClient,
-  'react/jsx-runtime': JsxRuntime,
-  'lucide-react': LucideIcons,
-  clsx: ClsxNS,
-  'class-variance-authority': CvaNS,
-  'tailwind-merge': TwMergeNS,
-  '@brick/spec': BrickSpec,
-  zod: ZodNS,
+  react: asEsmModule(ReactNS, React),
+  'react-dom': asEsmModule(ReactDOMWithCompat, ReactDOMWithCompat),
+  'react-dom/client': asEsmModule(ReactDOMClient, ReactDOMClient),
+  'react/jsx-runtime': asEsmModule(JsxRuntime),
+  'lucide-react': asEsmModule(LucideIcons),
+  clsx: asEsmModule(ClsxNS, ClsxNS.clsx || ClsxNS.default),
+  'class-variance-authority': asEsmModule(CvaNS, CvaNS.cva || CvaNS.default),
+  'tailwind-merge': asEsmModule(TwMergeNS),
+  '@brick/spec': asEsmModule(BrickSpec),
+  zod: asEsmModule(ZodNS, ZodNS.z || ZodNS.default),
 };
 
 globalThis.__BRICK_DEPS__ = deps;
 
+let privateInstanceId = '';
+let booted = false;
+
 function postToHost(payload) {
   try {
     window.parent.postMessage(
-      Object.assign({ channel: 'brick-sandbox', instanceId: globalThis.__BRICK_INSTANCE_ID__ || '' }, payload),
+      Object.assign({ channel: 'brick-sandbox', instanceId: privateInstanceId }, payload),
       '*',
     );
   } catch {}
@@ -145,11 +197,33 @@ function resolveExportedComponent(componentName) {
   return null;
 }
 
+let lastReportedHeight = 0;
+let rapidGrowthCount = 0;
+let lastResizeTs = 0;
+
 function measureAndReportHeight() {
   const mount = document.getElementById('brick-sandbox-root');
   if (!mount) return;
-  const h = Math.max(48, Math.ceil(mount.getBoundingClientRect().height || mount.scrollHeight || 48));
-  postToHost({ type: 'RESIZE', height: h });
+  if (mount.childElementCount === 0) {
+    lastReportedHeight = 0;
+    postToHost({ type: 'RESIZE', height: 0 });
+    return;
+  }
+  const raw = Math.ceil(mount.getBoundingClientRect().height || mount.scrollHeight || 48);
+  const h = Math.max(32, Math.min(3600, raw));
+  const now = Date.now();
+  if (h > lastReportedHeight && now - lastResizeTs < 120) {
+    rapidGrowthCount += 1;
+    // Dampen runaway 100vh / min-h-screen feedback loops
+    if (rapidGrowthCount > 4) return;
+  } else if (now - lastResizeTs >= 250) {
+    rapidGrowthCount = 0;
+  }
+  lastResizeTs = now;
+  if (h !== lastReportedHeight) {
+    lastReportedHeight = h;
+    postToHost({ type: 'RESIZE', height: h });
+  }
 }
 
 function applyThemeVars(themeCssVars) {
@@ -249,9 +323,10 @@ function attachSandboxListeners() {
   );
 
   window.addEventListener('message', (ev) => {
+    if (ev.source !== window.parent) return;
     const data = ev.data;
     if (!data || data.channel !== 'brick-sandbox') return;
-    if (globalThis.__BRICK_INSTANCE_ID__ && data.instanceId && data.instanceId !== globalThis.__BRICK_INSTANCE_ID__) {
+    if (!privateInstanceId || data.instanceId !== privateInstanceId) {
       return;
     }
     if (data.type === 'RENDER') {
@@ -261,7 +336,13 @@ function attachSandboxListeners() {
 }
 
 globalThis.__BRICK_SANDBOX_BOOT__ = function boot(instanceId) {
-  globalThis.__BRICK_INSTANCE_ID__ = instanceId || '';
+  if (booted) return;
+  booted = true;
+  privateInstanceId = String(instanceId || '');
+  try {
+    delete globalThis.__BRICK_INSTANCE_ID__;
+    delete globalThis.__BRICK_SANDBOX_BOOT__;
+  } catch {}
   attachSandboxListeners();
   postToHost({ type: 'READY' });
 };
@@ -270,14 +351,18 @@ globalThis.__BRICK_SANDBOX_BOOT__ = function boot(instanceId) {
 const BASE_UI_ADDON_ENTRY = `
 import * as BaseUiNS from '@base-ui/react';
 if (globalThis.__BRICK_DEPS__) {
-  globalThis.__BRICK_DEPS__['@base-ui/react'] = BaseUiNS;
+  const copy = Object.assign({}, BaseUiNS);
+  Object.defineProperty(copy, '__esModule', { value: true, enumerable: false });
+  globalThis.__BRICK_DEPS__['@base-ui/react'] = copy;
 }
 `;
 
 const MOTION_ADDON_ENTRY = `
 import * as MotionReactNS from 'motion/react';
 if (globalThis.__BRICK_DEPS__) {
-  globalThis.__BRICK_DEPS__['motion/react'] = MotionReactNS;
+  const copy = Object.assign({}, MotionReactNS);
+  Object.defineProperty(copy, '__esModule', { value: true, enumerable: false });
+  globalThis.__BRICK_DEPS__['motion/react'] = copy;
 }
 `;
 

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { extname, normalize, resolve } from 'node:path';
+import { extname, normalize, resolve, sep } from 'node:path';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import {
@@ -23,6 +23,7 @@ import {
   listDeployedSites,
   readDeploymentVersionSchema,
   rollbackSiteVersion,
+  saveDeploymentVersionSchema,
   upsertSiteDeployment,
 } from '../deploy/store.js';
 
@@ -122,7 +123,8 @@ deployApiRoutes.post('/deploy/publish', async (c) => {
     const versionId = `v${nextVersionNumber}`;
 
     const outputDir = getVersionOutputDir(siteId, versionId);
-    const assembled = await assembleStaticSite({ document: doc, outputDir });
+    const assembled = await assembleStaticSite({ document: doc, outputDir, siteId });
+    await saveDeploymentVersionSchema(siteId, versionId, doc);
 
     const reqOrigin = new URL(c.req.url).origin;
     const deployed = await provider.deploy({
@@ -234,7 +236,7 @@ async function serveStaticFromVersionDir(c: any, versionDir: string, rawSubPath:
     return c.text('Forbidden', 403);
   }
   const absPath = resolve(versionDir, normalized);
-  if (!absPath.startsWith(versionDir)) {
+  if (absPath !== versionDir && !absPath.startsWith(versionDir + sep)) {
     return c.text('Forbidden', 403);
   }
 
@@ -242,6 +244,9 @@ async function serveStaticFromVersionDir(c: any, versionDir: string, rawSubPath:
     const data = await readFile(absPath);
     const ext = extname(absPath).toLowerCase();
     c.header('Content-Type', getMimeType(absPath));
+    if (ext === '.svg') {
+      c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    }
     c.header(
       'Cache-Control',
       ext === '.html' || ext === '.json'

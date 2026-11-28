@@ -3,6 +3,7 @@ import { Render } from '@puckeditor/core';
 import { ArrowLeft, FileDown, Monitor, Smartphone } from 'lucide-react';
 import { buildPuckConfig } from '@brick/bricks';
 import { pageDocumentToPuckData, type CustomBrickSpec } from '@brick/spec';
+import { hydrateDocumentBlobsFromIndexedDb } from '../features/canvas/assetDb.js';
 import {
   loadCachedCustomBricks,
   loadSavedPageDocument,
@@ -16,8 +17,20 @@ interface PreviewPageProps {
 
 export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
   const isEmbedded = useMemo(() => window.location.hash.includes('embed=1'), []);
-  const doc = useMemo(() => loadSavedPageDocument(), []);
+  const [doc, setDoc] = useState(() => loadSavedPageDocument());
   const [customBricks, setCustomBricks] = useState<CustomBrickSpec[]>(() => loadCachedCustomBricks());
+
+  useEffect(() => {
+    let active = true;
+    void hydrateDocumentBlobsFromIndexedDb(doc).then((hydrated) => {
+      if (active && hydrated !== doc) {
+        setDoc(hydrated);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [doc]);
 
   useEffect(() => {
     let active = true;
@@ -36,8 +49,13 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
   }, []);
 
   const config = useMemo(
-    () => buildPuckConfig(doc.theme, customBricks, { dataSource: doc.dataSource, editMode: false }),
-    [doc.theme, customBricks, doc.dataSource],
+    () =>
+      buildPuckConfig(doc.theme, customBricks, {
+        dataSource: doc.dataSource,
+        editMode: false,
+        uploadedAssets: doc.assets,
+      }),
+    [doc.assets, doc.theme, customBricks, doc.dataSource],
   );
   const puckData = useMemo(() => pageDocumentToPuckData(doc), [doc]);
   const [device, setDevice] = useState<'responsive' | 'h5'>('responsive');
@@ -122,11 +140,9 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
         <div className="flex justify-center py-8">
           <div className="relative w-[410px] overflow-hidden rounded-[48px] border-[10px] border-[#1d1d1f] bg-white shadow-[0_32px_80px_-18px_rgba(0,0,0,0.28),0_0_0_1px_rgba(255,255,255,0.12)_inset]">
             <div className="pointer-events-none mx-auto mt-2.5 mb-1.5 h-[22px] w-[96px] rounded-full bg-[#1d1d1f]" />
-            <iframe
-              src="/#/preview?embed=1"
-              title="H5 手机真机预览"
-              className="block h-[78vh] w-[390px] border-0"
-            />
+            <div className="@container h-[78vh] w-[390px] overflow-y-auto overflow-x-hidden">
+              <Render config={config as any} data={puckData as any} />
+            </div>
           </div>
         </div>
       ) : (

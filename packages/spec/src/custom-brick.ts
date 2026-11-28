@@ -7,7 +7,7 @@ import {
 } from './brick.js';
 import { jsonSchemaToZodObject } from './puck-adapter.js';
 
-export const CustomBrickKindSchema = z.enum(['declarative', 'code']);
+export const CustomBrickKindSchema = z.enum(['declarative', 'code', 'external']);
 export type CustomBrickKind = z.infer<typeof CustomBrickKindSchema>;
 
 export const CustomBrickLayoutSchema = z.enum([
@@ -82,6 +82,9 @@ export const CustomBrickCodeMetaSchema = z.object({
   bundleSizeBytes: z.number().int().nonnegative().default(0),
   usesBaseUi: z.boolean().default(false),
   usesMotion: z.boolean().default(false),
+  maxPerPage: z.number().int().positive().optional(),
+  mustBeLast: z.boolean().optional(),
+  slotFields: z.array(z.string()).optional(),
   propsJsonSchema: z.record(z.unknown()).optional(),
   fieldHints: z.record(z.any()).optional(),
   schemaSource: z.string().optional(),
@@ -90,13 +93,54 @@ export const CustomBrickCodeMetaSchema = z.object({
 });
 export type CustomBrickCodeMeta = z.infer<typeof CustomBrickCodeMetaSchema>;
 
+export const ExternalBrickMetaSchema = z.object({
+  packageName: z.string().min(1),
+  packageVersion: z.string().min(1),
+  exportName: z.string().min(1),
+  esmUrl: z.string().default(''),
+  styleUrl: z.string().default(''),
+  bundleSizeBytes: z.number().int().nonnegative().default(0),
+  propsJsonSchema: z.record(z.unknown()).optional(),
+  fieldHints: z.record(z.any()).optional(),
+  slotFields: z.array(z.string()).default([]),
+  hasDualChildren: z.boolean().default(false),
+  actionPropNames: z.array(z.string()).default([]),
+  themeVarMapping: z.record(z.string()).default({}),
+});
+export type ExternalBrickMeta = z.infer<typeof ExternalBrickMetaSchema>;
+
+export const ExternalDiscoveredComponentSchema = z.object({
+  exportName: z.string().min(1),
+  brickName: z.string().min(1),
+  label: z.string().min(1),
+  description: z.string().default(''),
+  propCount: z.number().int().nonnegative().default(0),
+  hasChildren: z.boolean().default(false),
+  slotFields: z.array(z.string()).default([]),
+});
+export type ExternalDiscoveredComponent = z.infer<typeof ExternalDiscoveredComponentSchema>;
+
+export const ExternalPackageRecordSchema = z.object({
+  packageName: z.string().min(1),
+  version: z.string().min(1),
+  registry: z.string().optional(),
+  installedAt: z.string(),
+  updatedAt: z.string(),
+  styleUrl: z.string().default(''),
+  detectedThemeVars: z.array(z.string()).default([]),
+  themeVarMapping: z.record(z.string()).default({}),
+  discoveredComponents: z.array(ExternalDiscoveredComponentSchema).default([]),
+  mountedExportNames: z.array(z.string()).default([]),
+});
+export type ExternalPackageRecord = z.infer<typeof ExternalPackageRecordSchema>;
+
 export const CustomBrickSpecSchema = z.object({
   id: z.string().min(1),
   kind: CustomBrickKindSchema.default('declarative'),
   name: z
     .string()
     .regex(/^[A-Z][a-zA-Z0-9]{2,40}$/, '组件英文名需为大驼峰格式（如 CustomGameHeroCard）'),
-  label: z.string().min(1).max(24),
+  label: z.string().min(1).max(32),
   category: BrickCategorySchema.default('info'),
   description: z.string().min(2).max(160),
   tags: z.array(z.string()).default([]),
@@ -108,6 +152,7 @@ export const CustomBrickSpecSchema = z.object({
   defaultProps: z.record(z.unknown()),
   compliance: CustomBrickComplianceSchema,
   codeMeta: CustomBrickCodeMetaSchema.optional(),
+  externalMeta: ExternalBrickMetaSchema.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -115,6 +160,10 @@ export type CustomBrickSpec = z.infer<typeof CustomBrickSpecSchema>;
 
 export function isCodeCustomBrick(spec: CustomBrickSpec): boolean {
   return spec.kind === 'code' && Boolean(spec.codeMeta);
+}
+
+export function isExternalCustomBrick(spec: CustomBrickSpec): boolean {
+  return spec.kind === 'external' && Boolean(spec.externalMeta);
 }
 
 export function asDeclarativeCustomBrickProps(raw: Record<string, unknown>): CustomBrickProps {
@@ -173,6 +222,27 @@ export function evaluateCustomBrickCompliance(spec: {
  * to built-in bricks!
  */
 export function customBrickToCatalogEntry(spec: CustomBrickSpec): BrickCatalogEntry<any> {
+  if (isExternalCustomBrick(spec) && spec.externalMeta) {
+    const ext = spec.externalMeta;
+    const propsSchema = jsonSchemaToZodObject(ext.propsJsonSchema, spec.defaultProps);
+    const fieldHints = (ext.fieldHints ?? {}) as Record<string, FieldHint>;
+    return {
+      meta: {
+        name: spec.name,
+        label: spec.label,
+        category: spec.category,
+        description: `${spec.description}（${ext.packageName}@${ext.packageVersion} · ${ext.exportName}）`,
+        tags: [...spec.tags, '外部组件库', ext.packageName, ext.exportName],
+        supportedViewports: spec.supportedViewports,
+        isConversionBlock: spec.isConversionBlock,
+        ...(ext.slotFields.length > 0 ? { slotFields: ext.slotFields } : {}),
+      },
+      propsSchema,
+      defaultProps: spec.defaultProps,
+      fieldHints,
+    };
+  }
+
   if (isCodeCustomBrick(spec) && spec.codeMeta) {
     const propsSchema = jsonSchemaToZodObject(spec.codeMeta.propsJsonSchema, spec.defaultProps);
     const fieldHints = (spec.codeMeta.fieldHints ?? {}) as Record<string, FieldHint>;
@@ -185,6 +255,9 @@ export function customBrickToCatalogEntry(spec: CustomBrickSpec): BrickCatalogEn
         tags: [...spec.tags, '自定义组件', '源码沙箱'],
         supportedViewports: spec.supportedViewports,
         isConversionBlock: spec.isConversionBlock,
+        ...(spec.codeMeta.maxPerPage !== undefined ? { maxPerPage: spec.codeMeta.maxPerPage } : {}),
+        ...(spec.codeMeta.mustBeLast !== undefined ? { mustBeLast: spec.codeMeta.mustBeLast } : {}),
+        ...(spec.codeMeta.slotFields?.length ? { slotFields: spec.codeMeta.slotFields } : {}),
       },
       propsSchema,
       defaultProps: spec.defaultProps,

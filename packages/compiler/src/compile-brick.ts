@@ -13,6 +13,8 @@ export interface CompileBrickInput {
   workspaceRoot: string;
   skipOxlint?: boolean;
   skipTypecheck?: boolean;
+  extraAllowedPackages?: ReadonlySet<string>;
+  npmPoolWorkspaceDir?: string;
 }
 
 export interface CompileBrickDiagnostics {
@@ -120,18 +122,21 @@ export async function compileBrickComponent(input: CompileBrickInput): Promise<C
   const ast = auditBrickSources({
     schemaSource: input.schemaSource,
     componentSource: input.componentSource,
+    extraAllowedPackages: input.extraAllowedPackages,
   });
-
-  const oxlint = input.skipOxlint
-    ? { passed: true, output: 'Oxlint skipped by caller option.' }
-    : await runOxlintCheck({
-        schemaSource: input.schemaSource,
-        componentSource: input.componentSource,
-        workspaceRoot: input.workspaceRoot,
-      });
 
   const importOk = ast.importErrors.length === 0;
   const securityOk = ast.securityErrors.length === 0;
+
+  // Short-circuit before spawning oxlint subprocess when AST security/import checks fail
+  const oxlint =
+    input.skipOxlint || !importOk || !securityOk
+      ? { passed: importOk && securityOk, output: importOk && securityOk ? 'Oxlint skipped by caller option.' : '因前置安全或依赖审计未通过，跳过 Oxlint 检查。' }
+      : await runOxlintCheck({
+          schemaSource: input.schemaSource,
+          componentSource: input.componentSource,
+          workspaceRoot: input.workspaceRoot,
+        });
 
   // Stage 1.5: TypeScript typecheck (only when imports & security pass)
   const typecheck =
@@ -141,6 +146,8 @@ export async function compileBrickComponent(input: CompileBrickInput): Promise<C
           schemaSource: input.schemaSource,
           componentSource: input.componentSource,
           workspaceRoot: input.workspaceRoot,
+          npmPoolWorkspaceDir: input.npmPoolWorkspaceDir,
+          extraAllowedPackages: input.extraAllowedPackages,
         });
 
   // Stage 2: Only evaluate schema.ts in isolated child process if AST import + security audit passed!
@@ -185,6 +192,8 @@ export async function compileBrickComponent(input: CompileBrickInput): Promise<C
         componentSource: input.componentSource,
         schemaSource: input.schemaSource,
         componentName: extractedSchema.meta.name,
+        extraAllowedPackages: input.extraAllowedPackages,
+        npmPoolWorkspaceDir: input.npmPoolWorkspaceDir,
       }),
       compileComponentTailwindCss({
         componentSource: input.componentSource,
@@ -201,7 +210,9 @@ export async function compileBrickComponent(input: CompileBrickInput): Promise<C
     } else {
       bundleCode = bundleRes.bundleCode;
       bundleSizeBytes = bundleRes.bundleSizeBytes;
-      styleCss = cssRes.css;
+      styleCss = bundleRes.extractedCss
+        ? `${cssRes.css}\n/* external-package-styles */\n${bundleRes.extractedCss}`
+        : cssRes.css;
       if ('error' in cssRes && cssRes.error) {
         ast.warnings.push(`Tailwind CSS 增量编译降级：${cssRes.error}`);
       }

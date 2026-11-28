@@ -25,6 +25,9 @@ function getCachedCompiler(workspaceRoot: string): Promise<TailwindCompiler> {
       onDependency() {},
     });
     compilerCache.set(workspaceRoot, cached);
+    cached.catch(() => {
+      compilerCache.delete(workspaceRoot);
+    });
   }
   return cached;
 }

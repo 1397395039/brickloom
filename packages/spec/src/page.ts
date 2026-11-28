@@ -193,7 +193,7 @@ export function puckDataToPageDocument(
   const theme = rootProps?.theme
     ? BrandThemeTokensSchema.parse(rootProps.theme)
     : prevDoc?.theme ?? generateSafeThemeFromSeed({});
-  const rawDataSource = prevDoc?.dataSource ?? rootProps?.dataSource;
+  const rawDataSource = rootProps?.dataSource ?? prevDoc?.dataSource;
   const dataSource = rawDataSource
     ? PageApiConfigSchema.parse(rawDataSource)
     : createDefaultPageApiConfig();

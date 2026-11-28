@@ -25,6 +25,9 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       input: resolve(__dirname, 'runtime.html'),
+      output: {
+        inlineDynamicImports: true,
+      },
     },
   },
 });

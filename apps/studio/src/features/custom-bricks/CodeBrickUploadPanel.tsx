@@ -74,6 +74,7 @@ interface CodeBrickUploadPanelProps {
   onSavedCustomBricks: (items: CustomBrickSpec[]) => void;
   onInsertIntoCanvas: (spec: CustomBrickSpec) => void;
   onClose: () => void;
+  initialDraft?: { schemaSource: string; componentSource: string } | null;
 }
 
 const DEFAULT_SCHEMA_SNIPPET = `import { z } from 'zod';
@@ -269,9 +270,14 @@ export const CodeBrickUploadPanel: React.FC<CodeBrickUploadPanelProps> = ({
   onSavedCustomBricks,
   onInsertIntoCanvas,
   onClose,
+  initialDraft,
 }) => {
-  const [schemaSource, setSchemaSource] = useState(DEFAULT_SCHEMA_SNIPPET);
-  const [componentSource, setComponentSource] = useState(DEFAULT_COMPONENT_SNIPPET);
+  const [schemaSource, setSchemaSource] = useState(
+    () => initialDraft?.schemaSource || DEFAULT_SCHEMA_SNIPPET,
+  );
+  const [componentSource, setComponentSource] = useState(
+    () => initialDraft?.componentSource || DEFAULT_COMPONENT_SNIPPET,
+  );
   const [activeFileTab, setActiveFileTab] = useState<'index.tsx' | 'schema.ts'>('index.tsx');
   const [versionInput, setVersionInput] = useState('');
   const [changelog, setChangelog] = useState('');

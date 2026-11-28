@@ -7,9 +7,13 @@ function isIndexedDbAvailable(): boolean {
   return typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined';
 }
 
+let cachedDbPromise: Promise<IDBDatabase | null> | null = null;
+
 function openAssetDb(): Promise<IDBDatabase | null> {
   if (!isIndexedDbAvailable()) return Promise.resolve(null);
-  return new Promise((resolve) => {
+  if (cachedDbPromise) return cachedDbPromise;
+
+  cachedDbPromise = new Promise((resolve) => {
     try {
       const req = window.indexedDB.open(DB_NAME, 1);
       req.addEventListener('upgradeneeded', () => {
@@ -18,12 +22,23 @@ function openAssetDb(): Promise<IDBDatabase | null> {
           db.createObjectStore(STORE_NAME);
         }
       });
-      req.addEventListener('success', () => resolve(req.result));
-      req.addEventListener('error', () => resolve(null));
+      req.addEventListener('success', () => {
+        const db = req.result;
+        db.addEventListener('close', () => {
+          cachedDbPromise = null;
+        });
+        resolve(db);
+      });
+      req.addEventListener('error', () => {
+        cachedDbPromise = null;
+        resolve(null);
+      });
     } catch {
+      cachedDbPromise = null;
       resolve(null);
     }
   });
+  return cachedDbPromise;
 }
 
 export async function putAssetBlobDataUrl(assetId: string, dataUrl: string): Promise<boolean> {
@@ -59,15 +74,19 @@ export async function getAssetBlobDataUrl(assetId: string): Promise<string | nul
 const IDB_REF_PREFIX = 'idb-asset://';
 
 /**
- * Offloads large inline `data:image/*` blobs from `doc.assets` into IndexedDB so `localStorage`
- * never hits the ~5MB QuotaExceededError ceiling while keeping fast synchronous editing in memory.
+ * Offloads large inline `data:image/*` blobs from `doc.assets` AND deduplicates any inline Base64
+ * copies inside `blocks`/`zones`/`theme.logoUrl` into lightweight `asset://<id>` pointers so `localStorage`
+ * never hits the ~5MB QuotaExceededError ceiling.
  */
 export async function offloadDocumentBlobsToIndexedDb(doc: PageDocument): Promise<PageDocument> {
   if (!isIndexedDbAvailable()) return doc;
   let changed = false;
+  const dataUrlToAssetRef = new Map<string, string>();
+
   const nextAssets = await Promise.all(
     doc.assets.map(async (asset) => {
-      if (asset.dataUrl.startsWith('data:image/') && asset.dataUrl.length > 16_384) {
+      if (asset.dataUrl.startsWith('data:image/') && asset.dataUrl.length > 8_192) {
+        dataUrlToAssetRef.set(asset.dataUrl, `asset://${asset.id}`);
         const ok = await putAssetBlobDataUrl(asset.id, asset.dataUrl);
         if (ok) {
           changed = true;
@@ -77,12 +96,48 @@ export async function offloadDocumentBlobsToIndexedDb(doc: PageDocument): Promis
       return asset;
     }),
   );
+
+  if (!changed && dataUrlToAssetRef.size === 0) return doc;
+
+  const replaceInlineBlobs = (val: unknown): unknown => {
+    if (typeof val === 'string') {
+      const ref = dataUrlToAssetRef.get(val);
+      if (ref) {
+        changed = true;
+        return ref;
+      }
+      return val;
+    }
+    if (Array.isArray(val)) return val.map(replaceInlineBlobs);
+    if (val && typeof val === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+        out[k] = replaceInlineBlobs(v);
+      }
+      return out;
+    }
+    return val;
+  };
+
+  const slimBlocks = replaceInlineBlobs(doc.blocks) as PageDocument['blocks'];
+  const slimZones = doc.zones ? (replaceInlineBlobs(doc.zones) as PageDocument['zones']) : doc.zones;
+  const slimLogo =
+    doc.theme.logoUrl && dataUrlToAssetRef.has(doc.theme.logoUrl)
+      ? dataUrlToAssetRef.get(doc.theme.logoUrl)!
+      : doc.theme.logoUrl;
+
   if (!changed) return doc;
-  return { ...doc, assets: nextAssets };
+  return {
+    ...doc,
+    theme: slimLogo !== doc.theme.logoUrl ? { ...doc.theme, logoUrl: slimLogo } : doc.theme,
+    assets: nextAssets,
+    blocks: slimBlocks,
+    zones: slimZones,
+  };
 }
 
 /**
- * Hydrates any `idb-asset://<id>` references back to usable `data:image/*` URLs on Studio startup.
+ * Hydrates any `idb-asset://<id>` references back to usable `data:image/*` URLs on Studio startup or project switch.
  */
 export async function hydrateDocumentBlobsFromIndexedDb(doc: PageDocument): Promise<PageDocument> {
   if (!isIndexedDbAvailable()) return doc;

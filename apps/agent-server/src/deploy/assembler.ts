@@ -7,11 +7,13 @@ import { promisify } from 'node:util';
 import { getSandboxRuntimeBundle } from '@brick/compiler';
 import {
   isCodeCustomBrick,
+  isExternalCustomBrick,
   themeToCssVariables,
   walkPageBlocks,
   type CustomBrickSpec,
   type PageDocument,
 } from '@brick/spec';
+import { encodePackageCacheKey, readExternalPoolArtifact } from '../npm-pool/manager.js';
 import { getCodeBrickArtifact, listCustomBricks } from '../store/custom-bricks.js';
 
 const execFileAsync = promisify(execFile);
@@ -112,11 +114,37 @@ export interface AssembledSiteResult {
  * - Injects flash-free OKLCH CSS variables + `window.__BRICK_BOOT__` into `index.html`
  * - Archives original `page.schema.json` snapshot for instant rollback & restore-to-Studio
  */
+function sanitizeDocForPublicClient(doc: PageDocument): PageDocument {
+  const clean = structuredClone(doc);
+  // Strip private merchant API headers, webhook secrets, and already-externalized Base64 asset payloads
+  if (clean.dataSource) {
+    clean.dataSource = {
+      ...clean.dataSource,
+      headers: [],
+    };
+  }
+  clean.links = [];
+  clean.assets = [];
+  walkPageBlocks(clean, (block) => {
+    if (block.type === 'LeadForm' && block.props && 'webhookUrl' in block.props) {
+      block.props.webhookUrl = '';
+    }
+    if (block.props?.apiBinding && typeof block.props.apiBinding === 'object') {
+      const ab = block.props.apiBinding as Record<string, unknown>;
+      if ('headers' in ab) {
+        ab.headers = {};
+      }
+    }
+  });
+  return clean;
+}
+
 export async function assembleStaticSite(params: {
   document: PageDocument;
   outputDir: string;
+  siteId?: string;
 }): Promise<AssembledSiteResult> {
-  const { document: originalDoc, outputDir } = params;
+  const { document: originalDoc, outputDir, siteId } = params;
   await ensureRuntimeShellBuilt();
   await mkdir(outputDir, { recursive: true });
 
@@ -251,6 +279,35 @@ export async function assembleStaticSite(params: {
         },
       });
       customBricksUsedLabels.push(`${spec.name}@${lockedVer}`);
+    } else if (isExternalCustomBrick(spec) && spec.externalMeta) {
+      const ext = spec.externalMeta;
+      const pkgKey = encodePackageCacheKey(ext.packageName);
+      const fileStem = ext.exportName.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const [esmCode, styleCss] = await Promise.all([
+        readExternalPoolArtifact(pkgKey, 'comp', `${fileStem}.mjs`),
+        readExternalPoolArtifact(pkgKey, 'style'),
+      ]);
+      if (!esmCode) {
+        throw new Error(`装配发布包失败：缺少外部组件 ${ext.packageName}:${ext.exportName} 的预构建模块`);
+      }
+
+      const extOutDir = resolve(outputDir, 'external-packs', pkgKey);
+      await mkdir(resolve(extOutDir, 'comp'), { recursive: true });
+      await writeFile(resolve(extOutDir, 'comp', `${fileStem}.mjs`), esmCode, 'utf8');
+      if (styleCss) {
+        await writeFile(resolve(extOutDir, 'style.css'), styleCss, 'utf8');
+      }
+
+      const relPkgBase = `./external-packs/${encodeURIComponent(pkgKey)}`;
+      usedCustomBricks.push({
+        ...spec,
+        externalMeta: {
+          ...ext,
+          esmUrl: `${relPkgBase}/comp/${encodeURIComponent(fileStem)}.mjs`,
+          styleUrl: styleCss ? `${relPkgBase}/style.css` : '',
+        },
+      });
+      customBricksUsedLabels.push(`${ext.packageName}:${ext.exportName}`);
     } else {
       usedCustomBricks.push(spec);
       customBricksUsedLabels.push(spec.name);
@@ -273,34 +330,40 @@ export async function assembleStaticSite(params: {
     }
   }
 
-  // 6. Generate index.html from pre-built runtime.html template with SSR theme tokens & boot payload
+  // 6. Generate index.html from pre-built runtime.html template with SSR theme tokens & sanitized boot payload
   const templateHtml = await readFile(resolve(DIST_RUNTIME_DIR, 'runtime.html'), 'utf8');
-  const cssVars = themeToCssVariables(deployDoc.theme);
+  const publicClientDoc = sanitizeDocForPublicClient(deployDoc);
+  const cssVars = themeToCssVariables(publicClientDoc.theme);
   const cssVarsStr = Object.entries(cssVars)
     .map(([k, v]) => `${k}: ${v};`)
-    .join('\n      ');
+    .join('\n      ')
+    .replace(/<\/style/gi, '<\\/style');
 
   const ssrHead = `<style id="brick-ssr-theme">:root {\n      ${cssVarsStr}\n    }\n    body { background-color: var(--brick-surface); color: var(--brick-text); font-family: var(--brick-font-body); }</style>`;
   const bootJson = JSON.stringify({
-    doc: deployDoc,
+    doc: publicClientDoc,
     customBricks: usedCustomBricks,
     sandboxRuntimeBase: './assets/sandbox',
-  }).replace(/</g, '\\u003c');
-  const bootScript = `<script>window.__BRICK_ASSET_BASE__="./";window.__BRICK_BOOT__=${bootJson};</script>`;
+  })
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 
+  const siteIdAssign = siteId ? `window.__BRICK_SITE_ID__=${JSON.stringify(siteId)};` : '';
+  const bootScript = `<script>window.__BRICK_ASSET_BASE__="./";${siteIdAssign}window.__BRICK_BOOT__=${bootJson};</script>`;
+
+  const safeTitle = `<title>${escapeHtmlAttr(publicClientDoc.title || '品牌营销活动页')}</title>`;
+  const safeDesc = `<meta name="description" content="${escapeHtmlAttr(publicClientDoc.description || publicClientDoc.title)}" />`;
+  const headPayload = `${ssrHead}\n    ${bootScript}`;
+
+  // Use callback functions in `.replace()` so `$'`, `$&`, `$$` in user content are NEVER expanded as RegExp macros!
   const finalHtml = templateHtml
-    .replace(/<title>[\s\S]*?<\/title>/, `<title>${escapeHtmlAttr(deployDoc.title || '品牌营销活动页')}</title>`)
-    .replace(
-      /<meta name="description" content="[^"]*"\s*\/>/,
-      `<meta name="description" content="${escapeHtmlAttr(deployDoc.description || deployDoc.title)}" />`,
-    )
-    .replace('<!--BRICK_SSR_HEAD-->', `${ssrHead}\n    ${bootScript}`)
-    .replace('<!--BRICK_BOOT_SCRIPT-->', '');
+    .replace(/<title>[\s\S]*?<\/title>/, () => safeTitle)
+    .replace(/<meta name="description" content="[^"]*"\s*\/>/, () => safeDesc)
+    .replace('<!--BRICK_SSR_HEAD-->', () => headPayload)
+    .replace('<!--BRICK_BOOT_SCRIPT-->', () => '');
 
-  await Promise.all([
-    writeFile(resolve(outputDir, 'index.html'), finalHtml, 'utf8'),
-    writeFile(resolve(outputDir, 'page.schema.json'), JSON.stringify(originalDoc, null, 2), 'utf8'),
-  ]);
+  await writeFile(resolve(outputDir, 'index.html'), finalHtml, 'utf8');
 
   const files = await listFilesRecursive(outputDir);
   const totalBytes = files.reduce((sum, f) => sum + f.sizeBytes, 0);

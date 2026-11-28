@@ -22,7 +22,11 @@ export const ImagePickerField: React.FC<{
   const bridge = useContext(StudioApiBridgeContext);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const uploaded = bridge.uploadedAssets ?? [];
-  const previewSrc = value ? resolveVisualSrc(value) : '';
+  const assetMap = React.useMemo(
+    () => new Map((bridge.uploadedAssets ?? []).map((a) => [a.id, a.dataUrl])),
+    [bridge.uploadedAssets],
+  );
+  const previewSrc = value ? resolveVisualSrc(value, assetMap) : '';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -111,7 +115,7 @@ export const ImagePickerField: React.FC<{
                       type="button"
                       title={asset.name}
                       onClick={() => {
-                        onChange(asset.dataUrl);
+                        onChange(`asset://${asset.id}`);
                         setGalleryOpen(false);
                       }}
                       style={{

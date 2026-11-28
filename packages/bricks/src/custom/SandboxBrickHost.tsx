@@ -8,7 +8,7 @@ import {
   type GoogleApiData,
   type VisibilityMode,
 } from '@brick/spec';
-import { resolveVisualSrc } from '../art/ArtVisual.js';
+import { resolveVisualSrc, useAssetRegistry } from '../art/ArtVisual.js';
 import { useRuntimeData } from '../runtime/RuntimeDataProvider.js';
 import { useBrandTheme } from '../theme/BrandThemeProvider.js';
 
@@ -78,13 +78,21 @@ function toAbsoluteUrl(raw: string, baseHref: string): string {
   }
 }
 
-function sanitizeAndResolvePropsForSandbox(value: unknown, baseHref: string, keyHint = ''): unknown {
+function sanitizeAndResolvePropsForSandbox(
+  value: unknown,
+  baseHref: string,
+  assetMap?: ReadonlyMap<string, string>,
+  keyHint = '',
+): unknown {
   if (typeof value === 'function' || value === undefined) return undefined;
   if (value === null) return null;
 
   if (typeof value === 'string') {
-    if (value.startsWith('art://')) {
-      return toAbsoluteUrl(resolveVisualSrc(value), baseHref);
+    if (value.startsWith('asset://') || value.startsWith('art://')) {
+      const resolved = resolveVisualSrc(value, assetMap);
+      return resolved.startsWith('data:') || resolved.startsWith('blob:')
+        ? resolved
+        : toAbsoluteUrl(resolved, baseHref);
     }
     if (
       (/image|avatar|cover|banner|photo|logo|qr|src/i.test(keyHint) || value.startsWith('/assets/') || value.startsWith('./assets/')) &&
@@ -96,7 +104,7 @@ function sanitizeAndResolvePropsForSandbox(value: unknown, baseHref: string, key
   }
 
   if (Array.isArray(value)) {
-    return value.map((item) => sanitizeAndResolvePropsForSandbox(item, baseHref, keyHint));
+    return value.map((item) => sanitizeAndResolvePropsForSandbox(item, baseHref, assetMap, keyHint));
   }
 
   if (typeof value === 'object') {
@@ -104,7 +112,7 @@ function sanitizeAndResolvePropsForSandbox(value: unknown, baseHref: string, key
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       if (k === 'puck' || k === 'apiBinding' || typeof v === 'function') continue;
-      const resolved = sanitizeAndResolvePropsForSandbox(v, baseHref, k);
+      const resolved = sanitizeAndResolvePropsForSandbox(v, baseHref, assetMap, k);
       if (resolved !== undefined) {
         out[k] = resolved;
       }
@@ -124,12 +132,14 @@ function buildSandboxSrcDoc(params: {
   styleCss: string;
   initialThemeVars: Record<string, string>;
 }): string {
-  const varsDecl = Object.entries(params.initialThemeVars)
-    .map(([k, v]) => `${k}: ${v};`)
-    .join('\n');
+  const varsDecl = escapeInlineStyle(
+    Object.entries(params.initialThemeVars)
+      .map(([k, v]) => `${k}: ${v};`)
+      .join('\n'),
+  );
 
   const csp =
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: https: http:; font-src data: https: http:;";
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: https: http:; font-src data: https: http:;";
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -137,6 +147,7 @@ function buildSandboxSrcDoc(params: {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="${csp}" />
+  <style id="brick-base-reset">html,body{margin:0;padding:0;overflow:hidden;}</style>
   <style id="brick-theme-vars">:root {\n${varsDecl}\n}</style>
   <style id="brick-comp-css">${escapeInlineStyle(params.styleCss)}</style>
 </head>
@@ -215,6 +226,7 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
 }) => {
   const ctxTheme = useBrandTheme();
   const runtime = useRuntimeData();
+  const assetMap = useAssetRegistry();
   const sandboxConfig = useContext(SandboxRuntimeConfigContext);
   const theme = themeOverride ?? ctxTheme;
   const runtimeBasePath = (runtimeBasePathProp || sandboxConfig.runtimeBasePath || '/api/sandbox/runtime').replace(
@@ -267,7 +279,11 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
     const ownerHref =
       iframe.ownerDocument?.defaultView?.location?.href ||
       (typeof window !== 'undefined' ? window.location.href : 'http://localhost/');
-    const resolvedProps = sanitizeAndResolvePropsForSandbox(blockProps, ownerHref) as Record<string, unknown>;
+    const resolvedProps = sanitizeAndResolvePropsForSandbox(
+      blockProps,
+      ownerHref,
+      assetMap,
+    ) as Record<string, unknown>;
 
     iframe.contentWindow.postMessage(
       {
@@ -282,7 +298,7 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
       },
       '*',
     );
-  }, [blockProps, componentName, instanceId, loadState.styleCss, theme, themeCssVars]);
+  }, [assetMap, blockProps, componentName, instanceId, loadState.styleCss, theme, themeCssVars]);
 
   const expectedBundleSha = spec?.codeMeta?.bundleSha256?.trim() ?? '';
 
@@ -361,6 +377,9 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
   const latestBlockIdRef = useRef(blockId);
   const latestComponentDataRef = useRef(componentData ?? null);
   const latestRuntimeRef = useRef(runtime);
+  const latestModeRef = useRef(mode);
+  const latestInteractiveRef = useRef(interactiveInEdit);
+  const lastInteractionTsRef = useRef(0);
   const sendRenderPayloadRef = useRef(sendRenderPayload);
 
   useEffect(() => {
@@ -368,8 +387,10 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
     latestBlockIdRef.current = blockId;
     latestComponentDataRef.current = componentData ?? null;
     latestRuntimeRef.current = runtime;
+    latestModeRef.current = mode;
+    latestInteractiveRef.current = interactiveInEdit;
     sendRenderPayloadRef.current = sendRenderPayload;
-  }, [blockId, blockProps, componentData, runtime, sendRenderPayload]);
+  }, [blockId, blockProps, componentData, interactiveInEdit, mode, runtime, sendRenderPayload]);
 
   // 2. Listen to sandbox postMessage on the iframe's actual owner window (handles Puck portal iframe!) + watchdog.
   // Dependencies are intentionally scoped to `[componentName, instanceId, loadState.srcDoc]` so typing props never resets the listener/watchdog!
@@ -418,6 +439,14 @@ export const SandboxBrickHost: React.FC<SandboxBrickHostProps> = ({
           errorStack: String(msg.stack || ''),
         }));
       } else if (msg.type === 'INTERACTION') {
+        if (latestModeRef.current === 'edit' && !latestInteractiveRef.current) {
+          return;
+        }
+        const now = Date.now();
+        if (now - lastInteractionTsRef.current < 250) {
+          return;
+        }
+        lastInteractionTsRef.current = now;
         const curProps = latestBlockPropsRef.current;
         const componentBinding = (curProps.apiBinding as BrickApiBinding | undefined) ?? undefined;
         const handled = latestRuntimeRef.current?.dispatchInteraction({

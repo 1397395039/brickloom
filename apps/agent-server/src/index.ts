@@ -12,6 +12,7 @@ import { deployApiRoutes, publicSiteRoutes } from './routes/deploy.js';
 import { exportRoutes } from './routes/export.js';
 import { googleApiRoutes } from './routes/google-api.js';
 import { leadsRoutes } from './routes/leads.js';
+import { npmPoolRoutes } from './routes/npm-pool.js';
 import {
   adminAuthMiddleware,
   createBodySizeLimitMiddleware,
@@ -37,12 +38,14 @@ export function createAgentApp() {
   // Enforce optional BRICK_ADMIN_TOKEN auth on protected /api/* routes
   app.use('/api/*', adminAuthMiddleware());
 
-  // Enforce tiered request payload size limits
+  // Enforce tiered request payload size limits (streaming + Content-Length)
   app.use('/api/deploy/*', createBodySizeLimitMiddleware(25 * 1024 * 1024));
   app.use('/api/export/*', createBodySizeLimitMiddleware(25 * 1024 * 1024));
   app.use('/api/agent/*', createBodySizeLimitMiddleware(15 * 1024 * 1024));
   app.use('/api/custom-bricks/*', createBodySizeLimitMiddleware(5 * 1024 * 1024));
+  app.use('/api/npm-pool/*', createBodySizeLimitMiddleware(2 * 1024 * 1024));
   app.use('/api/proxy/*', createBodySizeLimitMiddleware(2 * 1024 * 1024));
+  app.use('/api/leads/*', createBodySizeLimitMiddleware(64 * 1024));
 
   // Enforce tiered per-IP rate limits (bypassed only when BRICK_DISABLE_RATE_LIMIT=1)
   if (process.env.BRICK_DISABLE_RATE_LIMIT !== '1') {
@@ -52,12 +55,32 @@ export function createAgentApp() {
       createRateLimitMiddleware({ windowMs: 60_000, maxRequests: 20, keyPrefix: 'brick-gen' }),
     );
     app.use(
+      '/api/custom-bricks/compile',
+      createRateLimitMiddleware({ windowMs: 60_000, maxRequests: 40, keyPrefix: 'brick-compile' }),
+    );
+    app.use(
+      '/api/custom-bricks/code',
+      createRateLimitMiddleware({ windowMs: 60_000, maxRequests: 20, keyPrefix: 'brick-code' }),
+    );
+    app.use(
+      '/api/npm-pool/install',
+      createRateLimitMiddleware({ windowMs: 60_000, maxRequests: 12, keyPrefix: 'npm-install' }),
+    );
+    app.use(
       '/api/proxy/*',
       createRateLimitMiddleware({ windowMs: 60_000, maxRequests: 90, keyPrefix: 'proxy' }),
     );
     app.use(
+      '/api/deploy/preflight',
+      createRateLimitMiddleware({ windowMs: 60_000, maxRequests: 40, keyPrefix: 'preflight' }),
+    );
+    app.use(
       '/api/deploy/publish',
       createRateLimitMiddleware({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'deploy' }),
+    );
+    app.use(
+      '/api/export/*',
+      createRateLimitMiddleware({ windowMs: 60_000, maxRequests: 25, keyPrefix: 'export' }),
     );
     app.use(
       '/api/leads/submit',
@@ -67,6 +90,7 @@ export function createAgentApp() {
 
   app.route('/api', agentRoutes);
   app.route('/api', customBrickCodeRoutes);
+  app.route('/api', npmPoolRoutes);
   app.route('/api', deployApiRoutes);
   app.route('/api', exportRoutes);
   app.route('/api', googleApiRoutes);

@@ -29,11 +29,14 @@ import {
 import { CustomBrickWorkbench } from '../features/custom-bricks/CustomBrickWorkbench.js';
 import { PageApiConfigModal } from '../features/data-source/PageApiConfigModal.js';
 import { downloadStandaloneHtml, downloadViteProjectZip } from '../features/exporter/exporters.js';
+import { ExternalPackagesModal } from '../features/npm-pool/ExternalPackagesModal.js';
 import { ProjectsModal } from '../features/projects/ProjectsModal.js';
 import {
   createProjectRecord,
   loadStudioProjects,
+  persistProjectsToStorage,
   saveProjectState,
+  updateProjectListInMemory,
   type StudioProjectRecord,
 } from '../features/projects/projectStore.js';
 import { PublishModal } from '../features/publish/PublishModal.js';
@@ -71,6 +74,12 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   );
   const [customBricks, setCustomBricks] = useState<CustomBrickSpec[]>(() => loadCachedCustomBricks());
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [workbenchSessionKey, setWorkbenchSessionKey] = useState(0);
+  const [externalPackagesOpen, setExternalPackagesOpen] = useState(false);
+  const [ejectedCodeDraft, setEjectedCodeDraft] = useState<{
+    schemaSource: string;
+    componentSource: string;
+  } | null>(null);
   const [apiModalOpen, setApiModalOpen] = useState(false);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -98,16 +107,69 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     puckDispatchRef.current = fn;
   }, []);
 
-  const persistDoc = useCallback((doc: PageDocument) => {
+  const projectsRef = useRef(projects);
+  useEffect(() => {
+    projectsRef.current = projects;
+  }, [projects]);
+
+  const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingDocToPersistRef = useRef<PageDocument | null>(null);
+
+  const flushPersistNow = useCallback((doc: PageDocument) => {
+    if (persistTimerRef.current) {
+      clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    pendingDocToPersistRef.current = null;
     const res = savePageDocument(doc);
-    setProjects((prev) => saveProjectState(prev, activeProjectIdRef.current, doc));
-    if (res.ok) {
+    const updatedProjects = updateProjectListInMemory(
+      projectsRef.current,
+      activeProjectIdRef.current,
+      doc,
+    );
+    projectsRef.current = updatedProjects;
+    setProjects(updatedProjects);
+    const projRes = persistProjectsToStorage(updatedProjects, activeProjectIdRef.current);
+    if (!res.ok) {
+      setSaveError(res.message);
+    } else if (!projRes.ok && projRes.message) {
+      setSaveError(projRes.message);
+    } else {
       setSaveError(null);
       setLastSavedAt(Date.now());
-    } else {
-      setSaveError(res.message);
     }
   }, []);
+
+  const persistDoc = useCallback(
+    (doc: PageDocument) => {
+      pendingDocToPersistRef.current = doc;
+      if (persistTimerRef.current) {
+        clearTimeout(persistTimerRef.current);
+      }
+      persistTimerRef.current = setTimeout(() => {
+        persistTimerRef.current = null;
+        if (pendingDocToPersistRef.current) {
+          flushPersistNow(pendingDocToPersistRef.current);
+        }
+      }, 260);
+    },
+    [flushPersistNow],
+  );
+
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      if (pendingDocToPersistRef.current) {
+        flushPersistNow(pendingDocToPersistRef.current);
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      if (pendingDocToPersistRef.current) {
+        flushPersistNow(pendingDocToPersistRef.current);
+      }
+    };
+  }, [flushPersistNow]);
 
   const loadDocumentIntoStudio = useCallback(
     (doc: PageDocument, options?: { remountCanvas?: boolean }) => {
@@ -298,29 +360,40 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       if (latestResponse !== undefined) {
         setLiveApiResponse(latestResponse);
       }
-      setCurrentDoc((prev) => {
-        const updated = { ...prev, dataSource: nextConfig };
-        savePageDocument(updated);
-        return updated;
-      });
-      setLastSavedAt(Date.now());
+      const updated = { ...currentDocRef.current, dataSource: nextConfig };
+      currentDocRef.current = updated;
+      setCurrentDoc(updated);
+      flushPersistNow(updated);
+    },
+    [flushPersistNow],
+  );
+
+  const openWorkbench = useCallback(() => {
+    setEjectedCodeDraft(null);
+    setWorkbenchSessionKey((k) => k + 1);
+    setWorkbenchOpen(true);
+  }, []);
+  const openExternalPackages = useCallback(() => setExternalPackagesOpen(true), []);
+  const handleEjectToCodeWorkbench = useCallback(
+    (draft: { schemaSource: string; componentSource: string }) => {
+      setEjectedCodeDraft(draft);
+      setWorkbenchSessionKey((k) => k + 1);
+      setWorkbenchOpen(true);
     },
     [],
   );
-
-  const openWorkbench = useCallback(() => setWorkbenchOpen(true), []);
   const openApiConfig = useCallback(() => setApiModalOpen(true), []);
   const openProjectsModal = useCallback(() => setProjectsModalOpen(true), []);
   const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
   const openPreview = useCallback(() => {
-    savePageDocument(currentDoc);
+    flushPersistNow(currentDocRef.current);
     onOpenPreview();
-  }, [currentDoc, onOpenPreview]);
+  }, [flushPersistNow, onOpenPreview]);
 
   const openPublishModal = useCallback(() => {
-    savePageDocument(currentDoc);
+    flushPersistNow(currentDocRef.current);
     setPublishModalOpen(true);
-  }, [currentDoc]);
+  }, [flushPersistNow]);
 
   const handleExportHtml = useCallback(() => {
     void downloadStandaloneHtml(currentDoc, customBricks);
@@ -352,12 +425,20 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     (projectId: string) => {
       const target = projects.find((p) => p.id === projectId);
       if (!target) return;
+      if (pendingDocToPersistRef.current) {
+        flushPersistNow(pendingDocToPersistRef.current);
+      }
       activeProjectIdRef.current = projectId;
       setActiveProjectId(projectId);
-      saveProjectState(projects, projectId, target.document);
+      saveProjectState(projectsRef.current, projectId, target.document);
       loadDocumentIntoStudio(target.document, { remountCanvas: true });
+      void hydrateDocumentBlobsFromIndexedDb(target.document).then((hydrated) => {
+        if (hydrated !== target.document && activeProjectIdRef.current === projectId) {
+          loadDocumentIntoStudio(hydrated, { remountCanvas: true });
+        }
+      });
     },
-    [loadDocumentIntoStudio, projects],
+    [flushPersistNow, loadDocumentIntoStudio, projects],
   );
 
   const handleCreateProjectFromTemplate = useCallback(
@@ -414,13 +495,15 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       if (projects.length <= 1) return;
       const nextList = projects.filter((p) => p.id !== projectId);
       let nextActive = activeProjectIdRef.current;
+      let nextDoc: PageDocument | undefined;
       if (projectId === nextActive) {
         nextActive = nextList[0]!.id;
+        nextDoc = nextList[0]!.document;
         activeProjectIdRef.current = nextActive;
         setActiveProjectId(nextActive);
-        loadDocumentIntoStudio(nextList[0]!.document, { remountCanvas: true });
+        loadDocumentIntoStudio(nextDoc, { remountCanvas: true });
       }
-      setProjects(saveProjectState(nextList, nextActive));
+      setProjects(saveProjectState(nextList, nextActive, nextDoc));
     },
     [loadDocumentIntoStudio, projects],
   );
@@ -500,6 +583,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       liveApiResponse,
       onPageDataSourceChange: handleSaveApiConfig,
       onOpenBrickWorkbench: openWorkbench,
+      onOpenExternalPackages: openExternalPackages,
       onOpenApiConfig: openApiConfig,
       onOpenProjects: openProjectsModal,
       onOpenPreview: openPreview,
@@ -538,6 +622,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       liveApiResponse,
       handleSaveApiConfig,
       openWorkbench,
+      openExternalPackages,
       openApiConfig,
       openProjectsModal,
       openPreview,
@@ -620,12 +705,21 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       </StudioApiBridgeContext.Provider>
 
       <CustomBrickWorkbench
+        key={workbenchSessionKey}
         open={workbenchOpen}
         onClose={() => setWorkbenchOpen(false)}
         brandTheme={brandTheme}
         customBricks={customBricks}
         onSavedCustomBricks={handleCustomBricksChange}
         onInsertIntoCanvas={handleInsertCustomBrick}
+        initialCodeDraft={ejectedCodeDraft}
+      />
+
+      <ExternalPackagesModal
+        open={externalPackagesOpen}
+        onClose={() => setExternalPackagesOpen(false)}
+        onCustomBricksUpdated={handleCustomBricksChange}
+        onEjectToCodeWorkbench={handleEjectToCodeWorkbench}
       />
 
       {apiModalOpen && (

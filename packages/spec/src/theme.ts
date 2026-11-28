@@ -8,25 +8,41 @@ export const ThemePresetIdSchema = z.enum([
 ]);
 export type ThemePresetId = z.infer<typeof ThemePresetIdSchema>;
 
+const SAFE_THEME_COLOR_RE =
+  /^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8}|rgba?\(\s*[0-9.,%\s/]+\s*\)|oklch\(\s*[0-9.,%\s/deg+-]+\s*\))$/;
+const UNSAFE_FONT_STACK_RE = /[<>{};\\]|url\s*\(|@import|<\/style/i;
+
+const SafeThemeColorSchema = z
+  .string()
+  .trim()
+  .regex(SAFE_THEME_COLOR_RE, '主题色值格式不安全或非法（需为 HEX / rgb / oklch）');
+
+const SafeFontStackSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(240)
+  .refine((val) => !UNSAFE_FONT_STACK_RE.test(val), '字体栈包含不安全的 CSS 注入字符');
+
 export const BrandThemeTokensSchema = z.object({
-  brandName: z.string().min(1).default('KŌHĪ 焙所'),
-  logoUrl: z.string().default(''),
+  brandName: z.string().min(1).max(120).default('KŌHĪ 焙所'),
+  logoUrl: z.string().max(2_000_000).default(''),
   preset: ThemePresetIdSchema.default('promo-vitality'),
   mode: z.enum(['light', 'dark']).default('light'),
   seedHex: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#0052FF'),
-  primaryColor: z.string().default('#0052FF'),
-  primaryHover: z.string().default('#003ECB'),
-  onPrimaryColor: z.string().default('#FFFFFF'),
-  primaryTint: z.string().default('#EEF4FF'),
-  accentColor: z.string().default('#0D0F12'),
-  surfaceColor: z.string().default('#FFFFFF'),
-  surfaceElevated: z.string().default('#F5F6F8'),
-  borderColor: z.string().default('#E4E7EC'),
-  textPrimary: z.string().default('#0D0F12'),
-  textSecondary: z.string().default('#555E6B'),
+  primaryColor: SafeThemeColorSchema.default('#0052FF'),
+  primaryHover: SafeThemeColorSchema.default('#003ECB'),
+  onPrimaryColor: SafeThemeColorSchema.default('#FFFFFF'),
+  primaryTint: SafeThemeColorSchema.default('#EEF4FF'),
+  accentColor: SafeThemeColorSchema.default('#0D0F12'),
+  surfaceColor: SafeThemeColorSchema.default('#FFFFFF'),
+  surfaceElevated: SafeThemeColorSchema.default('#F5F6F8'),
+  borderColor: SafeThemeColorSchema.default('#E4E7EC'),
+  textPrimary: SafeThemeColorSchema.default('#0D0F12'),
+  textSecondary: SafeThemeColorSchema.default('#555E6B'),
   radiusPx: z.number().min(0).max(28).default(8),
-  fontDisplay: z.string().default('"Noto Sans SC", "Inter", -apple-system, sans-serif'),
-  fontBody: z.string().default('"Noto Sans SC", "Inter", -apple-system, sans-serif'),
+  fontDisplay: SafeFontStackSchema.default('"Noto Sans SC", "Inter", -apple-system, sans-serif'),
+  fontBody: SafeFontStackSchema.default('"Noto Sans SC", "Inter", -apple-system, sans-serif'),
 });
 
 export type BrandThemeTokens = z.infer<typeof BrandThemeTokensSchema>;
@@ -51,14 +67,20 @@ function linearToSrgb(c: number): number {
 }
 
 export function hexToRgb(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '').trim();
+  const clean = hex.replace(/^#/, '').trim();
+  if (!/^[0-9a-fA-F]+$/.test(clean)) {
+    return [0, 0, 0];
+  }
   const full =
-    clean.length === 3
+    clean.length === 3 || clean.length === 4
       ? clean
+          .slice(0, 3)
           .split('')
           .map((ch) => ch + ch)
           .join('')
-      : clean.padEnd(6, '0').slice(0, 6);
+      : clean.length >= 6
+        ? clean.slice(0, 6)
+        : clean.padEnd(6, '0');
   const num = Number.parseInt(full, 16);
   return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
 }
@@ -91,7 +113,7 @@ export function hexToOklch(hex: string): { l: number; c: number; h: number } {
   return { l: L, c: C, h: H };
 }
 
-export function oklchToHex(l: number, c: number, h: number): string {
+function oklchToLinearRgb(l: number, c: number, h: number): [number, number, number] {
   const rad = (h * Math.PI) / 180;
   const a = c * Math.cos(rad);
   const bk = c * Math.sin(rad);
@@ -104,9 +126,35 @@ export function oklchToHex(l: number, c: number, h: number): string {
   const m3 = lmsM * lmsM * lmsM;
   const s3 = lmsS * lmsS * lmsS;
 
-  const r = 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3;
-  const g = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3;
-  const b = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.707614701 * s3;
+  return [
+    4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+    -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
+    -0.0041960863 * l3 - 0.7034186147 * m3 + 1.707614701 * s3,
+  ];
+}
+
+export function oklchToHex(l: number, c: number, h: number): string {
+  const clampedL = clamp(l, 0, 1);
+  if (clampedL <= 0) return '#000000';
+  if (clampedL >= 1) return '#FFFFFF';
+
+  let [r, g, b] = oklchToLinearRgb(clampedL, Math.max(0, c), h);
+  const eps = 1e-5;
+  if (r < -eps || r > 1 + eps || g < -eps || g > 1 + eps || b < -eps || b > 1 + eps) {
+    // CSS Color 4 binary-search chroma gamut mapping to preserve hue accuracy
+    let lo = 0;
+    let hi = Math.max(0, c);
+    for (let i = 0; i < 12; i++) {
+      const mid = (lo + hi) * 0.5;
+      const [mr, mg, mb] = oklchToLinearRgb(clampedL, mid, h);
+      if (mr >= -eps && mr <= 1 + eps && mg >= -eps && mg <= 1 + eps && mb >= -eps && mb <= 1 + eps) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    [r, g, b] = oklchToLinearRgb(clampedL, lo, h);
+  }
 
   return rgbToHex(linearToSrgb(r) * 255, linearToSrgb(g) * 255, linearToSrgb(b) * 255);
 }
@@ -353,8 +401,15 @@ export function themeToShadcnVariables(theme: BrandThemeTokens): Record<string, 
   };
 }
 
+function sanitizeCssVarValue(val: string): string {
+  return String(val ?? '')
+    .replace(/<\/style/gi, '')
+    .replace(/[<>{};\\]/g, '')
+    .trim();
+}
+
 export function themeToCssVariables(theme: BrandThemeTokens): Record<string, string> {
-  return {
+  const raw: Record<string, string> = {
     '--brick-primary': theme.primaryColor,
     '--brick-primary-hover': theme.primaryHover,
     '--brick-on-primary': theme.onPrimaryColor,
@@ -371,4 +426,9 @@ export function themeToCssVariables(theme: BrandThemeTokens): Record<string, str
     '--brick-font-body': theme.fontBody,
     ...themeToShadcnVariables(theme),
   };
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    out[k] = sanitizeCssVarValue(v);
+  }
+  return out;
 }

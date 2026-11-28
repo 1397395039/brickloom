@@ -98,28 +98,25 @@ export const LeadForm: React.FC<LeadFormProps & { id?: string }> = ({
     setErrors({});
     setSubmitting(true);
 
+    const siteIdKey = '__BRICK_SITE_ID__';
+    const winRecord =
+      typeof window !== 'undefined' ? (window as unknown as Record<string, unknown>) : null;
+    const explicitSiteId =
+      winRecord && typeof winRecord[siteIdKey] === 'string' ? String(winRecord[siteIdKey]) : '';
+
     const payload = {
       siteId:
-        typeof window !== 'undefined'
+        explicitSiteId ||
+        (typeof window !== 'undefined'
           ? window.location.pathname.match(/\/p\/([^/]+)/)?.[1] || 'studio-preview'
-          : 'default',
+          : 'default'),
       brandName: theme.brandName,
       ...values,
       extraFields: extraData,
-      webhookUrl: webhookUrl || '',
       submittedAt: new Date().toISOString(),
     };
 
-    try {
-      const key = 'brick_submitted_leads';
-      const existing = JSON.parse(window.localStorage.getItem(key) || '[]');
-      existing.unshift(payload);
-      window.localStorage.setItem(key, JSON.stringify(existing.slice(0, 50)));
-    } catch {
-      // Ignore sandbox storage errors
-    }
-
-    // Prefer server-side lead persistence & safe JSON webhook relay; gracefully fall back on pure static hosts
+    // Prefer server-side lead persistence & safe JSON webhook relay
     let submittedToServer = false;
     try {
       const res = await fetch('/api/leads/submit', {
@@ -132,7 +129,7 @@ export const LeadForm: React.FC<LeadFormProps & { id?: string }> = ({
           phone: values.phone,
           note: values.note || '',
           extraFields: extraData,
-          webhookUrl: webhookUrl || '',
+          ...(explicitSiteId ? {} : { webhookUrl: webhookUrl || '' }),
           _hp: String(formValues['_hp'] ?? ''),
         }),
       });
@@ -150,12 +147,12 @@ export const LeadForm: React.FC<LeadFormProps & { id?: string }> = ({
     if (!submittedToServer) {
       if (webhookUrl && webhookUrl.startsWith('http')) {
         try {
-          await fetch(webhookUrl, {
+          const directRes = await fetch(webhookUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
           });
-          setDeliveryStatus('webhook');
+          setDeliveryStatus(directRes.ok ? 'webhook' : 'local');
         } catch {
           setDeliveryStatus('local');
         }

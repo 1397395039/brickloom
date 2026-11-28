@@ -33,6 +33,8 @@ export function runBrickTypecheck(params: {
   schemaSource: string;
   componentSource: string;
   workspaceRoot: string;
+  npmPoolWorkspaceDir?: string;
+  extraAllowedPackages?: ReadonlySet<string>;
 }): TypecheckRunResult {
   // Resolve from packages/bricks (which has @base-ui/react, lucide-react, react, @brick/spec, zod, cva, tailwind-merge)
   const bricksDir = resolve(params.workspaceRoot, 'packages/bricks');
@@ -45,10 +47,23 @@ export function runBrickTypecheck(params: {
     [compPath, params.componentSource],
   ]);
 
+  const poolNodeModules = params.npmPoolWorkspaceDir
+    ? resolve(params.npmPoolWorkspaceDir, 'node_modules')
+    : undefined;
+
+  const targetedPoolPaths: Record<string, string[]> = {};
+  if (poolNodeModules && existsSync(poolNodeModules) && params.extraAllowedPackages?.size) {
+    for (const pkg of params.extraAllowedPackages) {
+      targetedPoolPaths[pkg] = [join(poolNodeModules, pkg)];
+      targetedPoolPaths[`${pkg}/*`] = [join(poolNodeModules, pkg, '*')];
+    }
+  }
+
   const compilerOptions: ts.CompilerOptions = {
     target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.NodeNext,
-    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    allowImportingTsExtensions: true,
     jsx: ts.JsxEmit.ReactJSX,
     strict: false,
     noEmit: true,
@@ -57,6 +72,13 @@ export function runBrickTypecheck(params: {
     allowSyntheticDefaultImports: true,
     isolatedModules: true,
     resolveJsonModule: true,
+    types: [],
+    ...(Object.keys(targetedPoolPaths).length > 0
+      ? {
+          baseUrl: virtualBaseDir,
+          paths: targetedPoolPaths,
+        }
+      : {}),
   };
 
   const baseHost = ts.createCompilerHost(compilerOptions);
