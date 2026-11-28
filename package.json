@@ -1,6 +1,6 @@
 {
   "name": "brickloom",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "Schema-First AI & Visual Marketing Page Builder with sandboxed React/TSX bricks, OKLCH theming, one-click deploy, and MCP server.",
   "license": "MIT",
   "homepage": "https://github.com/1397395039/brickloom#readme",

@@ -10,7 +10,7 @@
 
 **Schema-First AI & Visual Marketing Page Builder — from prompt to production in minutes.**
 
-[![Version](https://img.shields.io/badge/Version-0.0.2-0052FF)](./package.json)
+[![Version](https://img.shields.io/badge/Version-0.0.4-0052FF)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![pnpm](https://img.shields.io/badge/pnpm-%E2%89%A59-F69220?logo=pnpm&logoColor=white)](https://pnpm.io/)
@@ -49,7 +49,8 @@ Raw AI page generators produce fragile, hard-to-maintain JSX that breaks the mom
 - **Guided AI Builder & Autonomous Editing** — 3-step campaign wizard + two-stage SSE streaming generation + multi-step tool-calling agent for whole-page edits, recoloring, reordering, custom brick creation, and API binding. Supports **DeepSeek** and any **OpenAI-compatible** gateway.
 - **Schema-First Visual Studio** — Responsive H5 / PC preview, edit vs. interactive play mode, undo/redo history, keyboard shortcuts, and 10+1 curated conversion-focused bricks with anti-hallucination asset guardrails (`art://` & `asset://`).
 - **OKLCH Brand Auto-Theming** — Upload a brand logo to extract its seed color and derive a **WCAG AA (≥ 4.5:1)** CSS token palette across 4 commercial presets (`promo-vitality`, `minimal-editorial`, `tech-noir`, `fresh-craft`), plus per-block button and metric color overrides.
-- **Sandboxed Custom React/TSX Bricks** — 4-stage compiler gate (`@brick/compiler`): TypeScript AST import & security audit → Oxlint → isolated Node `vm` schema extraction → `esbuild` + Tailwind CSS v4 bundling with SHA-256 integrity hashing, SemVer rollback, and strict CSP iframe execution.
+- **Sandboxed Custom React/TSX Bricks** — Multi-stage compiler gate (`@brick/compiler`): TypeScript AST import & security audit → semantic TypeScript check → Oxlint → isolated child-process schema extraction → `esbuild` + Tailwind CSS v4 bundling with SHA-256 integrity hashing, SemVer rollback, and strict CSP iframe execution.
+- **Zero-Preset External React UI Library Extension** — Dynamically install any public or private npm React library (`antd`, `antd-mobile`, `@arco-design/web-react`, `@douyinfe/semi-ui-19`, etc.) at runtime, auto-introspect `.d.ts` props & `<Slot />` dropzones onto the left sidebar, and unlock direct `import` in the Code Workbench.
 - **Dynamic API Data & Rules Engine** — Page-level and per-block API binding following the Google JSON Style Guide & AIP-193 error envelope, complete with declarative `onDataLoad` / `onClick` / `onSubmit` rules, built-in mock scenarios, CORS proxy, and offline `fallbackResponse` snapshots.
 - **Preflight Audit, Multi-Cloud Deploy & Dual Export** — 4-dimension preflight checks before publishing to **Built-in Local Static Hosting** (instant URL, short link `/s/:code`, LAN QR code, atomic rollback), **Cloudflare Pages**, **Vercel**, **Netlify**, or **OSS/CDN** — or export standalone single-file HTML / React + Vite ZIP.
 - **Bidirectional MCP Server** — Let Cursor or Claude Code discover bricks, validate pages, scaffold & compile custom components, and hot-publish them into Brick Studio.
@@ -181,6 +182,7 @@ pnpm mcp          # Start the built Brick MCP Server over stdio
 - [x] Google JSON Style Guide data binding, interaction rules & CORS proxy
 - [x] 4-dimension preflight audit & 5 deployment providers (Local / Cloudflare Pages / Vercel / Netlify / OSS)
 - [x] Bidirectional MCP Server for Cursor & Claude Code
+- [x] Dynamic third-party React UI library extension (`npm-pool` + `.d.ts` reflection + Puck `<Slot />` nesting)
 - [ ] Studio UI internationalization (English / Chinese switcher)
 - [ ] Docker & `docker-compose` one-command self-hosting setup
 - [ ] Community brick & campaign template marketplace

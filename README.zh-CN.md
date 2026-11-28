@@ -10,7 +10,7 @@
 
 **Schema-First AI 可视化营销建站平台 —— 从一句话需求到可上线活动页，分钟级交付。**
 
-[![Version](https://img.shields.io/badge/Version-0.0.2-0052FF)](./package.json)
+[![Version](https://img.shields.io/badge/Version-0.0.4-0052FF)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![pnpm](https://img.shields.io/badge/pnpm-%E2%89%A59-F69220?logo=pnpm&logoColor=white)](https://pnpm.io/)
@@ -49,7 +49,8 @@
 - **三步引导建站 + 全页自主编排 Agent**：支持「品牌素材 → 活动目标 → AI 推荐/锁定积木」引导搭建、两阶段 SSE 流式生成，以及全页多步 Tool-Calling 精准微调（整页重搭、增删改排、批量按钮/数字换色、即时生成自定义组件与自动绑定 API）。支持 **DeepSeek** 与任意 **OpenAI 兼容网关**。
 - **Schema-First 可视化工作台**：基于 React 19 + Tailwind CSS v4 + Puck，内置 10+1 响应式营销积木，支持 H5 / PC 多端视口切换、画布编辑/互动试玩切换、撤销重做及防幻觉视觉素材机制（`art://` 与 `asset://`）。
 - **OKLCH 品牌安全换肤**：上传品牌 Logo 自动提取主种子色，基于 OKLCH 色彩空间派生满足 **WCAG AA（≥ 4.5:1）** 对比度的全套 `--brick-*` 变量；内置 4 套商业预设风格（旗舰快闪风、高定画廊风、精密黑金风、东方茶室风），支持单块按钮与数字颜色独立覆写。
-- **真实源码自定义积木与安全沙箱**：`@brick/compiler` 提供 4 阶段自动化编译门禁（TS AST 白名单与零注入审计 → Oxlint 门禁 → Node `vm` 隔离 Schema 提取 → `esbuild` + Tailwind v4 增量打包与 SHA-256 校验），支持 SemVer 多版本回滚与独立 iframe 沙箱渲染。
+- **真实源码自定义积木与安全沙箱**：`@brick/compiler` 提供多阶段自动化编译门禁（TS AST 白名单与零注入审计 → TypeScript 语义检查 → Oxlint 门禁 → 隔离进程 Schema 提取 → `esbuild` + Tailwind v4 增量打包与 SHA-256 校验），支持 SemVer 多版本回滚与独立 iframe 沙箱渲染。
+- **零内置第三方 React 组件库动态扩展**：支持在 Studio 运行期动态安装任意开源或私有 npm 组件库（如 `antd`、`antd-mobile`、`@arco-design/web-react`、`@douyinfe/semi-ui-19` 等），自动反射 `.d.ts` 生成属性面板与 `<Slot />` 嵌套插槽挂载至左侧组件栏，并同步开放源码工坊直接 `import`。
 - **Google 协议动态数据与规则引擎**：支持页面级与组件级 `apiBinding` 数据绑定（遵循 Google JSON Style Guide 与 AIP-193 错误信封），内置声明式 `onDataLoad` / `onClick` / `onSubmit` 交互规则、大促 Mock 场景、CORS 安全代理及断网兜底快照。
 - **上线前体检、多云一键发布与源码导出**：发布前自动执行 4 维度 Preflight 体检，一键发布至**本地静态托管**（秒级生成访问地址、短链 `/s/:code`、局域网手机扫码二维码并支持原子回滚）、**Cloudflare Pages**、**Vercel**、**Netlify** 或 **OSS / CDN**，也支持导出免构建单文件 HTML 或 React + Vite 源码 ZIP。
 - **双向 Brick MCP Server**：接入 Cursor / Claude Code 后，既可检索物料、校验页面，也可按规范生成组件脚手架、跑通编译审计并一键热发布至 Brick Studio。
@@ -181,6 +182,7 @@ pnpm mcp          # 启动构建后的 Brick MCP Server（stdio）
 - [x] Google JSON Style Guide 动态数据绑定、交互规则引擎与安全代理
 - [x] 4 维度 Preflight 体检与 5 种发布渠道（本地托管 / Cloudflare Pages / Vercel / Netlify / OSS）
 - [x] 面向 Cursor / Claude Code 的双向 MCP Server
+- [x] 零内置第三方 React 组件库动态接入（隔离 `npm-pool` + `.d.ts` 自动反射 + 插槽嵌套挂载）
 - [ ] Studio 工作台界面国际化（中英文切换）
 - [ ] Docker / `docker-compose` 一键自托管部署方案
 - [ ] 社区积木与活动模板市场
