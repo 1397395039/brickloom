@@ -11,6 +11,7 @@
 **Schema-First AI & Visual Marketing Page Builder — from prompt to production in minutes.**
 
 [![Version](https://img.shields.io/badge/Version-0.0.4-0052FF)](./package.json)
+[![CI](https://github.com/1397395039/brickloom/actions/workflows/ci.yml/badge.svg)](./.github/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![pnpm](https://img.shields.io/badge/pnpm-%E2%89%A59-F69220?logo=pnpm&logoColor=white)](https://pnpm.io/)
@@ -25,12 +26,9 @@
 
 </div>
 
-<!--
-  Tip: Capture a Studio screenshot or demo GIF, save it to `docs/assets/studio-demo.png`, and uncomment below:
-  <p align="center">
-    <img src="./docs/assets/studio-demo.png" alt="Brickloom Studio Preview" width="100%" />
-  </p>
--->
+<p align="center">
+  <img src="./docs/assets/studio-demo.png" alt="Brickloom Studio Preview" width="100%" />
+</p>
 
 ---
 
@@ -89,6 +87,15 @@ This starts both services concurrently:
 - **Clean Preview**: `http://localhost:5173/#/preview`
 - **Agent & Static Host Server**: `http://localhost:8787` (health check at `/api/health`)
 
+### 3. Or Run with Docker (One Command)
+
+```bash
+cp apps/agent-server/.env.example apps/agent-server/.env
+docker compose up -d --build
+```
+
+Open `http://localhost:5173` (or `http://localhost:8787`) — Brick Studio, Agent API, dynamic npm UI pool, and local static hosting all run inside a single container backed by a persistent `brickloom_data` volume.
+
 ---
 
 ## Built-in Bricks (10 + 1)
@@ -130,9 +137,10 @@ Then register `@brick/mcp-server` in your Cursor or Claude Code MCP configuratio
 }
 ```
 
-**Available MCP Tools (8 total):**
+**Available MCP Tools (13 total):**
 - **Discovery & Validation**: `search_bricks`, `get_brick_schemas`, `get_theme_tokens`, `validate_page_document`
-- **Custom Brick Authoring**: `get_brick_spec`, `scaffold_brick_component`, `validate_brick_component`, `publish_brick_component`
+- **Custom Brick Authoring & Lifecycle**: `get_brick_spec`, `scaffold_brick_component`, `validate_brick_component`, `publish_brick_component`, `list_custom_bricks`, `rollback_custom_brick`, `delete_custom_brick`
+- **Preflight & Deployment**: `preflight_page_document`, `deploy_page_document`
 
 See the [Custom Bricks & MCP Guide](./docs/custom-bricks-and-mcp.md) for the full authoring contract and security rules.
 
@@ -183,8 +191,8 @@ pnpm mcp          # Start the built Brick MCP Server over stdio
 - [x] 4-dimension preflight audit & 5 deployment providers (Local / Cloudflare Pages / Vercel / Netlify / OSS)
 - [x] Bidirectional MCP Server for Cursor & Claude Code
 - [x] Dynamic third-party React UI library extension (`npm-pool` + `.d.ts` reflection + Puck `<Slot />` nesting)
+- [x] Docker & `docker-compose` one-command self-hosting setup
 - [ ] Studio UI internationalization (English / Chinese switcher)
-- [ ] Docker & `docker-compose` one-command self-hosting setup
 - [ ] Community brick & campaign template marketplace
 - [ ] Pluggable database storage adapters (SQLite / PostgreSQL) for multi-tenant teams
 

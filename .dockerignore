@@ -1,0 +1,12 @@
+node_modules
+.pnpm-store
+.git
+.github
+.agents
+dist
+dist-runtime
+apps/agent-server/data
+apps/agent-server/.env
+*.log
+.DS_Store
+coverage

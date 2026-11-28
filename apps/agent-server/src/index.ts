@@ -1,9 +1,12 @@
-import { dirname, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { dirname, extname, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { getMimeType } from './deploy/mime.js';
 import { flushPendingVisits } from './deploy/store.js';
 import { getGatewayStatus } from './llm/gateway.js';
 import { agentRoutes } from './routes/agent.js';
@@ -97,14 +100,45 @@ export function createAgentApp() {
   app.route('/api', leadsRoutes);
   app.route('/', publicSiteRoutes);
 
-  app.get('/', (c) => {
-    return c.json({
-      service: 'brick-agent-server',
-      status: 'running',
-      authEnabled: Boolean(process.env.BRICK_ADMIN_TOKEN?.trim()),
-      gateway: getGatewayStatus(),
+  const studioDistDir = resolve(currentDir, '../../studio/dist');
+  const serveBundledStudio =
+    process.env.BRICK_SERVE_STUDIO === '1' && existsSync(resolve(studioDistDir, 'index.html'));
+
+  if (serveBundledStudio) {
+    app.get('*', async (c) => {
+      const reqPath = new URL(c.req.url).pathname;
+      const cleanRel = (reqPath === '/' ? 'index.html' : reqPath.replace(/^\/+/, '')) || 'index.html';
+      const norm = normalize(cleanRel);
+      if (!norm.startsWith('..') && !norm.includes('../') && !norm.includes('..\\')) {
+        const candidate = resolve(studioDistDir, norm);
+        if (candidate === studioDistDir || candidate.startsWith(studioDistDir + sep)) {
+          try {
+            const buf = await readFile(candidate);
+            const ext = extname(candidate).toLowerCase();
+            c.header('Content-Type', getMimeType(candidate));
+            c.header(
+              'Cache-Control',
+              ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+            );
+            return c.body(buf);
+          } catch {
+            // Fall through to SPA index.html for non-asset routes
+          }
+        }
+      }
+      const html = await readFile(resolve(studioDistDir, 'index.html'), 'utf8');
+      return c.html(html);
     });
-  });
+  } else {
+    app.get('/', (c) => {
+      return c.json({
+        service: 'brick-agent-server',
+        status: 'running',
+        authEnabled: Boolean(process.env.BRICK_ADMIN_TOKEN?.trim()),
+        gateway: getGatewayStatus(),
+      });
+    });
+  }
 
   return app;
 }

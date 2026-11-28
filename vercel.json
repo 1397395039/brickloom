@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "pnpm install --frozen-lockfile",
+  "buildCommand": "pnpm --filter @brick/spec build && pnpm --filter @brick/bricks build && pnpm --filter @brick/studio build",
+  "outputDirectory": "apps/studio/dist",
+  "framework": "vite"
+}

@@ -25,6 +25,9 @@ Template file: [apps/agent-server/.env.example](../apps/agent-server/.env.exampl
 | `PORT` | `8787` | Port for `@brick/agent-server` |
 | `PUBLIC_BASE_URL` | — | Optional public base URL for deployed links, short links, and QR codes (auto-detects LAN IP for QR codes when unset) |
 | `BRICK_SERVER_URL` | `http://localhost:8787` | Optional Vite dev proxy target for `apps/studio` |
+| `BRICK_ADMIN_TOKEN` | — | Optional admin Bearer / `X-Brick-Token` secret protecting management, compile, deploy, npm-pool, and leads export APIs |
+| `BRICK_CORS_ORIGINS` | `localhost` ports | Comma-separated allowed CORS origins |
+| `BRICK_SERVE_STUDIO` | `0` | Set to `1` in Docker/production to serve built `apps/studio/dist` from the same `:8787` server |
 
 ### Optional Cloud Deploy Providers
 Leave blank to use the built-in **Local Static Host**.
@@ -64,6 +67,26 @@ Leave blank to use the built-in **Local Static Host**.
 | `GET /api/custom-bricks/code/:name/versions/:version/style.css` | Serve compiled incremental Tailwind v4 CSS |
 | `GET /api/custom-bricks/code/:name/versions/:version/source` | Fetch archived `schema.ts`, `index.tsx`, and `manifest.json` |
 | `GET /api/sandbox/runtime/:chunkFile` | Serve pre-compiled sandbox vendor chunks (`core.js`, `base-ui.js`, `motion.js`) |
+
+### Dynamic External NPM UI Packages (`npm-pool`)
+| Method & Path | Description |
+| :--- | :--- |
+| `GET /api/npm-pool/packages` | List installed external React UI packages and mounted components |
+| `POST /api/npm-pool/install` | Safely install (`--ignore-scripts`) and `.d.ts`-introspect any npm React package |
+| `POST /api/npm-pool/mount` | Tree-shake ESM bundles and mount selected components onto Studio's left sidebar |
+| `POST /api/npm-pool/eject` | Generate editable `schema.ts` + `index.tsx` wrapper source for an external component |
+| `DELETE /api/npm-pool/packages/:encodedName` | Uninstall an external package and remove its mounted components |
+| `GET /api/npm-pool/:pkgKey/comp/:compFile` | Serve pre-built external component ESM chunk |
+| `GET /api/npm-pool/:pkgKey/style.css` | Serve `@layer external-pack` scoped package stylesheet |
+
+### Leads & Offline Exports
+| Method & Path | Description |
+| :--- | :--- |
+| `POST /api/leads/submit` | Public C-end lead submission with server-side webhook relay & SSRF protection |
+| `GET /api/leads/:siteId` | List collected leads for a deployed site |
+| `GET /api/leads/:siteId/export.csv` | Export leads as formula-sanitized UTF-8 CSV |
+| `POST /api/export/standalone-html` | Build a 100% offline single-file HTML export |
+| `POST /api/export/vite-zip` | Export a standalone React + Vite source project bundle |
 
 ### Google JSON Style Guide Data Sources & Proxy
 | Method & Path | Description |

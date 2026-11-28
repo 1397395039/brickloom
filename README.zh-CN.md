@@ -11,6 +11,7 @@
 **Schema-First AI 可视化营销建站平台 —— 从一句话需求到可上线活动页，分钟级交付。**
 
 [![Version](https://img.shields.io/badge/Version-0.0.4-0052FF)](./package.json)
+[![CI](https://github.com/1397395039/brickloom/actions/workflows/ci.yml/badge.svg)](./.github/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![pnpm](https://img.shields.io/badge/pnpm-%E2%89%A59-F69220?logo=pnpm&logoColor=white)](https://pnpm.io/)
@@ -25,12 +26,9 @@
 
 </div>
 
-<!--
-  提示：录制 Studio 工作台截图或演示 GIF，保存至 `docs/assets/studio-demo.png` 后取消下方注释即可展示：
-  <p align="center">
-    <img src="./docs/assets/studio-demo.png" alt="Brickloom Studio 界面预览" width="100%" />
-  </p>
--->
+<p align="center">
+  <img src="./docs/assets/studio-demo.png" alt="Brickloom Studio 界面预览" width="100%" />
+</p>
 
 ---
 
@@ -89,6 +87,15 @@ pnpm dev
 - **纯净页面预览**：`http://localhost:5173/#/preview`
 - **Agent 与静态托管服务**：`http://localhost:8787`（健康检查：`/api/health`）
 
+### 3. 或使用 Docker 一键自托管
+
+```bash
+cp apps/agent-server/.env.example apps/agent-server/.env
+docker compose up -d --build
+```
+
+启动后直接访问 `http://localhost:5173`（或 `http://localhost:8787`）—— Studio 工作台、Agent API、动态扩展组件池与静态站点托管均集成在单容器内，并通过 `brickloom_data` 数据卷持久化保存。
+
 ---
 
 ## 内置营销积木（10 + 1）
@@ -130,9 +137,10 @@ pnpm build
 }
 ```
 
-**内置 8 个双向 MCP Tools：**
+**内置 13 个双向 MCP Tools：**
 - **物料发现与校验**：`search_bricks`、`get_brick_schemas`、`get_theme_tokens`、`validate_page_document`
-- **自定义组件开发与发布**：`get_brick_spec`、`scaffold_brick_component`、`validate_brick_component`、`publish_brick_component`
+- **自定义组件开发与生命周期**：`get_brick_spec`、`scaffold_brick_component`、`validate_brick_component`、`publish_brick_component`、`list_custom_bricks`、`rollback_custom_brick`、`delete_custom_brick`
+- **上线前体检与一键发布**：`preflight_page_document`、`deploy_page_document`
 
 完整规范与开发闭环详见 [自定义积木与 MCP 开发指南](./docs/custom-bricks-and-mcp.md)。
 
@@ -183,8 +191,8 @@ pnpm mcp          # 启动构建后的 Brick MCP Server（stdio）
 - [x] 4 维度 Preflight 体检与 5 种发布渠道（本地托管 / Cloudflare Pages / Vercel / Netlify / OSS）
 - [x] 面向 Cursor / Claude Code 的双向 MCP Server
 - [x] 零内置第三方 React 组件库动态接入（隔离 `npm-pool` + `.d.ts` 自动反射 + 插槽嵌套挂载）
+- [x] Docker / `docker-compose` 一键自托管部署方案
 - [ ] Studio 工作台界面国际化（中英文切换）
-- [ ] Docker / `docker-compose` 一键自托管部署方案
 - [ ] 社区积木与活动模板市场
 - [ ] 可插拔数据库存储适配器（SQLite / PostgreSQL）支持多租户协作
 

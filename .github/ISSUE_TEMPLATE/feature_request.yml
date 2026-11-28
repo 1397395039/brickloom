@@ -1,0 +1,19 @@
+name: Feature Request / 功能建议
+description: Suggest a new brick, deploy provider, MCP tool, or Studio capability
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点 / Use Case & Problem
+      description: 你希望解决什么场景下的搭建或发布问题？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案 / Proposed Solution
+      description: 描述你理想中的交互体验或协议设计。
+    validations:
+      required: true

@@ -1,7 +1,24 @@
 {
   "name": "brickloom",
   "version": "0.0.4",
-  "description": "Schema-First AI & Visual Marketing Page Builder with sandboxed React/TSX bricks, OKLCH theming, one-click deploy, and MCP server.",
+  "description": "Schema-First AI & Visual Marketing Page Builder with sandboxed React/TSX bricks, dynamic npm UI library reflection, OKLCH theming, one-click deploy, and MCP server.",
+  "keywords": [
+    "page-builder",
+    "low-code",
+    "visual-editor",
+    "ai-agent",
+    "mcp",
+    "mcp-server",
+    "puck",
+    "react19",
+    "typescript",
+    "tailwindcss",
+    "oklch",
+    "landing-page",
+    "design-system",
+    "antd",
+    "arco-design"
+  ],
   "license": "MIT",
   "homepage": "https://github.com/1397395039/brickloom#readme",
   "repository": {

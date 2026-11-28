@@ -1,0 +1,27 @@
+services:
+  brickloom:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: brickloom
+    restart: unless-stopped
+    ports:
+      - "5173:8787"
+      - "8787:8787"
+    environment:
+      - NODE_ENV=production
+      - PORT=8787
+      - BRICK_SERVE_STUDIO=1
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
+      - DEEPSEEK_BASE_URL=${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
+      - DEEPSEEK_MODEL=${DEEPSEEK_MODEL:-deepseek-chat}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_BASE_URL=${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+      - BRICK_ADMIN_TOKEN=${BRICK_ADMIN_TOKEN:-}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}
+    volumes:
+      - brickloom_data:/app/apps/agent-server/data
+
+volumes:
+  brickloom_data:

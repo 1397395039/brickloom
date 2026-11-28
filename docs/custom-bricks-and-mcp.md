@@ -42,6 +42,11 @@ Add the server to your IDE's MCP configuration (replace with your local absolute
 | `scaffold_brick_component` | Generate compliant starter `schema.ts` and `index.tsx` files for a new brick |
 | `validate_brick_component` | Run AST audit + Oxlint + isolated schema extraction + `esbuild`/Tailwind v4 compilation; returns structured diagnostics for self-healing |
 | `publish_brick_component` | Publish a validated custom brick with SemVer versioning to the local Brick Server (`http://127.0.0.1:8787` by default) |
+| `list_custom_bricks` | List all published custom & external bricks from Brick Server |
+| `rollback_custom_brick` | Roll back a code-backed custom brick to a previous SemVer version |
+| `delete_custom_brick` | Delete a custom brick by ID or component name |
+| `preflight_page_document` | Run the 4-dimension preflight readiness audit on a `PageDocument` |
+| `deploy_page_document` | One-click assemble and publish a `PageDocument` to Local Host or Cloud Providers |
 
 ### Recommended AI IDE Workflow
 
