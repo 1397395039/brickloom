@@ -2,15 +2,15 @@
 @source "../../../packages/bricks/src";
 
 /* ==========================================================================
-   Brick Studio — Apple HIG / macOS Sequoia Inspired Control Panel System
-   Calm materials, hairline precision, deference to the live canvas.
+   Brick Studio — Infinite Canvas Workspace (Apple HIG Calm Materials)
+   Canvas is the protagonist; floating chrome recedes on demand.
    ========================================================================== */
 :root {
   --studio-ink: #1d1d1f;
   --studio-ink-secondary: #6e6e73;
   --studio-ink-tertiary: #86868b;
   --studio-muted: #6e6e73;
-  --studio-bg: #ebebf0;
+  --studio-bg: #e9eaef;
   --studio-sidebar: #f5f5f7;
   --studio-surface: #ffffff;
   --studio-subtle: #f5f5f7;
@@ -25,7 +25,6 @@
   --studio-success-ink: #1b7f3a;
   --studio-danger: #ff3b30;
 
-  /* Typography — Apple SF / PingFang first, graceful fallback to Inter / Noto Sans SC */
   --apple-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC",
     "Hiragino Sans GB", "Inter", "Noto Sans SC", sans-serif;
   --apple-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -36,7 +35,7 @@
   --puck-color-surface: #ffffff;
   --puck-color-surface-muted: #ececf1;
   --puck-color-surface-subtle: #f5f5f7;
-  --puck-color-surface-inverse: rgba(29, 29, 31, 0.88);
+  --puck-color-surface-inverse: rgba(29, 29, 31, 0.9);
   --puck-color-border: rgba(0, 0, 0, 0.08);
   --puck-color-border-muted: rgba(0, 0, 0, 0.05);
   --puck-color-border-hover: rgba(0, 0, 0, 0.18);
@@ -56,13 +55,6 @@
   --puck-color-selection-border: #0071e3;
   --puck-color-selection-bg: rgba(0, 113, 227, 0.07);
   --puck-color-line-placeholder: #0071e3;
-
-  /* Sidebar & Header Surfaces */
-  --puck-header-color-bg: rgba(255, 255, 255, 0.86);
-  --puck-header-color-text: #1d1d1f;
-  --puck-sidebar-left-color-bg: #f5f5f7;
-  --puck-sidebar-right-color-bg: #f5f5f7;
-  --puck-canvas-color-bg: #ebebf0;
 
   /* Drawer / Category / Item */
   --puck-drawer-category-font-size: 11px;
@@ -97,8 +89,8 @@
   --puck-outline-color-icon: #86868b;
   --puck-outline-color-drop-indicator: #0071e3;
 
-  /* Floating Selection Action Bar — Frosted Dark Apple Capsule */
-  --puck-actionbar-color-bg: rgba(29, 29, 31, 0.88);
+  /* Floating Selection Action Bar — Frosted Dark Capsule */
+  --puck-actionbar-color-bg: rgba(29, 29, 31, 0.9);
   --puck-actionbar-color-text: #ffffff;
   --puck-actionbar-color-action-hover: #64d2ff;
   --puck-actionbar-color-separator: rgba(255, 255, 255, 0.16);
@@ -122,6 +114,7 @@ body,
 #root {
   height: 100%;
   margin: 0;
+  overflow: hidden;
   font-family: var(--apple-font-sans);
   background-color: var(--studio-bg);
   color: var(--studio-ink);
@@ -136,170 +129,50 @@ body,
 }
 
 /* ==========================================================================
-   Puck Shell Layout Refinements — Clean 3-Pane macOS Studio Proportions
+   Composable Puck Root + React Flow Infinite Canvas Refinements
    ========================================================================== */
-@media (min-width: 1024px) {
-  [class*="PuckLayout--mounted"] [class*="PuckLayout-inner"] {
-    --puck-sidebar-width: 274px !important;
-    --puck-sidebar-left-width: clamp(256px, var(--puck-user-sidebar-left-width, 274px), 380px) !important;
-    --puck-sidebar-right-width: clamp(296px, var(--puck-user-sidebar-right-width, 308px), 460px) !important;
-    background-color: var(--studio-bg) !important;
-  }
-}
-
-[class*="PuckLayout--mounted"] [class*="PuckLayout-inner"] {
-  background-color: var(--studio-bg) !important;
-}
-
-/* Unified macOS Frosted Header container */
-[class*="PuckLayout-header"] {
-  position: relative;
-  z-index: 30;
-}
-
-/* Clean Hairline Sidebar Chrome */
-[class*="Sidebar--left"] {
-  background-color: var(--studio-sidebar) !important;
-  border-right: 1px solid var(--studio-border) !important;
+.Puck {
+  height: 100vh !important;
+  width: 100vw !important;
   overflow: hidden !important;
+  visibility: visible !important;
 }
 
-[class*="Sidebar--right"] {
-  background-color: var(--studio-sidebar) !important;
-  border-left: 1px solid var(--studio-border) !important;
+.brick-infinite-stage .react-flow {
+  background-color: #e9eaef;
 }
 
-/* Ensure single-tab navigator occupies full sidebar height without extra scroll wrappers */
-[class*="Sidebar--left"] [class*="PuckPluginTab--visible"] {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
+.brick-infinite-stage .react-flow__pane {
+  cursor: grab;
 }
 
-[class*="Sidebar--left"] [class*="PuckPluginTab-body"] {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  padding: 0 !important;
+.brick-infinite-stage .react-flow__pane.dragging {
+  cursor: grabbing;
 }
 
-/* Subtle tactile Resize Handles */
-[class*="Sidebar-resizeHandle"] {
-  transition: background-color 150ms ease;
+.brick-infinite-stage .react-flow__node {
+  background: transparent;
+  border: none;
+  padding: 0;
+  width: auto;
+  box-shadow: none;
 }
 
-[class*="Sidebar-resizeHandle"]:hover {
-  background-color: rgba(0, 113, 227, 0.22);
+.brick-primary-artboard [class*="PuckPreview_"] {
+  height: 100% !important;
+  width: 100% !important;
 }
 
-/* ==========================================================================
-   Center Canvas Stage — Calm Studio Backdrop + Frosted Viewport Pill
-   ========================================================================== */
-[class*="PuckCanvas_"] {
-  background-color: var(--studio-bg) !important;
-}
-
-[class*="PuckCanvas-inner"] {
-  background-color: #ebebf0 !important;
-  background-image: radial-gradient(rgba(29, 29, 31, 0.065) 1px, transparent 1px) !important;
-  background-size: 20px 20px !important;
-  padding: 18px 24px 36px !important;
-}
-
-/* Floating Frosted Glass Viewport & Zoom Capsule */
-[class*="PuckCanvas-controls"] {
-  background: transparent !important;
-  padding: 10px 16px 4px !important;
-  display: flex !important;
-  justify-content: center !important;
-  border-bottom: none !important;
-  z-index: 10;
-}
-
-[class*="ViewportControls-actionsInner"] {
-  background: rgba(255, 255, 255, 0.84) !important;
-  backdrop-filter: saturate(180%) blur(20px) !important;
-  -webkit-backdrop-filter: saturate(180%) blur(20px) !important;
-  border-radius: 9999px !important;
-  padding: 3px 6px !important;
-  gap: 2px !important;
-  align-items: center !important;
-  box-shadow:
-    0 4px 18px -4px rgba(0, 0, 0, 0.08),
-    0 1px 3px rgba(0, 0, 0, 0.04),
-    0 0 0 0.5px rgba(0, 0, 0, 0.08) !important;
-}
-
-[class*="ViewportControls-actionsInner"] button {
-  border-radius: 9999px !important;
-  height: 28px !important;
-  min-width: 30px !important;
-  padding: 0 8px !important;
-  color: #6e6e73 !important;
-  transition: background-color 150ms ease, color 150ms ease, transform 120ms ease !important;
-}
-
-[class*="ViewportControls-actionsInner"] button:hover:not(:disabled) {
-  background-color: rgba(0, 0, 0, 0.055) !important;
-  color: #1d1d1f !important;
-}
-
-[class*="ViewportControls-actionsInner"] button:active:not(:disabled) {
-  transform: scale(0.95);
-}
-
-[class*="ViewportButton--isActive"] button,
-[class*="ViewportButton--isActive"] {
-  color: #0071e3 !important;
-}
-
-[class*="ViewportButton--isActive"] button {
-  background-color: rgba(0, 113, 227, 0.12) !important;
-  color: #0071e3 !important;
-  font-weight: 600 !important;
-}
-
-[class*="ViewportControls-divider"] {
-  border-inline-end: 1px solid rgba(0, 0, 0, 0.09) !important;
-  height: 16px !important;
-  margin: 0 4px !important;
-}
-
-[class*="ViewportControls-zoomSelect"] {
-  font-family: var(--apple-font-sans) !important;
-  font-variant-numeric: tabular-nums !important;
-  font-size: 11.5px !important;
-  font-weight: 500 !important;
-  color: #1d1d1f !important;
-  height: 28px !important;
-  border-radius: 9999px !important;
-  padding-left: 10px !important;
-  padding-right: 22px !important;
-  width: auto !important;
-  min-width: 92px !important;
-  cursor: pointer !important;
-  background-position: calc(100% - 8px) calc(50% + 1px) !important;
-  background-size: 8px !important;
-}
-
-[class*="ViewportControls-zoomSelect"]:hover {
-  background-color: rgba(0, 0, 0, 0.045) !important;
-}
-
-/* Crisp Studio Elevation for the Live Canvas Viewport Frame */
-[class*="PuckCanvas-frame"],
-[class*="PuckPreview-frame"] {
-  border-radius: 16px !important;
-  box-shadow:
-    0 24px 64px -16px rgba(0, 0, 0, 0.14),
-    0 4px 14px -2px rgba(0, 0, 0, 0.05),
-    0 0 0 1px rgba(0, 0, 0, 0.065) !important;
-  overflow: hidden;
+.brick-primary-artboard [class*="PuckPreview-frame"] {
+  height: 100% !important;
+  width: 100% !important;
+  border: none !important;
+  border-radius: 20px !important;
+  display: block !important;
   background-color: #ffffff;
 }
 
-/* Frosted Dark Apple Capsule for Canvas Selection ActionBar */
+/* Frosted Dark Capsule for Canvas Selection ActionBar */
 [class*="ActionBar_"] {
   backdrop-filter: saturate(180%) blur(18px) !important;
   -webkit-backdrop-filter: saturate(180%) blur(18px) !important;
@@ -310,7 +183,7 @@ body,
 }
 
 /* ==========================================================================
-   Left Component Library — macOS Disclosure Groups & Tactile Library Rows
+   Floating Block Library & Outline Layer Tree
    ========================================================================== */
 [class*="ComponentList_"] {
   margin-bottom: 6px !important;
@@ -340,22 +213,16 @@ body,
   gap: 5px !important;
 }
 
-/* Remove Puck's default clunky boxed border around drawer items when our custom card renders inside */
 [class*="DrawerItem_"] {
   border-radius: 11px !important;
 }
 
-/* ==========================================================================
-   Left Outline Layer Tree — macOS Finder / Keynote Sidebar Rows
-   ========================================================================== */
 [class*="OutlineHeader_"] {
-  padding: 10px 14px !important;
-  border-bottom: 1px solid var(--studio-border) !important;
-  background: transparent !important;
+  display: none !important;
 }
 
 [class*="OutlineWrapper-layers_"] {
-  padding: 8px !important;
+  padding: 6px !important;
 }
 
 [class*="Layer-inner_"] {
@@ -371,32 +238,13 @@ body,
 }
 
 /* ==========================================================================
-   Right Inspector Panel — Apple Keynote / Xcode Grouped Form Controls
+   Floating Right Parameter Inspector — Grouped Form Controls
    ========================================================================== */
-[class*="Sidebar--right"] [class*="SidebarSection-title_"] {
-  background: rgba(245, 245, 247, 0.92) !important;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  padding: 12px 16px !important;
-  border-bottom: 1px solid var(--studio-border) !important;
-  position: sticky;
-  top: 0;
-  z-index: 10;
-}
-
-[class*="Sidebar--right"] [class*="Heading_"] {
-  font-size: 14px !important;
-  font-weight: 600 !important;
-  letter-spacing: -0.015em !important;
-  color: #1d1d1f !important;
-}
-
 [class*="PuckFields--wrapFields_"] [class*="PuckFields-rows_"] > * {
   padding: 12px 16px !important;
   border-color: rgba(0, 0, 0, 0.06) !important;
 }
 
-/* When StudioInspector renders grouped bindable rows, FieldApiBinder owns padding & dividers */
 .brick-grouped-inspector [class*="PuckFields-field_"] {
   padding: 0 !important;
   border-top: none !important;
@@ -448,7 +296,6 @@ body,
   outline: none !important;
 }
 
-/* Apple Segmented Control look for Puck Radio Fields */
 [class*="Input-radioGroupItems_"] {
   background-color: rgba(0, 0, 0, 0.055) !important;
   border: none !important;
@@ -477,7 +324,6 @@ body,
     0 0 0 0.5px rgba(0, 0, 0, 0.04) !important;
 }
 
-/* Apple Grouped Cards for Puck Array / Object Fields */
 [class*="ArrayField-inner_"] {
   border-radius: 11px !important;
   border: 1px solid rgba(0, 0, 0, 0.08) !important;
@@ -515,7 +361,183 @@ body,
 }
 
 /* ==========================================================================
-   Quiet macOS Overlay Scrollbars & Accessibility
+   White Liquid Glass Material System (Luminous Pearl + Fresnel Rim Refraction)
+   ========================================================================== */
+.liquid-glass-light {
+  position: relative;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.82) 0%,
+    rgba(255, 255, 255, 0.58) 38%,
+    rgba(244, 246, 251, 0.54) 74%,
+    rgba(255, 255, 255, 0.7) 100%
+  );
+  backdrop-filter: blur(36px) saturate(210%) brightness(1.04);
+  -webkit-backdrop-filter: blur(36px) saturate(210%) brightness(1.04);
+  box-shadow:
+    0 24px 56px -14px rgba(15, 23, 42, 0.16),
+    0 8px 22px -6px rgba(15, 23, 42, 0.08),
+    0 0 0 0.5px rgba(15, 23, 42, 0.09),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.96),
+    inset 0 -1px 1px rgba(15, 23, 42, 0.05),
+    inset 0 0 24px rgba(255, 255, 255, 0.42);
+  transition: background 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+.liquid-glass-light::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(255, 255, 255, 0.55) 28%,
+    rgba(15, 23, 42, 0.1) 60%,
+    rgba(255, 255, 255, 0.78) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.liquid-glass-light:focus-within {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.9) 0%,
+    rgba(255, 255, 255, 0.68) 40%,
+    rgba(246, 248, 252, 0.64) 76%,
+    rgba(255, 255, 255, 0.78) 100%
+  );
+  box-shadow:
+    0 28px 64px -14px rgba(15, 23, 42, 0.2),
+    0 10px 26px -6px rgba(15, 23, 42, 0.1),
+    0 0 0 1px rgba(15, 23, 42, 0.12),
+    inset 0 1.5px 1px rgba(255, 255, 255, 1),
+    inset 0 -1px 1px rgba(15, 23, 42, 0.06),
+    inset 0 0 28px rgba(255, 255, 255, 0.52);
+}
+
+.liquid-glass-light-popover {
+  position: relative;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.9) 0%,
+    rgba(250, 251, 254, 0.8) 55%,
+    rgba(255, 255, 255, 0.86) 100%
+  );
+  backdrop-filter: blur(40px) saturate(210%) brightness(1.03);
+  -webkit-backdrop-filter: blur(40px) saturate(210%) brightness(1.03);
+  box-shadow:
+    0 24px 56px -12px rgba(15, 23, 42, 0.18),
+    0 6px 18px -4px rgba(15, 23, 42, 0.08),
+    0 0 0 0.5px rgba(15, 23, 42, 0.09),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.96),
+    inset 0 -1px 1px rgba(15, 23, 42, 0.04);
+}
+
+.liquid-glass-light-popover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(255, 255, 255, 0.45) 36%,
+    rgba(15, 23, 42, 0.09) 68%,
+    rgba(255, 255, 255, 0.72) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.liquid-glass-chip {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.86) 0%,
+    rgba(241, 243, 248, 0.66) 100%
+  );
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 1px 2px rgba(15, 23, 42, 0.05);
+  color: #1d1d1f;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+.liquid-glass-chip:hover {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(246, 248, 252, 0.88) 100%
+  );
+  border-color: rgba(15, 23, 42, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 3px 8px rgba(15, 23, 42, 0.08);
+  color: #000000;
+}
+
+.liquid-glass-chip-active {
+  background: linear-gradient(
+    180deg,
+    rgba(0, 113, 227, 0.14) 0%,
+    rgba(0, 113, 227, 0.08) 100%
+  );
+  border: 1px solid rgba(0, 113, 227, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 2px 6px rgba(0, 113, 227, 0.1);
+  color: #0071e3;
+}
+
+/* ==========================================================================
+   Spotlight Command Palette (cmdk)
+   ========================================================================== */
+.brick-cmdk [cmdk-group-heading] {
+  padding: 6px 10px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #86868b;
+  letter-spacing: 0.01em;
+}
+
+.brick-cmdk [cmdk-item] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  color: #1d1d1f;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.brick-cmdk [cmdk-item][data-selected="true"] {
+  background-color: rgba(0, 113, 227, 0.11);
+  color: #0071e3;
+}
+
+/* ==========================================================================
+   Quiet Overlay Scrollbars & Accessibility
    ========================================================================== */
 ::-webkit-scrollbar {
   width: 6px;

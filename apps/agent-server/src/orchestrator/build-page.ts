@@ -263,14 +263,18 @@ ${linksHint}
   emit({ type: 'page_reset', title: outline.title, description: outline.description });
   emit({ type: 'theme_patch', theme: mergedTheme });
 
-  // If the user asked to connect a Google-protocol API during whole-page build, configure & fetch it automatically!
+  // If the user asked to connect an API during whole-page build, configure & fetch it automatically (multi-protocol)!
   const requestedApiEndpoint = outline.apiEndpoint.trim();
   if (requestedApiEndpoint) {
     let latestResp: GoogleApiResponse | null = null;
     try {
-      const fetched = await fetchAndValidateGoogleEndpoint({ endpoint: requestedApiEndpoint, method: 'GET' });
+      const fetched = await fetchAndValidateGoogleEndpoint({
+        endpoint: requestedApiEndpoint,
+        method: 'GET',
+        protocol: 'auto',
+      });
       if (fetched.parsed.ok && fetched.parsed.data) {
-        latestResp = fetched.raw as GoogleApiResponse;
+        latestResp = fetched.parsed.normalizedResponse ?? (fetched.raw as GoogleApiResponse);
       }
     } catch {
       // Ignore network hiccup, still bind endpoint
@@ -280,6 +284,7 @@ ${linksHint}
       enabled: true,
       endpoint: requestedApiEndpoint,
       method: 'GET' as const,
+      responseProtocol: req.dataSource?.responseProtocol ?? ('auto' as const),
       allowRemoteRules: true,
       fallbackResponse: latestResp ?? req.dataSource?.fallbackResponse,
     };

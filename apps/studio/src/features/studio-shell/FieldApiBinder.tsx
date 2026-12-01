@@ -4,7 +4,8 @@ import { Check, Link2, Loader2, Sparkles, X } from 'lucide-react';
 import {
   flattenGoogleApiFields,
   getValueByPath,
-  parseGoogleApiResponse,
+  listBindableArrayPaths,
+  parseApiResponse,
   type BrickApiBinding,
   type ComponentPropMapping,
   type FieldBinding,
@@ -114,10 +115,10 @@ export const FieldApiBinder: React.FC<FieldApiBinderProps> = ({
     const recommendedList: Array<{ path: string; preview: string; recommended: boolean }> = [];
     const regularList: Array<{ path: string; preview: string; recommended: boolean }> = [];
 
-    if (Array.isArray(effectiveData.items) && effectiveData.items.length > 0) {
+    for (const arrEntry of listBindableArrayPaths(effectiveData)) {
       const row = {
-        path: 'items',
-        preview: `${effectiveData.items.length} 条数组`,
+        path: arrEntry.path,
+        preview: `${arrEntry.length} 条数组`,
         recommended: isArrayField,
       };
       if (row.recommended) recommendedList.push(row);
@@ -217,19 +218,25 @@ export const FieldApiBinder: React.FC<FieldApiBinderProps> = ({
   };
 
   const handleConnectDemoApi = async () => {
-    const demoEndpoint = `/api/mock/google-brick?brick=${encodeURIComponent(brickType)}`;
+    const demoEndpoint = `/api/mock/enterprise-campaign?format=enterprise-code&brick=${encodeURIComponent(brickType)}`;
     setFetchingDemo(true);
     setFetchError('');
     try {
       const json = await fetchBrickApiJson(demoEndpoint, 'GET');
-      const parsed = parseGoogleApiResponse(json);
+      const parsed = parseApiResponse(json, { protocol: 'auto' });
       if (parsed.ok && parsed.data) {
         onUpdateBinding({
           ...componentBinding,
           enabled: true,
           sourceMode: 'custom',
           endpoint: demoEndpoint,
-          fallbackResponse: json as GoogleApiResponse,
+          responseProtocol: 'auto',
+          fallbackResponse:
+            parsed.normalizedResponse ?? {
+              apiVersion: parsed.apiVersion,
+              context: parsed.detectedProtocol,
+              data: parsed.data,
+            },
         });
       } else {
         setFetchError('未获取到示例数据，可直接输入路径');

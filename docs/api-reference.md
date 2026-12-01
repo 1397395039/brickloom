@@ -88,12 +88,13 @@ Leave blank to use the built-in **Local Static Host**.
 | `POST /api/export/standalone-html` | Build a 100% offline single-file HTML export |
 | `POST /api/export/vite-zip` | Export a standalone React + Vite source project bundle |
 
-### Google JSON Style Guide Data Sources & Proxy
+### Multi-Protocol Dynamic API Data Sources & Proxy
 | Method & Path | Description |
 | :--- | :--- |
-| `GET /api/mock/google-campaign?scenario=flash-sale\|vip-launch\|sold-out` | Built-in page-level campaign mock (supports `?error=404\|403` for AIP-193 error testing) |
-| `GET /api/mock/google-brick?brick=<BrickName>` | Built-in component-scoped mock endpoint |
-| `POST /api/proxy/google-api` | Safe server-side CORS proxy for external Google-protocol endpoints (blocks cloud metadata hosts such as `169.254.169.254`) |
+| `GET /api/mock/enterprise-campaign?format=enterprise-code\|rest-plain\|jsend\|json-api\|graphql\|custom` | Built-in multi-company specification mock (`&scenario=error` for error envelope testing, `&brick=<BrickName>` for component mock) |
+| `GET /api/mock/google-campaign?scenario=flash-sale\|vip-launch\|sold-out` | Built-in Google JSON Style Guide campaign mock (supports `?error=404\|403` for AIP-193 error testing) |
+| `GET /api/mock/google-brick?brick=<BrickName>` | Built-in component-scoped Google JSON mock endpoint |
+| `POST /api/proxy/api-data` (alias `POST /api/proxy/google-api`) | Safe server-side CORS proxy for external merchant APIs across all supported protocols (blocks cloud metadata hosts such as `169.254.169.254`) |
 
 ### Preflight, Deployment & Static Site Hosting
 | Method & Path | Description |
@@ -111,9 +112,19 @@ Leave blank to use the built-in **Local Static Host**.
 
 ---
 
-## 3. Google API Response Contract
+## 3. Multi-Protocol API Response Contracts
 
-Dynamic page and component data sources follow the Google JSON Style Guide:
+Dynamic page and component data sources support `responseProtocol`:
+- `auto` (default): Automatically detects and normalizes any of the formats below
+- `enterprise-code`: Domestic & microservice status-code envelopes (`{ code: 0, msg: "ok", data: { ..., list/rows/records: [] } }`, `errno/errmsg`, `success: true/false`)
+- `google-json`: Google JSON Style Guide & AIP-193 (`{ apiVersion: "1.0", data: { fields, items, interactions }, error }`)
+- `rest-plain`: Direct REST JSON objects or top-level arrays, with RFC 9457 Problem Details error support
+- `jsend`: JSend `{ status: "success" | "fail" | "error", data }`
+- `json-api`: JSON:API v1.0/v1.1 `{ data: [{ id, type, attributes, relationships }], included, meta, errors }`
+- `graphql`: GraphQL `{ data: { ... }, errors: [...] }` (auto-unwraps Relay `edges[].node` / `nodes`)
+- `custom`: Custom path adapter (`customAdapter: { dataPath, itemsPath, codePath, successValues, messagePath }`)
+
+Example Google JSON payload with remote `interactions`:
 
 ```json
 {

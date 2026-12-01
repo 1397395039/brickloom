@@ -5,30 +5,45 @@ import {
   Check,
   ChevronDown,
   Code2,
+  Columns2,
   Database,
   Eye,
   FileDown,
   FolderOpen,
   Keyboard,
   Layers,
+  Monitor,
   MousePointerClick,
-  PanelLeft,
-  PanelRight,
   Pencil,
   Redo2,
   Rocket,
+  Search,
   Share,
+  Smartphone,
+  Tablet,
   Undo2,
 } from 'lucide-react';
+import { useCanvasStore, type CanvasViewportPreset } from '../canvas/canvasStore.js';
 import { useStudioContext } from '../canvas/StudioContext.js';
 
 const usePuckHeader = createUsePuck();
 
+const VIEWPORT_ITEMS: Array<{
+  id: CanvasViewportPreset;
+  label: string;
+  title: string;
+  icon: React.ReactNode;
+}> = [
+  { id: 'h5', label: 'H5', title: '手机 H5 画板 (375px)', icon: <Smartphone className="h-3.5 w-3.5" /> },
+  { id: 'tablet', label: '平板', title: '平板画板 (768px)', icon: <Tablet className="h-3.5 w-3.5" /> },
+  { id: 'pc', label: 'PC', title: '桌面 PC 画板 (1280px)', icon: <Monitor className="h-3.5 w-3.5" /> },
+];
+
 /**
- * Apple macOS Sequoia-inspired Unified Studio Titlebar & Toolbar.
- * - Left: Navigator toggle + History controls
- * - Center: Interactive Document Identity & Save status + Edit/Play Segmented Switch
- * - Right: Calm borderless macOS tool triggers + Frosted Export popover + Sole Blue CTA + Inspector toggle
+ * Calm Floating Canvas Titlebar (48px):
+ * - Left: Projects switcher + Undo/Redo + Interactive Brand Identity (opens Theme drawer)
+ * - Center: Device Viewport switcher (H5 / Tablet / PC) + Dual-Artboard toggle + Edit/Interactive mode
+ * - Right: Command Palette trigger (⌘K) + API Data + Workbench + Preview + Export + Primary Publish CTA
  */
 export const StudioHeader: React.FC = () => {
   const {
@@ -51,16 +66,19 @@ export const StudioHeader: React.FC = () => {
     onOpenShortcuts,
     onExportHtml,
     onExportZip,
-    aiChatFocusSignal,
-    blockSearchFocusSignal,
   } = useStudioContext();
 
   const dispatch = usePuckHeader((s) => s.dispatch);
   const history = usePuckHeader((s) => s.history);
-  const leftSideBarVisible = usePuckHeader((s) => s.appState.ui.leftSideBarVisible);
-  const rightSideBarVisible = usePuckHeader((s) => s.appState.ui.rightSideBarVisible);
   const previewMode = usePuckHeader((s) => s.appState.ui.previewMode);
   const rootTitle = usePuckHeader((s) => String((s.appState.data.root?.props as any)?.title ?? ''));
+
+  const viewportPreset = useCanvasStore((s) => s.viewportPreset);
+  const setViewportPreset = useCanvasStore((s) => s.setViewportPreset);
+  const dualArtboard = useCanvasStore((s) => s.dualArtboard);
+  const toggleDualArtboard = useCanvasStore((s) => s.toggleDualArtboard);
+  const toggleRailPanel = useCanvasStore((s) => s.toggleRailPanel);
+  const setCommandPaletteOpen = useCanvasStore((s) => s.setCommandPaletteOpen);
 
   useEffect(() => {
     onCanvasPreviewModeChange(previewMode === 'interactive' ? 'interactive' : 'edit');
@@ -73,7 +91,7 @@ export const StudioHeader: React.FC = () => {
 
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportMenuPos, setExportMenuPos] = useState<{ top: number; right: number }>({
-    top: 56,
+    top: 52,
     right: 120,
   });
   const [settledSavedAt, setSettledSavedAt] = useState(0);
@@ -126,105 +144,32 @@ export const StudioHeader: React.FC = () => {
     };
   }, [exportMenuOpen]);
 
-  const apiActive = pageDataSource.enabled || componentBoundCount > 0;
-
-  const toggleLeftSidebar = () => {
-    dispatch({
-      type: 'setUi',
-      ui: { leftSideBarVisible: !leftSideBarVisible },
-    });
-  };
-
-  const toggleRightSidebar = () => {
-    dispatch({
-      type: 'setUi',
-      ui: { rightSideBarVisible: !rightSideBarVisible },
-    });
-  };
-
-  // Automatically reveal left navigator when triggered by ⌘K search or "AI 微调此块"
-  useEffect(() => {
-    if (aiChatFocusSignal === 0 && blockSearchFocusSignal === 0) return;
-    dispatch({ type: 'setUi', ui: { leftSideBarVisible: true } });
-  }, [aiChatFocusSignal, blockSearchFocusSignal, dispatch]);
-
-  // Native macOS Studio keyboard shortcuts (⌘\, ⌘., ⌘/)
+  // Global shortcut for Shortcuts Dialog (⌘/)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
-      if (e.key === '\\') {
-        e.preventDefault();
-        dispatch({ type: 'setUi', ui: { leftSideBarVisible: !leftSideBarVisible } });
-      } else if (e.key === '.') {
-        e.preventDefault();
-        dispatch({ type: 'setUi', ui: { rightSideBarVisible: !rightSideBarVisible } });
-      } else if (e.key === '/') {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key === '/') {
         e.preventDefault();
         onOpenShortcuts();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [dispatch, leftSideBarVisible, rightSideBarVisible, onOpenShortcuts]);
+  }, [onOpenShortcuts]);
 
-  const focusPageSettings = () => {
-    dispatch({
-      type: 'setUi',
-      ui: { itemSelector: null, rightSideBarVisible: true },
-    });
-  };
+  const apiActive = pageDataSource.enabled || componentBoundCount > 0;
 
   return (
     <header
-      className="relative z-30 flex h-[52px] w-full select-none items-center justify-between gap-2 border-b border-black/[0.08] bg-white/85 px-2.5 backdrop-blur-xl"
+      className="fixed top-0 right-0 left-0 z-30 flex h-[48px] select-none items-center justify-between gap-2 border-b border-black/[0.07] bg-white/84 px-3 backdrop-blur-xl"
       style={{ WebkitBackdropFilter: 'saturate(180%) blur(20px)' }}
     >
-      {/* Left Cluster: Sidebar Toggle + History */}
+      {/* Left Cluster: Projects + History + Brand Identity */}
       <div className="flex min-w-0 items-center gap-1.5">
-        <button
-          type="button"
-          onClick={toggleLeftSidebar}
-          aria-pressed={leftSideBarVisible}
-          title="显示 / 隐藏左侧导航栏 (⌘\)"
-          className={`inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg transition active:scale-[0.95] ${
-            leftSideBarVisible
-              ? 'bg-black/[0.06] text-[#1d1d1f]'
-              : 'text-[#6e6e73] hover:bg-black/[0.045] hover:text-[#1d1d1f]'
-          }`}
-        >
-          <PanelLeft className="h-[17px] w-[17px]" strokeWidth={1.75} />
-        </button>
-
-        <div className="mx-0.5 h-4 w-px bg-black/[0.09]" />
-
-        {/* Undo / Redo tactile group */}
-        <div className="flex items-center rounded-lg bg-black/[0.035] p-0.5">
-          <button
-            type="button"
-            disabled={!history.hasPast}
-            onClick={() => history.back()}
-            title="撤销 (⌘Z)"
-            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[#1d1d1f] transition hover:bg-white hover:shadow-[0_1px_2px_rgba(0,0,0,0.08)] active:scale-[0.94] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:shadow-none"
-          >
-            <Undo2 className="h-[14px] w-[14px]" strokeWidth={1.8} />
-          </button>
-          <button
-            type="button"
-            disabled={!history.hasFuture}
-            onClick={() => history.forward()}
-            title="重做 (⇧⌘Z)"
-            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[#1d1d1f] transition hover:bg-white hover:shadow-[0_1px_2px_rgba(0,0,0,0.08)] active:scale-[0.94] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:shadow-none"
-          >
-            <Redo2 className="h-[14px] w-[14px]" strokeWidth={1.8} />
-          </button>
-        </div>
-
-        {/* Interactive Brand & Document Identity */}
         <button
           type="button"
           onClick={onOpenProjects}
           title="切换活动项目、套用行业模板或导入导出 Schema JSON"
-          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 text-[11px] font-medium text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:bg-black/[0.03] active:scale-[0.97]"
+          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 text-[11.5px] font-medium text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:bg-black/[0.03] active:scale-[0.97]"
         >
           <FolderOpen className="h-3.5 w-3.5 text-[#6e6e73]" />
           <span className="hidden xl:inline">项目</span>
@@ -233,21 +178,44 @@ export const StudioHeader: React.FC = () => {
           </span>
         </button>
 
+        {/* Undo / Redo */}
+        <div className="flex items-center rounded-lg bg-black/[0.04] p-0.5">
+          <button
+            type="button"
+            disabled={!history.hasPast}
+            onClick={() => history.back()}
+            title="撤销 (⌘Z)"
+            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[#1d1d1f] transition hover:bg-white hover:shadow-xs active:scale-[0.94] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:shadow-none"
+          >
+            <Undo2 className="h-3.5 w-3.5" strokeWidth={1.85} />
+          </button>
+          <button
+            type="button"
+            disabled={!history.hasFuture}
+            onClick={() => history.forward()}
+            title="重做 (⇧⌘Z)"
+            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[#1d1d1f] transition hover:bg-white hover:shadow-xs active:scale-[0.94] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:shadow-none"
+          >
+            <Redo2 className="h-3.5 w-3.5" strokeWidth={1.85} />
+          </button>
+        </div>
+
+        {/* Brand & Save Status (opens Theme drawer) */}
         <button
           type="button"
-          onClick={focusPageSettings}
-          title="点击查看与编辑页面全局设置及品牌主题"
-          className="group ml-1 hidden min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left transition hover:bg-black/[0.045] md:flex"
+          onClick={() => toggleRailPanel('theme')}
+          title="点击打开品牌外观与页面全局设置"
+          className="group hidden min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left transition hover:bg-black/[0.045] md:flex"
         >
           {brandTheme.logoUrl ? (
             <img
               src={brandTheme.logoUrl}
               alt={brandTheme.brandName}
-              className="h-6 w-6 shrink-0 rounded-[6px] object-contain ring-1 ring-black/[0.08]"
+              className="h-5 w-5 shrink-0 rounded-[5px] object-contain ring-1 ring-black/[0.08]"
             />
           ) : (
             <span
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-[11px] font-bold text-white shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
+              className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] text-[10.5px] font-bold text-white shadow-xs"
               style={{ backgroundColor: brandTheme.primaryColor }}
             >
               {brandTheme.brandName.slice(0, 1)}
@@ -255,48 +223,91 @@ export const StudioHeader: React.FC = () => {
           )}
           <div className="min-w-0 leading-tight">
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-[12.5px] font-semibold tracking-[-0.01em] text-[#1d1d1f]">
+              <span className="truncate text-[12px] font-semibold tracking-[-0.01em] text-[#1d1d1f]">
                 {brandTheme.brandName || 'Brick Studio'}
               </span>
-              <span className="hidden text-[11px] text-[#86868b] xl:inline">/</span>
-              <span className="hidden max-w-[170px] truncate text-[12px] font-normal text-[#6e6e73] xl:inline">
+              <span className="hidden text-[11px] text-[#86868b] 2xl:inline">/</span>
+              <span className="hidden max-w-[140px] truncate text-[11.5px] font-normal text-[#6e6e73] 2xl:inline">
                 {rootTitle || '未命名活动页'}
               </span>
             </div>
-            <div className="flex items-center gap-1.5 text-[10px] text-[#86868b] tabular-nums">
+            <div className="flex items-center gap-1 text-[9.5px] tabular-nums text-[#86868b]">
               <span
                 className={`inline-flex items-center gap-1 ${saveError ? 'font-medium text-red-600' : ''}`}
                 title={saveError || undefined}
               >
                 <span
-                  className={`inline-block h-1.5 w-1.5 rounded-full transition-colors ${
-                    saveError ? 'bg-red-500' : justSaved ? 'bg-[#34c759]' : 'bg-[#34c759]/60'
+                  className={`inline-block h-1.5 w-1.5 rounded-full ${
+                    saveError ? 'bg-red-500' : justSaved ? 'bg-[#34c759]' : 'bg-[#34c759]/65'
                   }`}
                 />
-                <span>{saveError ? '本地保存失败（空间不足）' : justSaved ? '刚刚已保存' : '已自动保存'}</span>
+                <span>{saveError ? '保存失败' : justSaved ? '刚刚已保存' : '已自动保存'}</span>
               </span>
               <span className="opacity-40">·</span>
-              <span>{blockCount} 个区块</span>
+              <span>{blockCount} 块</span>
             </div>
           </div>
         </button>
       </div>
 
-      {/* Center Cluster: Canvas Mode Segmented Control (Edit vs Live Interactive) */}
-      <div className="hidden shrink-0 items-center lg:flex">
+      {/* Center Cluster: Viewport Switcher + Dual-Artboard Toggle + Edit/Play Mode */}
+      <div className="flex shrink-0 items-center gap-1.5">
         <div
-          className="inline-flex items-center rounded-[9px] bg-black/[0.055] p-[2px]"
+          className="inline-flex items-center rounded-[9px] bg-black/[0.05] p-[2px]"
+          role="group"
+          aria-label="画板设备视口"
+        >
+          {VIEWPORT_ITEMS.map((vp) => {
+            const active = viewportPreset === vp.id;
+            return (
+              <button
+                key={vp.id}
+                type="button"
+                onClick={() => setViewportPreset(vp.id)}
+                title={vp.title}
+                className={`inline-flex cursor-pointer items-center gap-1 rounded-[7px] px-2 py-1 text-[11.5px] transition ${
+                  active
+                    ? 'bg-white font-semibold text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.09)]'
+                    : 'font-medium text-[#6e6e73] hover:text-[#1d1d1f]'
+                }`}
+              >
+                <span className={active ? 'text-[#0071e3]' : ''}>{vp.icon}</span>
+                <span className="hidden sm:inline">{vp.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={toggleDualArtboard}
+          aria-pressed={dualArtboard}
+          title="在无限画布上同时展示 PC 与 H5 双端实时画板"
+          className={`hidden h-7 cursor-pointer items-center gap-1 rounded-[8px] px-2.5 text-[11.5px] font-semibold transition md:inline-flex ${
+            dualArtboard
+              ? 'bg-[#0071e3]/12 text-[#0071e3] ring-1 ring-[#0071e3]/25'
+              : 'bg-black/[0.04] text-[#6e6e73] hover:bg-black/[0.07] hover:text-[#1d1d1f]'
+          }`}
+        >
+          <Columns2 className="h-3.5 w-3.5" />
+          <span className="hidden lg:inline">双端画板</span>
+        </button>
+
+        <div className="mx-0.5 hidden h-4 w-px bg-black/[0.09] lg:block" />
+
+        <div
+          className="hidden items-center rounded-[9px] bg-black/[0.05] p-[2px] lg:inline-flex"
           role="group"
           aria-label="画布交互模式"
         >
           <button
             type="button"
             onClick={() => dispatch({ type: 'setUi', ui: { previewMode: 'edit' } })}
-            title="搭建编辑模式：可拖拽、选中与调整属性 (⌘I)"
-            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 py-1 text-[11.5px] font-medium transition ${
+            title="搭建编辑模式：点击区块弹出详细参数，支持拖拽排序 (⌘I)"
+            className={`inline-flex cursor-pointer items-center gap-1 rounded-[7px] px-2 py-1 text-[11.5px] transition ${
               previewMode === 'edit'
-                ? 'bg-white font-semibold text-[#1d1d1f] shadow-[0_1px_3px_rgba(0,0,0,0.1),0_0_0_0.5px_rgba(0,0,0,0.04)]'
-                : 'text-[#6e6e73] hover:text-[#1d1d1f]'
+                ? 'bg-white font-semibold text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.09)]'
+                : 'font-medium text-[#6e6e73] hover:text-[#1d1d1f]'
             }`}
           >
             <Pencil className="h-3 w-3" strokeWidth={1.9} />
@@ -305,11 +316,11 @@ export const StudioHeader: React.FC = () => {
           <button
             type="button"
             onClick={() => dispatch({ type: 'setUi', ui: { previewMode: 'interactive' } })}
-            title="互动试玩模式：直接在画布中点击按钮、领券、展开问答 (⌘I)"
-            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 py-1 text-[11.5px] font-medium transition ${
+            title="互动试玩模式：在画布中直接点击按钮、领券与展开交互 (⌘I)"
+            className={`inline-flex cursor-pointer items-center gap-1 rounded-[7px] px-2 py-1 text-[11.5px] transition ${
               previewMode === 'interactive'
-                ? 'bg-white font-semibold text-[#0071e3] shadow-[0_1px_3px_rgba(0,0,0,0.1),0_0_0_0.5px_rgba(0,0,0,0.04)]'
-                : 'text-[#6e6e73] hover:text-[#1d1d1f]'
+                ? 'bg-white font-semibold text-[#0071e3] shadow-[0_1px_2px_rgba(0,0,0,0.09)]'
+                : 'font-medium text-[#6e6e73] hover:text-[#1d1d1f]'
             }`}
           >
             <MousePointerClick className="h-3 w-3" strokeWidth={1.9} />
@@ -318,26 +329,38 @@ export const StudioHeader: React.FC = () => {
         </div>
       </div>
 
-      {/* Right Cluster: Calm macOS Toolbar Actions + Export Menu + Primary Blue CTA + Inspector Toggle */}
+      {/* Right Cluster: Command Search + API + Workbench + Preview + Export + Publish */}
       <div className="flex shrink-0 items-center gap-1">
         <button
           type="button"
+          onClick={() => setCommandPaletteOpen(true)}
+          title="打开全局命令面板：搜积木、跳区块、切视图 (⌘K)"
+          className="hidden h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-black/[0.045] px-2 text-[11.5px] text-[#6e6e73] transition hover:bg-black/[0.08] hover:text-[#1d1d1f] xl:inline-flex"
+        >
+          <Search className="h-3 w-3" />
+          <span>搜索</span>
+          <kbd className="rounded bg-white/85 px-1 py-[0.5px] font-sans text-[9.5px] font-medium text-[#86868b]">
+            ⌘K
+          </kbd>
+        </button>
+
+        <button
+          type="button"
           onClick={onOpenApiConfig}
-          title="配置页面主 Google API 或查看组件级 API 关联"
-          className={`inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium transition active:scale-[0.97] ${
+          title="配置页面动态 API 数据源与协议适配"
+          className={`inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] font-medium transition active:scale-[0.97] ${
             apiActive
               ? 'bg-[#34c759]/12 text-[#1b7f3a] hover:bg-[#34c759]/18'
               : 'text-[#1d1d1f] hover:bg-black/[0.05]'
           }`}
         >
           <Database
-            className={`h-[14px] w-[14px] shrink-0 ${apiActive ? 'text-[#1b7f3a]' : 'text-[#6e6e73]'}`}
-            strokeWidth={1.8}
+            className={`h-3.5 w-3.5 shrink-0 ${apiActive ? 'text-[#1b7f3a]' : 'text-[#6e6e73]'}`}
+            strokeWidth={1.85}
           />
-          <span className="hidden sm:inline">API 数据</span>
+          <span className="hidden lg:inline">API</span>
           {apiActive && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#34c759]/18 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#1b7f3a]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#34c759]" />
+            <span className="rounded-full bg-[#34c759]/18 px-1.5 text-[9.5px] font-semibold tabular-nums text-[#1b7f3a]">
               {componentBoundCount > 0 ? componentBoundCount : '已连'}
             </span>
           )}
@@ -346,13 +369,13 @@ export const StudioHeader: React.FC = () => {
         <button
           type="button"
           onClick={onOpenBrickWorkbench}
-          title="打开组件工坊，零代码定制或上传 React/TSX 沙箱组件"
-          className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium text-[#1d1d1f] transition hover:bg-black/[0.05] active:scale-[0.97]"
+          title="打开组件工坊，定制零代码或 React/TSX 沙箱积木"
+          className="hidden h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] font-medium text-[#1d1d1f] transition hover:bg-black/[0.05] active:scale-[0.97] md:inline-flex"
         >
-          <Layers className="h-[14px] w-[14px] shrink-0 text-[#6e6e73]" strokeWidth={1.8} />
-          <span className="hidden sm:inline">组件工坊</span>
+          <Layers className="h-3.5 w-3.5 shrink-0 text-[#6e6e73]" strokeWidth={1.85} />
+          <span className="hidden xl:inline">工坊</span>
           {customBricks.length > 0 && (
-            <span className="rounded-full bg-[#0071e3]/10 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#0071e3]">
+            <span className="rounded-full bg-[#0071e3]/10 px-1.5 text-[9.5px] font-semibold tabular-nums text-[#0071e3]">
               {customBricks.length}
             </span>
           )}
@@ -361,14 +384,14 @@ export const StudioHeader: React.FC = () => {
         <button
           type="button"
           onClick={onOpenPreview}
-          title="在新视口全屏预览页面（支持真机 H5 框）"
-          className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium text-[#1d1d1f] transition hover:bg-black/[0.05] active:scale-[0.97]"
+          title="全屏预览（支持 H5 真机框）"
+          className="inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] font-medium text-[#1d1d1f] transition hover:bg-black/[0.05] active:scale-[0.97]"
         >
-          <Eye className="h-[14px] w-[14px] shrink-0 text-[#6e6e73]" strokeWidth={1.8} />
+          <Eye className="h-3.5 w-3.5 shrink-0 text-[#6e6e73]" strokeWidth={1.85} />
           <span className="hidden sm:inline">预览</span>
         </button>
 
-        {/* Apple Frosted Popover Menu for Export & Secondary Actions (Portaled to escape Puck header stacking/overflow) */}
+        {/* Export Popover */}
         <div className="relative">
           <button
             ref={exportButtonRef}
@@ -377,13 +400,13 @@ export const StudioHeader: React.FC = () => {
             aria-expanded={exportMenuOpen}
             aria-haspopup="menu"
             title="导出 HTML、React 源码或查看快捷键"
-            className={`inline-flex h-8 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium transition active:scale-[0.97] ${
+            className={`inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] font-medium transition active:scale-[0.97] ${
               exportMenuOpen
                 ? 'bg-black/[0.07] text-[#1d1d1f]'
                 : 'text-[#1d1d1f] hover:bg-black/[0.05]'
             }`}
           >
-            <Share className="h-[14px] w-[14px] shrink-0 text-[#6e6e73]" strokeWidth={1.8} />
+            <Share className="h-3.5 w-3.5 shrink-0 text-[#6e6e73]" strokeWidth={1.85} />
             <span className="hidden sm:inline">{exportingZip ? '打包中…' : '导出'}</span>
             <ChevronDown
               className={`h-3 w-3 text-[#86868b] transition-transform duration-150 ${
@@ -459,7 +482,7 @@ export const StudioHeader: React.FC = () => {
                 >
                   <span className="inline-flex items-center gap-2">
                     <Keyboard className="h-3.5 w-3.5 text-[#6e6e73]" />
-                    <span>键盘快捷键</span>
+                    <span>画布快捷键</span>
                   </span>
                   <kbd className="rounded bg-black/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-[#6e6e73]">
                     ⌘/
@@ -475,32 +498,15 @@ export const StudioHeader: React.FC = () => {
             )}
         </div>
 
-        {/* Sole Filled Primary CTA — Apple System Blue */}
+        {/* Sole Filled Primary CTA */}
         <button
           type="button"
           onClick={onOpenPublish}
           title="执行上线前体检，一键发布生成独立站点、短链与手机扫码二维码"
-          className="ml-1 inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0071e3] px-3.5 text-[12px] font-semibold text-white shadow-[0_1px_2px_rgba(0,113,227,0.32),inset_0_1px_0_rgba(255,255,255,0.22)] transition hover:bg-[#0077ed] active:scale-[0.97] active:bg-[#0062cc]"
+          className="ml-0.5 inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0071e3] px-3 text-[11.5px] font-semibold text-white shadow-[0_1px_2px_rgba(0,113,227,0.32),inset_0_1px_0_rgba(255,255,255,0.22)] transition hover:bg-[#0077ed] active:scale-[0.97] active:bg-[#0062cc]"
         >
-          <Rocket className="h-[13.5px] w-[13.5px] shrink-0" strokeWidth={2} />
+          <Rocket className="h-3 w-3 shrink-0" strokeWidth={2.1} />
           <span>发布上线</span>
-        </button>
-
-        <div className="mx-0.5 h-4 w-px bg-black/[0.09]" />
-
-        {/* Right Inspector Toggle — anchored right above the Inspector panel */}
-        <button
-          type="button"
-          onClick={toggleRightSidebar}
-          aria-pressed={rightSideBarVisible}
-          title="显示 / 隐藏右侧检查器 (⌘.)"
-          className={`inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg transition active:scale-[0.95] ${
-            rightSideBarVisible
-              ? 'bg-black/[0.06] text-[#1d1d1f]'
-              : 'text-[#6e6e73] hover:bg-black/[0.045] hover:text-[#1d1d1f]'
-          }`}
-        >
-          <PanelRight className="h-[17px] w-[17px]" strokeWidth={1.75} />
         </button>
       </div>
     </header>

@@ -286,7 +286,7 @@ function mapTsTypeToJsonSchema(
     if (strLiterals.length >= 2 && strLiterals.length === branches.length) {
       const vals = Array.from(new Set(strLiterals.map((l) => l.value))).filter(Boolean);
       if (vals.length > 0 && vals.length <= 20) {
-        return { schema: { type: 'string', enum: vals }, defaultVal: vals[0] };
+        return { schema: { type: 'string', enum: vals }, defaultVal: pickBestEnumDefault(vals) };
       }
     }
 
@@ -337,13 +337,45 @@ function mapTsTypeToJsonSchema(
     !isFunctionLikeType(propType)
   ) {
     const subProps = propType.getProperties();
-    if (subProps.length > 0 && subProps.length <= 12) {
+    if (subProps.length > 0 && subProps.length <= 45) {
+      const PRIORITY_ITEM_KEYS = [
+        'title',
+        'label',
+        'subTitle',
+        'subtitle',
+        'description',
+        'content',
+        'children',
+        'value',
+        'key',
+        'status',
+        'href',
+        'color',
+        'disabled',
+      ];
+      const priorityMap = new Map(PRIORITY_ITEM_KEYS.map((k, idx) => [k, idx]));
+      const prioritized: Array<{ sym: ts.Symbol; rank: number }> = [];
+      const rest: ts.Symbol[] = [];
+      for (const s of subProps) {
+        const r = priorityMap.get(s.getName());
+        if (r !== undefined) prioritized.push({ sym: s, rank: r });
+        else rest.push(s);
+      }
+      const orderedPriority: ts.Symbol[] = [];
+      for (let i = 0; i < PRIORITY_ITEM_KEYS.length; i++) {
+        const hit = prioritized.find((p) => p.rank === i);
+        if (hit) orderedPriority.push(hit.sym);
+      }
+      const sortedSubProps = [...orderedPriority, ...rest];
       const properties: Record<string, unknown> = {};
-      for (const sp of subProps) {
+      for (const sp of sortedSubProps) {
+        if (Object.keys(properties).length >= 10) break;
         const name = sp.getName();
-        if (name.startsWith('_') || SKIP_NOISE_PROPS.has(name)) continue;
+        if (name.startsWith('_') || SKIP_NOISE_PROPS.has(name) || name === 'icon' || name === 'className') continue;
+        if (SKIP_DOM_PROP_PREFIXES.some((p) => name.startsWith(p))) continue;
         const decl = sp.valueDeclaration ?? sp.declarations?.[0];
         const spType = decl ? checker.getTypeOfSymbolAtLocation(sp, decl) : checker.getDeclaredTypeOfSymbol(sp);
+        if (isFunctionLikeType(spType)) continue;
         if (isReactNodeLikeType(spType, checker)) {
           properties[name] = { type: 'string' };
           continue;
@@ -360,6 +392,33 @@ function mapTsTypeToJsonSchema(
   }
 
   return null;
+}
+
+const PREFERRED_ENUM_DEFAULTS = [
+  'default',
+  'normal',
+  'primary',
+  'process',
+  'info',
+  'horizontal',
+  'medium',
+  'middle',
+  'md',
+  'center',
+  'left',
+  'outline',
+  'solid',
+];
+
+const AVOID_ENUM_DEFAULTS = new Set(['error', 'danger', 'fail', 'exception', 'destructive']);
+
+function pickBestEnumDefault(vals: readonly string[]): string {
+  for (const pref of PREFERRED_ENUM_DEFAULTS) {
+    const exact = vals.find((v) => v.toLowerCase() === pref);
+    if (exact) return exact;
+  }
+  const nonNegative = vals.find((v) => !AVOID_ENUM_DEFAULTS.has(v.toLowerCase()));
+  return nonNegative ?? vals[0]!;
 }
 
 function getSymbolDocInfo(sym: ts.Symbol, checker: ts.TypeChecker): { comment: string; defaultTag?: string } {
@@ -457,6 +516,7 @@ function buildComponentSchemaFromPropsType(params: {
       }
 
       // Named ReactNode slot props (`extra`, `header`, `footer`, `actions`, `cover`)
+      // Note: inline icon/affix props (`icon`, `thumb`, `avatar`, `prefix`, `suffix`) must NOT become full-width DropZones!
       if (isReactNodeLikeType(pType, checker)) {
         // String-compatible ReactNode props like `title`, `label`, `description`, `subTitle` work best as text inputs!
         if (/^(title|subTitle|subtitle|label|description|message|headerText|extraText|badge|content)$/i.test(name)) {
@@ -466,7 +526,7 @@ function buildComponentSchemaFromPropsType(params: {
           }
           if (comment) fieldHints[name] = { label: comment };
           keptCount += 1;
-        } else if (slotFields.length < 4 && /^(extra|header|footer|cover|actions|icon|thumb)$/i.test(name)) {
+        } else if (slotFields.length < 4 && /^(extra|header|footer|cover|actions)$/i.test(name)) {
           slotFields.push(name);
           keptCount += 1;
         }
@@ -505,6 +565,62 @@ function buildComponentSchemaFromPropsType(params: {
     defaultProps.childrenText = `${exportName}`;
     fieldHints.childrenText = { label: '内部文本 (children)' };
     slotFields.push('childrenSlot');
+  }
+
+  // Enrich compound `Steps` / `Timeline` / `Breadcrumb` components with structured `items` array & ready-to-render defaults!
+  if (/^Steps$/i.test(exportName)) {
+    if (!properties.items) {
+      properties.items = {
+        type: 'array',
+        description: '步骤列表（自动渲染为原生 Step 子节点）',
+        items: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            description: { type: 'string' },
+            subTitle: { type: 'string' },
+            status: { type: 'string', enum: ['', 'wait', 'process', 'finish', 'error'] },
+          },
+        },
+      };
+    }
+    fieldHints.items = { label: '步骤列表 (items)' };
+    fieldHints.current = { label: '当前激活步骤 (current)' };
+    fieldHints.direction = { label: '排列方向 (direction)' };
+    fieldHints.type = { label: '步骤条形态 (type)' };
+    fieldHints.size = { label: '尺寸大小 (size)' };
+    fieldHints.labelPlacement = { label: '文字排版方向 (labelPlacement)' };
+    defaultProps.current = 1;
+    if (defaultProps.direction === 'vertical') {
+      defaultProps.direction = 'horizontal';
+    }
+    if (defaultProps.labelPlacement === 'vertical') {
+      defaultProps.labelPlacement = 'horizontal';
+    }
+    defaultProps.items = [
+      { title: '领券锁权益', description: '先领专属满减券，下单自动抵扣' },
+      { title: '选购下单', description: '任选活动规格，享限时立减加赠' },
+      { title: '闪电发货', description: '48 小时内现制直发，顺丰锁鲜送达' },
+    ];
+  } else if (/^Timeline$/i.test(exportName) && !properties.items) {
+    properties.items = {
+      type: 'array',
+      description: '时间轴节点列表',
+      items: {
+        type: 'object',
+        properties: {
+          label: { type: 'string' },
+          children: { type: 'string' },
+          color: { type: 'string' },
+        },
+      },
+    };
+    fieldHints.items = { label: '时间轴节点 (items)' };
+    defaultProps.items = [
+      { label: '10:00 预热开启', children: '限量早鸟神券开放预约领取' },
+      { label: '20:00 正式开抢', children: '前 200 名下单加赠限定礼盒' },
+      { label: '次日 极速发出', children: '全国多仓直发，全程冷链保鲜' },
+    ];
   }
 
   return {

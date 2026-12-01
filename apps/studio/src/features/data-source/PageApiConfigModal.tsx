@@ -16,10 +16,15 @@ import {
   X,
 } from 'lucide-react';
 import {
+  API_PROTOCOL_CATALOG,
+  createDefaultCustomApiAdapter,
   evaluateInteractionCondition,
   flattenGoogleApiFields,
-  parseGoogleApiResponse,
+  getApiProtocolMeta,
+  parseApiResponse,
+  type ApiResponseProtocol,
   type BrickNode,
+  type CustomApiAdapter,
   type FieldBinding,
   type GoogleApiData,
   type GoogleApiResponse,
@@ -35,26 +40,67 @@ interface PageApiConfigModalProps {
   onSave: (nextConfig: PageApiConfig, latestResponse?: GoogleApiResponse | null) => void;
 }
 
-const DEMO_SCENARIOS = [
+const DEMO_SCENARIOS: Array<{
+  label: string;
+  url: string;
+  protocol: ApiResponseProtocol;
+  customAdapter?: CustomApiAdapter;
+  hint: string;
+}> = [
   {
-    label: '限时大促（剩23套）',
+    label: '企业规范 (code/msg/data)',
+    url: '/api/mock/enterprise-campaign?format=enterprise-code',
+    protocol: 'auto',
+    hint: '国内大厂/微服务主流 { code: 0, msg, data: { list } }',
+  },
+  {
+    label: 'REST 直出 JSON',
+    url: '/api/mock/enterprise-campaign?format=rest-plain',
+    protocol: 'auto',
+    hint: 'GitHub/Stripe 风格无外层包装直出资源对象',
+  },
+  {
+    label: 'JSON:API 国际规范',
+    url: '/api/mock/enterprise-campaign?format=json-api',
+    protocol: 'auto',
+    hint: '自动展平 data[].attributes 与顶层 meta 字段',
+  },
+  {
+    label: 'GraphQL 标准响应',
+    url: '/api/mock/enterprise-campaign?format=graphql',
+    protocol: 'auto',
+    hint: '解析 data.campaign 与 Relay edges/node 连接',
+  },
+  {
+    label: 'JSend 规范 (status)',
+    url: '/api/mock/enterprise-campaign?format=jsend',
+    protocol: 'auto',
+    hint: '验证 { status: "success", data } 标准三级响应',
+  },
+  {
+    label: 'Google 协议限时大促',
     url: '/api/mock/google-campaign?scenario=flash-sale',
-    hint: '触发低库存高亮红按钮+橙数字+闪购码复制',
+    protocol: 'auto',
+    hint: 'Google JSON Style Guide + 远程交互规则',
   },
   {
-    label: 'VIP 黑金专场',
-    url: '/api/mock/google-campaign?scenario=vip-launch',
-    hint: '切换黑金按钮色板+VIP专享价+点击核验提示',
+    label: '私有异构网关 (自定义映射)',
+    url: '/api/mock/enterprise-campaign?format=custom',
+    protocol: 'custom',
+    customAdapter: {
+      dataPath: 'Body.CampaignInfo',
+      itemsPath: 'Body.SkuRecords',
+      codePath: 'Header.RetCode',
+      successValues: '0000',
+      messagePath: 'Header.RetMsg',
+    },
+    hint: '演示 Header.RetCode=0000 + Body 自定义路径提取',
   },
   {
-    label: '售罄候补态',
-    url: '/api/mock/google-campaign?scenario=sold-out',
-    hint: '库存=0 自动隐藏领券栏+按钮切为候补预约',
-  },
-  {
-    label: 'AIP-193 错误演示',
-    url: '/api/mock/google-campaign?error=404',
-    hint: '验证 Google 标准 error.code/status 协议解析',
+    label: '业务错误码拦截演示',
+    url: '/api/mock/enterprise-campaign?format=enterprise-code&scenario=error',
+    protocol: 'auto',
+    hint: '验证 HTTP 200 但 code=40029 的业务异常识别',
   },
 ];
 
@@ -83,11 +129,17 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
   const [draft, setDraft] = useState<PageApiConfig>(() => structuredClone(config));
   const [activeTab, setActiveTab] = useState<'fields' | 'bindings' | 'rules'>('fields');
   const [testing, setTesting] = useState(false);
-  const [rawJson, setRawJson] = useState<GoogleApiResponse | null>(config.fallbackResponse ?? null);
+  const [normalizedResp, setNormalizedResp] = useState<GoogleApiResponse | null>(
+    config.fallbackResponse ?? null,
+  );
+  const [rawPreviewPayload, setRawPreviewPayload] = useState<unknown>(
+    config.fallbackResponse ?? null,
+  );
   const [parseStatus, setParseStatus] = useState<{
     checked: boolean;
     ok: boolean;
     protocolValid: boolean;
+    detectedProtocol: ApiResponseProtocol;
     apiVersion: string;
     message: string;
     issues: string[];
@@ -95,8 +147,12 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
     checked: Boolean(config.fallbackResponse),
     ok: Boolean(config.fallbackResponse?.data),
     protocolValid: Boolean(config.fallbackResponse?.data),
+    detectedProtocol:
+      (config.fallbackResponse?.context as ApiResponseProtocol | undefined) ??
+      config.responseProtocol ??
+      'auto',
     apiVersion: config.fallbackResponse?.apiVersion ?? '1.0',
-    message: config.fallbackResponse?.data ? '已加载上次缓存的 Google API 响应' : '',
+    message: config.fallbackResponse?.data ? '已加载上次缓存的 API 归一化快照' : '',
     issues: [],
   }));
   const [copiedPath, setCopiedPath] = useState<string>('');
@@ -115,7 +171,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
   const [newRuleActionKind, setNewRuleActionKind] = useState<'buttonBgColor' | 'numberColor' | 'hideBlock'>('buttonBgColor');
   const [newRuleActionValue, setNewRuleActionValue] = useState<string>('#E11D48');
 
-  const liveData: GoogleApiData | null = rawJson?.data ?? null;
+  const liveData: GoogleApiData | null = normalizedResp?.data ?? null;
   const flatFields = useMemo(() => flattenGoogleApiFields(liveData), [liveData]);
 
   const blockTargets = useMemo(() => {
@@ -142,8 +198,22 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
 
   if (!open) return null;
 
-  const runFetchAndValidate = async (overrideEndpoint?: string) => {
-    const endpoint = (overrideEndpoint ?? draft.endpoint).trim();
+  const updateCustomAdapter = (patch: Partial<CustomApiAdapter>) => {
+    const current = draft.customAdapter ?? createDefaultCustomApiAdapter();
+    setDraft((prev) => ({
+      ...prev,
+      customAdapter: { ...current, ...patch },
+    }));
+  };
+
+  const runFetchAndValidate = async (opts?: {
+    endpoint?: string;
+    protocol?: ApiResponseProtocol;
+    customAdapter?: CustomApiAdapter;
+  }) => {
+    const endpoint = (opts?.endpoint ?? draft.endpoint).trim();
+    const protocol = opts?.protocol ?? draft.responseProtocol ?? 'auto';
+    const customAdapter = opts?.customAdapter ?? draft.customAdapter;
     if (!endpoint) return;
     setTesting(true);
     try {
@@ -153,6 +223,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
       }
 
       let json: unknown;
+      let httpStatus = 200;
       if (endpoint.startsWith('/')) {
         const res = await fetch(endpoint, {
           method: draft.method,
@@ -163,6 +234,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
           },
           body: draft.method === 'POST' && draft.requestBody.trim() ? draft.requestBody : undefined,
         });
+        httpStatus = res.status;
         json = await res.json();
       } else {
         try {
@@ -175,6 +247,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
             },
             body: draft.method === 'POST' && draft.requestBody.trim() ? draft.requestBody : undefined,
           });
+          httpStatus = direct.status;
           json = await direct.json();
         } catch {
           const proxy = await fetch('/api/proxy/google-api', {
@@ -185,48 +258,67 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
               method: draft.method,
               headers: headersObj,
               body: draft.method === 'POST' ? draft.requestBody : undefined,
+              protocol,
+              customAdapter,
             }),
           });
+          httpStatus = proxy.status;
           json = await proxy.json();
         }
       }
 
-      const parsed = parseGoogleApiResponse(json);
+      setRawPreviewPayload(json);
+      const parsed = parseApiResponse(json, {
+        protocol,
+        customAdapter,
+        httpStatus,
+      });
+
       if (parsed.ok && parsed.data) {
-        const validResp = json as GoogleApiResponse;
-        setRawJson(validResp);
+        const validResp: GoogleApiResponse = parsed.normalizedResponse ?? {
+          apiVersion: parsed.apiVersion,
+          context: parsed.detectedProtocol,
+          data: parsed.data,
+        };
+        setNormalizedResp(validResp);
         setDraft((prev) => ({
           ...prev,
           enabled: true,
           endpoint,
+          responseProtocol: protocol,
+          customAdapter: customAdapter ?? prev.customAdapter,
           fallbackResponse: validResp,
         }));
         setParseStatus({
           checked: true,
           ok: true,
           protocolValid: parsed.protocolValid,
+          detectedProtocol: parsed.detectedProtocol,
           apiVersion: parsed.apiVersion,
-          message: `已拉取 ${Object.keys(parsed.data.fields ?? {}).length} 个字段、${parsed.data.items.length} 条列表数据、${parsed.data.interactions.length} 条交互规则`,
+          message: `已识别并归一化 ${Object.keys(parsed.data.fields ?? {}).length} 个字段、${parsed.data.items.length} 条列表数据、${parsed.data.interactions.length} 条交互规则`,
           issues: parsed.issues,
         });
       } else if (parsed.error) {
-        setRawJson(json as GoogleApiResponse);
+        setNormalizedResp(parsed.normalizedResponse ?? null);
+        const protoLabel = getApiProtocolMeta(parsed.detectedProtocol).shortLabel;
         setParseStatus({
           checked: true,
           ok: false,
           protocolValid: parsed.protocolValid,
+          detectedProtocol: parsed.detectedProtocol,
           apiVersion: parsed.apiVersion,
-          message: `Google AIP-193 错误响应 [${parsed.error.code} ${parsed.error.status ?? ''}]：${parsed.error.message}`,
-          issues: parsed.error.errors.map((e) => `${e.domain}.${e.reason}: ${e.message}`),
+          message: `${protoLabel} 错误响应 [${parsed.error.code} ${parsed.error.status ?? ''}]：${parsed.error.message}`,
+          issues: parsed.issues,
         });
       } else {
-        setRawJson(null);
+        setNormalizedResp(null);
         setParseStatus({
           checked: true,
           ok: false,
           protocolValid: false,
+          detectedProtocol: parsed.detectedProtocol,
           apiVersion: parsed.apiVersion,
-          message: '响应结构不符合 Google JSON Style Guide 协议',
+          message: `响应结构不符合「${getApiProtocolMeta(protocol).shortLabel}」协议要求`,
           issues: parsed.issues,
         });
       }
@@ -235,6 +327,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
         checked: true,
         ok: false,
         protocolValid: false,
+        detectedProtocol: protocol,
         apiVersion: 'unknown',
         message: err?.message || '请求接口失败',
         issues: [],
@@ -296,6 +389,8 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
   };
 
   const remoteRules = liveData?.interactions ?? [];
+  const activeProtocolMeta = getApiProtocolMeta(draft.responseProtocol);
+  const activeCustomAdapter = draft.customAdapter ?? createDefaultCustomApiAdapter();
 
   return (
     <div
@@ -316,10 +411,10 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
             </span>
             <div>
               <h2 className="text-sm font-semibold tracking-[-0.01em] text-[#1d1d1f]">
-                页面 API 数据源与远程交互规则（Google JSON Style Guide 协议）
+                页面 API 数据源与远程交互规则（多协议自适应引擎）
               </h2>
               <p className="text-[11px] text-[#6e6e73]">
-                默认遵循 Google API 规范（apiVersion + data/error），支持接口参数动态控制文案、数字、按钮颜色及组件交互行为
+                兼容企业通用 code/msg/data、Google JSON、REST 直出、JSON:API、GraphQL、JSend 与私有路径映射
               </p>
             </div>
           </div>
@@ -335,7 +430,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
         </div>
 
         {/* Main 2-column Body */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[410px_minmax(0,1fr)]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[430px_minmax(0,1fr)]">
           {/* Left: Endpoint & Protocol Setup */}
           <div className="flex min-w-0 flex-col overflow-y-auto border-r border-[#e5e7eb] bg-[#fafbfc] p-4">
             <div className="space-y-4 text-xs">
@@ -343,7 +438,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
                 <div>
                   <div className="font-semibold text-[#0f1419]">启用页面 API 动态驱动</div>
                   <div className="mt-0.5 text-[11px] text-[#6b7280]">
-                    开启后画布、预览页及导出的 HTML 均自动拉取接口并执行规则
+                    开启后画布、预览页及导出站点均自动拉取接口并归一化执行规则
                   </div>
                 </div>
                 <input
@@ -354,17 +449,28 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
                 />
               </label>
 
-              {/* Built-in Google Protocol Demo Endpoints */}
+              {/* Built-in Multi-Protocol Demo Endpoints */}
               <div>
-                <div className="mb-1.5 font-semibold text-[#0f1419]">快速体验内置 Google 协议场景</div>
+                <div className="mb-1.5 font-semibold text-[#0f1419]">快速体验各公司主流 API 规范</div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {DEMO_SCENARIOS.map((demo) => (
                     <button
                       key={demo.url}
                       type="button"
                       onClick={() => {
-                        setDraft((prev) => ({ ...prev, endpoint: demo.url, method: 'GET', enabled: true }));
-                        void runFetchAndValidate(demo.url);
+                        setDraft((prev) => ({
+                          ...prev,
+                          endpoint: demo.url,
+                          method: 'GET',
+                          responseProtocol: demo.protocol,
+                          customAdapter: demo.customAdapter ?? prev.customAdapter,
+                          enabled: true,
+                        }));
+                        void runFetchAndValidate({
+                          endpoint: demo.url,
+                          protocol: demo.protocol,
+                          customAdapter: demo.customAdapter,
+                        });
                       }}
                       className="cursor-pointer rounded-md border border-[#e5e7eb] bg-white p-2 text-left transition hover:border-[#0052ff] hover:bg-[#f5f8ff]"
                     >
@@ -390,34 +496,116 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
                   <input
                     value={draft.endpoint}
                     onChange={(e) => setDraft({ ...draft, endpoint: e.target.value })}
-                    placeholder="https://api.example.com/v1/campaign 或 /api/mock/google-campaign"
+                    placeholder="https://api.company.com/v1/campaign 或 /api/mock/enterprise-campaign"
                     className="min-w-0 flex-1 rounded-md border border-[#e5e7eb] bg-white px-2.5 py-1.5 font-mono text-[11px] outline-none focus:border-[#0052ff]"
                   />
                 </div>
               </div>
 
-              {/* Refresh interval & remote rules switch */}
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="mb-1 block font-medium text-[#525866]">自动轮询刷新（秒）</label>
-                  <select
-                    value={draft.refreshIntervalSec}
-                    onChange={(e) => setDraft({ ...draft, refreshIntervalSec: Number(e.target.value) })}
-                    className="w-full rounded-md border border-[#e5e7eb] bg-white px-2 py-1.5 outline-none"
-                  >
-                    <option value={0}>仅页面加载时拉取</option>
-                    <option value={15}>每 15 秒刷新</option>
-                    <option value={30}>每 30 秒刷新</option>
-                    <option value={60}>每 60 秒刷新</option>
-                  </select>
-                </div>
+              {/* Protocol Specification & Refresh Interval */}
+              <div className="space-y-2 rounded-lg border border-[#e5e7eb] bg-white p-3">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_132px]">
+                  <div>
+                    <label className="mb-1 block font-semibold text-[#0f1419]">响应协议规范</label>
+                    <select
+                      value={draft.responseProtocol ?? 'auto'}
+                      onChange={(e) =>
+                        setDraft({ ...draft, responseProtocol: e.target.value as ApiResponseProtocol })
+                      }
+                      className="w-full rounded-md border border-[#d6e4ff] bg-[#f5f8ff] px-2.5 py-1.5 text-[11.5px] font-semibold text-[#003ecb] outline-none focus:border-[#0052ff]"
+                    >
+                      {API_PROTOCOL_CATALOG.map((meta) => (
+                        <option key={meta.id} value={meta.id}>
+                          {meta.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                <div>
-                  <label className="mb-1 block font-medium text-[#525866]">协议规范</label>
-                  <div className="flex h-[30px] items-center rounded-md border border-[#d6e4ff] bg-[#f5f8ff] px-2.5 font-mono text-[11px] font-semibold text-[#003ecb]">
-                    Google JSON v1.0
+                  <div>
+                    <label className="mb-1 block font-medium text-[#525866]">自动轮询</label>
+                    <select
+                      value={draft.refreshIntervalSec}
+                      onChange={(e) => setDraft({ ...draft, refreshIntervalSec: Number(e.target.value) })}
+                      className="w-full rounded-md border border-[#e5e7eb] bg-white px-2 py-1.5 text-[11.5px] outline-none"
+                    >
+                      <option value={0}>仅加载时拉取</option>
+                      <option value={15}>每 15 秒</option>
+                      <option value={30}>每 30 秒</option>
+                      <option value={60}>每 60 秒</option>
+                    </select>
                   </div>
                 </div>
+
+                <div className="rounded bg-[#f8fafc] px-2.5 py-1.5 text-[10.5px] leading-relaxed text-[#525866]">
+                  <div>{activeProtocolMeta.description}</div>
+                  <div className="mt-0.5 font-mono text-[10px] text-[#003ecb]">
+                    示例：{activeProtocolMeta.exampleShape}
+                  </div>
+                </div>
+
+                {draft.responseProtocol === 'custom' && (
+                  <div className="space-y-2 border-t border-[#e5e7eb] pt-2.5">
+                    <div className="font-semibold text-[#0f1419]">私有协议路径映射配置</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="mb-0.5 block text-[10.5px] text-[#525866]">
+                          数据根路径 (dataPath)
+                        </label>
+                        <input
+                          value={activeCustomAdapter.dataPath}
+                          onChange={(e) => updateCustomAdapter({ dataPath: e.target.value })}
+                          placeholder="如 result.payload 或 Body"
+                          className="w-full rounded border border-[#e5e7eb] bg-white px-2 py-1 font-mono text-[11px] outline-none focus:border-[#0052ff]"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-0.5 block text-[10.5px] text-[#525866]">
+                          列表数组路径 (itemsPath)
+                        </label>
+                        <input
+                          value={activeCustomAdapter.itemsPath}
+                          onChange={(e) => updateCustomAdapter({ itemsPath: e.target.value })}
+                          placeholder="如 Body.SkuRecords 或 rows"
+                          className="w-full rounded border border-[#e5e7eb] bg-white px-2 py-1 font-mono text-[11px] outline-none focus:border-[#0052ff]"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-0.5 block text-[10.5px] text-[#525866]">
+                          状态码路径 (codePath)
+                        </label>
+                        <input
+                          value={activeCustomAdapter.codePath}
+                          onChange={(e) => updateCustomAdapter({ codePath: e.target.value })}
+                          placeholder="如 Header.RetCode"
+                          className="w-full rounded border border-[#e5e7eb] bg-white px-2 py-1 font-mono text-[11px] outline-none focus:border-[#0052ff]"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-0.5 block text-[10.5px] text-[#525866]">
+                          成功码集合 (逗号分隔)
+                        </label>
+                        <input
+                          value={activeCustomAdapter.successValues}
+                          onChange={(e) => updateCustomAdapter({ successValues: e.target.value })}
+                          placeholder="0,200,0000,OK"
+                          className="w-full rounded border border-[#e5e7eb] bg-white px-2 py-1 font-mono text-[11px] outline-none focus:border-[#0052ff]"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="mb-0.5 block text-[10.5px] text-[#525866]">
+                        错误提示字段路径 (messagePath，选填)
+                      </label>
+                      <input
+                        value={activeCustomAdapter.messagePath}
+                        onChange={(e) => updateCustomAdapter({ messagePath: e.target.value })}
+                        placeholder="如 Header.RetMsg 或 error.info"
+                        className="w-full rounded border border-[#e5e7eb] bg-white px-2 py-1 font-mono text-[11px] outline-none focus:border-[#0052ff]"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <label className="flex cursor-pointer items-center gap-2 rounded-md border border-[#e5e7eb] bg-white px-3 py-2">
@@ -428,7 +616,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
                   className="h-3.5 w-3.5 accent-[#0052ff]"
                 />
                 <span className="text-[11px] font-medium text-[#0f1419]">
-                  自动执行接口返回的交互规则（data.interactions）
+                  自动执行接口返回的交互规则（interactions）
                 </span>
               </label>
 
@@ -504,12 +692,12 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
                 {testing ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>正在拉取并校验 Google 协议…</span>
+                    <span>正在拉取并解析接口响应…</span>
                   </>
                 ) : (
                   <>
                     <RefreshCw className="h-3.5 w-3.5" />
-                    <span>测试拉取并校验 Google API 协议</span>
+                    <span>测试拉取并解析 API 数据</span>
                   </>
                 )}
               </button>
@@ -531,8 +719,8 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
                     )}
                     <span>
                       {parseStatus.ok
-                        ? `Google JSON Style Guide v${parseStatus.apiVersion} 校验通过`
-                        : '协议响应异常 / 业务错误'}
+                        ? `解析通过 · 识别为「${getApiProtocolMeta(parseStatus.detectedProtocol).shortLabel}」规范`
+                        : '协议响应异常 / 业务错误拦截'}
                     </span>
                   </div>
                   <p className="mt-1 leading-relaxed">{parseStatus.message}</p>
@@ -561,7 +749,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
                   }`}
                 >
                   <Database className="h-3.5 w-3.5" />
-                  <span>接口字段与响应 ({flatFields.length})</span>
+                  <span>归一化字段与响应 ({flatFields.length})</span>
                 </button>
                 <button
                   type="button"
@@ -595,7 +783,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
                       <Sparkles className="mx-auto h-6 w-6 text-[#0052ff]" />
                       <p className="mt-2 font-semibold text-[#0f1419]">尚未拉取接口数据</p>
                       <p className="mt-1 text-[11px]">
-                        点击左侧任意「内置 Google 协议场景」或填写自有接口地址并点击「测试拉取」，即可预览字段并一键绑定到页面组件。
+                        点击左侧任意「主流 API 规范示例」或填写自有业务接口地址并点击「测试拉取」，系统将自动识别协议并提取可绑定字段。
                       </p>
                     </div>
                   ) : (
@@ -604,7 +792,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
                         <table className="w-full border-collapse text-left text-[11px]">
                           <thead className="bg-[#f7f8fa] text-[#525866]">
                             <tr>
-                              <th className="border-b border-[#e5e7eb] px-3 py-2 font-semibold">字段路径</th>
+                              <th className="border-b border-[#e5e7eb] px-3 py-2 font-semibold">标准取值路径</th>
                               <th className="border-b border-[#e5e7eb] px-3 py-2 font-semibold">当前返回值</th>
                               <th className="border-b border-[#e5e7eb] px-3 py-2 text-right font-semibold">操作</th>
                             </tr>
@@ -659,13 +847,16 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
                         </table>
                       </div>
 
-                      {rawJson && (
+                      {rawPreviewPayload !== null && rawPreviewPayload !== undefined && (
                         <div>
-                          <div className="mb-1.5 font-semibold text-[#0f1419]">
-                            Google API 原始协议 JSON
+                          <div className="mb-1.5 flex items-center justify-between">
+                            <span className="font-semibold text-[#0f1419]">接口原始返回 JSON</span>
+                            <span className="rounded bg-[#eef4ff] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#003ecb]">
+                              识别协议：{getApiProtocolMeta(parseStatus.detectedProtocol).shortLabel}
+                            </span>
                           </div>
                           <pre className="max-h-64 overflow-auto rounded-lg bg-[#0f1419] p-3.5 font-mono text-[11px] leading-relaxed text-[#e5e7eb]">
-                            {JSON.stringify(rawJson, null, 2)}
+                            {JSON.stringify(rawPreviewPayload, null, 2)}
                           </pre>
                         </div>
                       )}
@@ -746,13 +937,13 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
                       <div>
                         <label className="mb-1 block text-[11px] text-[#525866]">接口返回路径</label>
                         <input
-                          list="google-api-field-paths"
+                          list="brick-api-field-paths"
                           value={newBindingSource}
                           onChange={(e) => setNewBindingSource(e.target.value)}
-                          placeholder="fields.hero.headline 或 items[0].price"
+                          placeholder="fields.hero.headline / headline / items[0].price"
                           className="w-full rounded border border-[#e5e7eb] bg-white px-2 py-1.5 font-mono text-[11px] outline-none focus:border-[#0052ff]"
                         />
-                        <datalist id="google-api-field-paths">
+                        <datalist id="brick-api-field-paths">
                           {flatFields.map((f) => (
                             <option key={f.path} value={f.path} />
                           ))}
@@ -782,7 +973,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
 
                   {draft.fieldBindings.length === 0 ? (
                     <p className="py-6 text-center text-[#6b7280]">
-                      暂无手动字段映射。你也可以直接在任意组件文案中输入 <code className="rounded bg-[#f3f4f6] px-1">{'{{hero.headline}}'}</code> 实现内联数据绑定，或由接口 <code className="rounded bg-[#f3f4f6] px-1">data.interactions</code> 自动下发。
+                      暂无手动字段映射。你也可以直接在任意组件文案中输入 <code className="rounded bg-[#f3f4f6] px-1">{'{{hero.headline}}'}</code> 实现内联数据绑定，或由接口 <code className="rounded bg-[#f3f4f6] px-1">interactions</code> 自动下发。
                     </p>
                   ) : (
                     <div className="space-y-2">
@@ -825,7 +1016,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
                   <div>
                     <div className="mb-2 flex items-center justify-between">
                       <span className="font-semibold text-[#0f1419]">
-                        接口下发交互规则（data.interactions · {remoteRules.length} 条）
+                        接口下发交互规则（interactions · {remoteRules.length} 条）
                       </span>
                       <span className="text-[11px] text-[#6b7280]">
                         {draft.allowRemoteRules ? '已启用自动执行' : '当前已暂停执行'}
@@ -834,7 +1025,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
 
                     {remoteRules.length === 0 ? (
                       <div className="rounded-lg border border-dashed border-[#cbd5e1] p-5 text-center text-[#6b7280]">
-                        当前接口未返回 <code className="rounded bg-[#f3f4f6] px-1">data.interactions</code> 规则。
+                        当前接口未返回 <code className="rounded bg-[#f3f4f6] px-1">interactions</code> 远程规则（可在下方添加页面本地联动规则）。
                       </div>
                     ) : (
                       <div className="space-y-2.5">
@@ -896,7 +1087,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
                   {/* Local Supplemental Rules */}
                   <div className="border-t border-[#e5e7eb] pt-4">
                     <div className="mb-2 font-semibold text-[#0f1419]">
-                      补充页面本地联动规则（基于接口字段控制组件颜色或显隐）
+                      补充页面本地联动规则（基于任意接口字段控制组件颜色或显隐）
                     </div>
                     <div className="grid grid-cols-2 gap-2 rounded-lg border border-[#e5e7eb] bg-[#fafbfc] p-3 sm:grid-cols-6">
                       <input
@@ -997,7 +1188,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
               <div className="text-[11px] text-[#525866]">
                 状态：
                 <strong className={draft.enabled ? 'text-[#15803d]' : 'text-[#6b7280]'}>
-                  {draft.enabled ? '已启用 Google API 动态驱动' : '未启用'}
+                  {draft.enabled ? `已启用动态 API（${activeProtocolMeta.shortLabel}）` : '未启用'}
                 </strong>
                 {draft.fieldBindings.length > 0 && ` · ${draft.fieldBindings.length} 项字段绑定`}
                 {remoteRules.length + draft.localRules.length > 0 &&
@@ -1014,7 +1205,7 @@ export const PageApiConfigModal: React.FC<PageApiConfigModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    onSave(draft, rawJson);
+                    onSave(draft, normalizedResp);
                     onClose();
                   }}
                   className="cursor-pointer rounded-md bg-[#0f1419] px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-[#0052ff]"

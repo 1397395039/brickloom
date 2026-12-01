@@ -9,21 +9,30 @@ interface ShortcutsDialogProps {
 
 const SHORTCUT_GROUPS = [
   {
-    title: '工作区视图',
+    title: '无限画布导航',
     items: [
-      { label: '显示 / 隐藏左侧导航栏', keys: ['⌘', '\\'] },
-      { label: '显示 / 隐藏右侧检查器', keys: ['⌘', '.'] },
-      { label: '聚焦积木库快速搜索', keys: ['⌘', 'K'] },
-      { label: '切换画布编辑 / 互动试玩', keys: ['⌘', 'I'] },
+      { label: '临时抓手拖动画布', keys: ['Space', '拖拽'] },
+      { label: '切换选择 / 抓手工具', keys: ['V', 'H'] },
+      { label: '平移画布（支持 X/Y 自由滑动）', keys: ['双指滚动'] },
+      { label: '以光标为中心缩放画布', keys: ['⌘', '滚轮 / 捏合'] },
+      { label: '居中适配画板视野', keys: ['⌘', '0'] },
+      { label: '缩放至 100% / 放大 / 缩小', keys: ['⌘1', '⌘+', '⌘-'] },
     ],
   },
   {
-    title: '画布与历史',
+    title: 'AI 与快捷检索',
     items: [
-      { label: '撤销上一步操作', keys: ['⌘', 'Z'] },
-      { label: '重做操作', keys: ['⇧', '⌘', 'Z'] },
+      { label: '聚焦底部 AI 指挥输入框', keys: ['⌘', 'J'] },
+      { label: '打开全局命令与积木搜索面板', keys: ['⌘', 'K'] },
+      { label: '切换画布编辑 / 互动试玩模式', keys: ['⌘', 'I'] },
+    ],
+  },
+  {
+    title: '编辑与历史',
+    items: [
+      { label: '撤销 / 重做操作', keys: ['⌘Z', '⇧⌘Z'] },
       { label: '删除当前选中区块', keys: ['⌫'] },
-      { label: '关闭弹窗或取消聚焦', keys: ['Esc'] },
+      { label: '取消选中并收起悬浮面板', keys: ['Esc'] },
     ],
   },
 ];
@@ -37,17 +46,17 @@ export const ShortcutsDialog: React.FC<ShortcutsDialogProps> = ({ open, onClose 
       }}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-[120] bg-black/28 backdrop-blur-md transition-opacity duration-150 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
-        <Dialog.Viewport className="fixed inset-0 z-[120] flex items-center justify-center p-4">
-          <Dialog.Popup className="w-full max-w-[440px] overflow-hidden rounded-2xl bg-white/95 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.22),0_0_0_0.5px_rgba(0,0,0,0.08)] backdrop-blur-2xl transition-[opacity,transform] duration-150 outline-none data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0">
-            <div className="flex items-center justify-between border-b border-black/[0.07] px-5 py-3.5">
+        <Dialog.Backdrop className="fixed inset-0 z-[140] bg-black/28 backdrop-blur-md transition-opacity duration-150 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
+        <Dialog.Viewport className="fixed inset-0 z-[140] flex items-center justify-center p-4">
+          <Dialog.Popup className="max-h-[85vh] w-full max-w-[460px] overflow-y-auto rounded-2xl bg-white/95 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.22),0_0_0_0.5px_rgba(0,0,0,0.08)] backdrop-blur-2xl transition-[opacity,transform] duration-150 outline-none data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0">
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-black/[0.07] bg-white/92 px-5 py-3.5 backdrop-blur-xl">
               <div className="flex items-center gap-2.5">
                 <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#0071e3]/10 text-[#0071e3]">
                   <Keyboard className="h-4 w-4" />
                 </span>
                 <div>
                   <Dialog.Title className="text-[13.5px] font-semibold tracking-[-0.01em] text-[#1d1d1f]">
-                    键盘快捷键
+                    无限画布快捷键
                   </Dialog.Title>
                   <Dialog.Description className="text-[11px] text-[#86868b]">
                     Windows / Linux 请将 ⌘ 替换为 Ctrl
@@ -71,14 +80,14 @@ export const ShortcutsDialog: React.FC<ShortcutsDialogProps> = ({ open, onClose 
                     {group.items.map((item) => (
                       <div
                         key={item.label}
-                        className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-[12.5px]"
+                        className="flex items-center justify-between gap-3 px-3.5 py-2 text-[12px]"
                       >
                         <span className="text-[#1d1d1f]">{item.label}</span>
-                        <div className="flex items-center gap-1">
+                        <div className="flex shrink-0 items-center gap-1">
                           {item.keys.map((k) => (
                             <kbd
                               key={k}
-                              className="inline-flex min-w-[22px] items-center justify-center rounded-md bg-white px-1.5 py-0.5 font-sans text-[11px] font-medium text-[#1d1d1f] shadow-[0_1px_0_rgba(0,0,0,0.1),0_0_0_0.5px_rgba(0,0,0,0.08)]"
+                              className="inline-flex min-w-[22px] items-center justify-center rounded-md bg-white px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[#1d1d1f] shadow-[0_1px_0_rgba(0,0,0,0.1),0_0_0_0.5px_rgba(0,0,0,0.08)]"
                             >
                               {k}
                             </kbd>

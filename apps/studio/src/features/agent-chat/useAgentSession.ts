@@ -1,0 +1,698 @@
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { createUsePuck } from '@puckeditor/core';
+import { BRICK_CATALOG_MAP } from '@brick/bricks/catalog';
+import {
+  generateSafeThemeFromSeed,
+  matchesBlockTarget,
+  pageDocumentToPuckData,
+  puckDataToPageDocument,
+  THEME_PRESETS,
+  type AgentStreamEvent,
+  type BrandThemeTokens,
+  type BrickNode,
+  type MerchantLink,
+  type PageApiConfig,
+  type PageDocument,
+  type PuckCompatibleData,
+  type ThemePresetId,
+  type UploadedAsset,
+} from '@brick/spec';
+import { extractBrandSeedColor, readFileAsOptimizedDataUrl } from '../brand/colorExtractor.js';
+import { useCanvasStore } from '../canvas/canvasStore.js';
+import { useStudioContext } from '../canvas/StudioContext.js';
+
+const usePuckAgent = createUsePuck();
+
+export interface BlockStepItem {
+  index: number;
+  type: string;
+  label: string;
+  goal: string;
+  status: 'pending' | 'running' | 'done' | 'fallback';
+}
+
+export interface ToolStepItem {
+  id: string;
+  tool: string;
+  summary: string;
+  status: 'running' | 'done' | 'error';
+}
+
+export interface ChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  scopeLabel?: string;
+  status?: 'streaming' | 'done' | 'error' | 'aborted';
+  mode?: 'build' | 'patch';
+  stageText?: string;
+  planTitle?: string;
+  blockSteps?: BlockStepItem[];
+  toolSteps?: ToolStepItem[];
+  stepsExpanded?: boolean;
+  meta?: string;
+  undoSnapshot?: { data: any; theme: BrandThemeTokens; dataSource: PageApiConfig };
+}
+
+export const QUICK_PROMPTS = [
+  {
+    label: '精品咖啡挂耳快闪专场',
+    tag: '零售',
+    text: '我是精品咖啡品牌「KŌHĪ 焙所」，想做一个双十一买一送一的移动端+PC营销页，包含限时倒计时、优惠券领取、3款爆款挂耳豆、品质卖点、买家评价、留资领试饮表单和吸底抢购栏',
+  },
+  {
+    label: '新中式茶饮开业活动页',
+    tag: '餐饮',
+    text: '新中式茶饮品牌「青露茶寮」新店开业，需要东方茶室风格的营销活动页：主打全场第二杯半价、新客立减券、4款招牌果茶展示和预约到店领伴手礼表单',
+  },
+  {
+    label: '英雄联盟主题电竞宣传页',
+    tag: '游戏',
+    text: '帮我搭建一个英雄联盟（LOL）新赛季峡谷盛典宣传页：暗黑高燃电竞质感，包含赛季倒计时、限定皮肤/通行证礼包展示、核心玩法卖点、玩家口碑、赛事预约表单与吸底抢先预约栏',
+  },
+];
+
+function stripLargeDataUrl(val: unknown): unknown {
+  if (typeof val === 'string' && val.startsWith('data:image/') && val.length > 200) {
+    return '[embedded-data-url]';
+  }
+  if (Array.isArray(val)) return val.map(stripLargeDataUrl);
+  if (val && typeof val === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      out[k] = stripLargeDataUrl(v);
+    }
+    return out;
+  }
+  return val;
+}
+
+function compactBlocksForAgent(blocks: readonly BrickNode[]): BrickNode[] {
+  return blocks.map((b) => {
+    const cleaned = stripLargeDataUrl(b.props) as Record<string, unknown>;
+    if (cleaned.apiBinding && typeof cleaned.apiBinding === 'object') {
+      const { fallbackResponse: _drop, ...restBinding } = cleaned.apiBinding as Record<string, unknown>;
+      cleaned.apiBinding = restBinding;
+    }
+    return {
+      id: b.id,
+      type: b.type,
+      props: cleaned,
+    };
+  });
+}
+
+function summarizeBlock(block: BrickNode): string {
+  const p = block.props as Record<string, any>;
+  return String(p.headline || p.title || p.priceText || block.type).slice(0, 36);
+}
+
+/**
+ * Encapsulates all Brick AI Agent orchestration logic:
+ * SSE streaming, incremental canvas patching, snapshot rollback, brand logo extraction,
+ * product asset uploads, and context-aware block targeting.
+ */
+export function useAgentSession() {
+  const {
+    brandTheme,
+    onBrandThemeChange,
+    uploadedAssets,
+    onUploadedAssetsChange,
+    merchantLinks,
+    onMerchantLinksChange,
+    customBricks,
+    onCustomBrickCreated,
+    pageDataSource,
+    onPageDataSourceChange,
+  } = useStudioContext();
+
+  const dispatch = usePuckAgent((s) => s.dispatch);
+  const appState = usePuckAgent((s) => s.appState);
+  const selectedItem = usePuckAgent((s) => s.selectedItem);
+  const viewportPreset = useCanvasStore((s) => s.viewportPreset);
+
+  const [prompt, setPrompt] = useState('');
+  const [turns, setTurns] = useState<ChatTurn[]>([
+    {
+      id: 'welcome',
+      role: 'assistant',
+      status: 'done',
+      content:
+        '我可以直接操作整张画布：一句话整页搭建、增删重排积木、批量换色、按规范定制新组件，或绑定动态 API 数据。点击画布任意区块即可自动切为局部微调。',
+    },
+  ]);
+  const [running, setRunning] = useState(false);
+  const [forceRebuild, setForceRebuild] = useState(false);
+  const [activeRibbonTurnId, setActiveRibbonTurnId] = useState<string | null>(null);
+
+  const abortRef = useRef<AbortController | null>(null);
+
+  const customLabelMap = useMemo(
+    () => new Map(customBricks.map((c) => [c.name, c.label])),
+    [customBricks],
+  );
+
+  const resolveBrickLabel = useCallback(
+    (type: string) => BRICK_CATALOG_MAP.get(type)?.meta.label ?? customLabelMap.get(type) ?? type,
+    [customLabelMap],
+  );
+
+  const selectedBlock: BrickNode | null = useMemo(() => {
+    if (!selectedItem || forceRebuild) return null;
+    const { id, ...rest } = (selectedItem.props ?? {}) as Record<string, unknown>;
+    return {
+      id: String(id || ''),
+      type: String(selectedItem.type),
+      props: rest,
+    };
+  }, [selectedItem, forceRebuild]);
+
+  const applyPuckUpdate = useCallback(
+    (nextDoc: PageDocument) => {
+      const puckData = pageDocumentToPuckData(nextDoc);
+      dispatch({ type: 'setData', data: puckData as any });
+    },
+    [dispatch],
+  );
+
+  const applyThemeToCanvas = useCallback(
+    (nextTheme: BrandThemeTokens) => {
+      const currDoc = puckDataToPageDocument(appState.data as unknown as PuckCompatibleData, {
+        theme: nextTheme,
+        assets: uploadedAssets,
+        links: merchantLinks,
+        dataSource: pageDataSource,
+      });
+      applyPuckUpdate({ ...currDoc, theme: nextTheme });
+    },
+    [appState.data, applyPuckUpdate, merchantLinks, pageDataSource, uploadedAssets],
+  );
+
+  const patchTurn = useCallback((turnId: string, updater: (prev: ChatTurn) => ChatTurn) => {
+    setTurns((prev) => prev.map((t) => (t.id === turnId ? updater(t) : t)));
+  }, []);
+
+  const handleLogoFile = useCallback(
+    async (file: File) => {
+      const dataUrl = await readFileAsOptimizedDataUrl(file, 400);
+      const extractedHex = await extractBrandSeedColor(dataUrl);
+      const nextTheme = generateSafeThemeFromSeed({
+        seedHex: extractedHex ?? brandTheme.seedHex,
+        preset: brandTheme.preset,
+        brandName: brandTheme.brandName,
+        logoUrl: dataUrl,
+      });
+      onBrandThemeChange(nextTheme);
+      applyThemeToCanvas(nextTheme);
+      const turnId = `logo-${Date.now()}`;
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: turnId,
+          role: 'assistant',
+          status: 'done',
+          content: extractedHex
+            ? `已识别 Logo 主色 \`${extractedHex}\` 并通过 OKLCH 对比度算法完成全页品牌换肤。`
+            : '已将品牌 Logo 应用到当前画布。',
+        },
+      ]);
+      setActiveRibbonTurnId(turnId);
+    },
+    [applyThemeToCanvas, brandTheme, onBrandThemeChange],
+  );
+
+  const handleProductFiles = useCallback(
+    async (files: File[]) => {
+      const list = files.slice(0, 3);
+      if (list.length === 0) return;
+      const nextAssets: UploadedAsset[] = [...uploadedAssets];
+      for (const file of list) {
+        const dataUrl = await readFileAsOptimizedDataUrl(file, 1000);
+        nextAssets.push({
+          id: `prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name,
+          kind: 'product',
+          sourceType: 'upload',
+          dataUrl,
+          description: '',
+        });
+      }
+      onUploadedAssetsChange(nextAssets.slice(0, 8));
+    },
+    [onUploadedAssetsChange, uploadedAssets],
+  );
+
+  const handleQuickAddUrl = useCallback(
+    (rawUrl: string) => {
+      const url = rawUrl.trim();
+      if (!url) return false;
+      const isImage = /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(url);
+      if (isImage) {
+        const nextAsset: UploadedAsset = {
+          id: `url-${Date.now()}`,
+          name: '外链图片',
+          kind: 'product',
+          sourceType: 'url',
+          dataUrl: url,
+          description: '外部图片链接',
+        };
+        onUploadedAssetsChange([...uploadedAssets, nextAsset].slice(0, 8));
+      } else {
+        const next: MerchantLink = {
+          id: `link-${Date.now()}`,
+          label: '自定义跳转链',
+          kind: 'buy',
+          url,
+        };
+        onMerchantLinksChange([...merchantLinks, next].slice(0, 8));
+      }
+      return true;
+    },
+    [merchantLinks, onMerchantLinksChange, onUploadedAssetsChange, uploadedAssets],
+  );
+
+  const handlePresetPick = useCallback(
+    (presetId: ThemePresetId) => {
+      const nextTheme = generateSafeThemeFromSeed({
+        seedHex: brandTheme.logoUrl ? brandTheme.seedHex : THEME_PRESETS[presetId].defaultSeed,
+        preset: presetId,
+        brandName: brandTheme.brandName,
+        logoUrl: brandTheme.logoUrl,
+      });
+      onBrandThemeChange(nextTheme);
+      applyThemeToCanvas(nextTheme);
+    },
+    [applyThemeToCanvas, brandTheme, onBrandThemeChange],
+  );
+
+  const handleStop = useCallback(() => {
+    abortRef.current?.abort();
+    setRunning(false);
+  }, []);
+
+  const handleRestoreSnapshot = useCallback(
+    (snapshot: { data: any; theme: BrandThemeTokens; dataSource: PageApiConfig }) => {
+      onBrandThemeChange(snapshot.theme);
+      onPageDataSourceChange(snapshot.dataSource, snapshot.dataSource.fallbackResponse ?? null);
+      dispatch({ type: 'setData', data: snapshot.data });
+    },
+    [dispatch, onBrandThemeChange, onPageDataSourceChange],
+  );
+
+  const runAgent = useCallback(
+    async (
+      overridePrompt?: string,
+      modeOverride?: 'auto' | 'build' | 'patch',
+      extra?: { lockedBrickTypes?: string[]; campaignGoal?: string },
+    ) => {
+      const text = (overridePrompt ?? prompt).trim();
+      if (!text || running) return;
+      const effectiveMode = modeOverride ?? (forceRebuild ? 'build' : 'auto');
+
+      setPrompt('');
+      setRunning(true);
+      useCanvasStore.getState().setAiDockView('none');
+
+      const snapshotData = structuredClone(appState.data);
+      const snapshot = {
+        data: snapshotData,
+        theme: brandTheme,
+        dataSource: structuredClone(pageDataSource),
+      };
+
+      const userMsgId = `u-${Date.now()}`;
+      const aiMsgId = `a-${Date.now() + 1}`;
+      const activeScope =
+        extra?.lockedBrickTypes && extra.lockedBrickTypes.length > 0
+          ? `工作流搭建 · 锁定 ${extra.lockedBrickTypes.length} 块`
+          : effectiveMode !== 'build' && selectedBlock
+            ? `局部微调：${resolveBrickLabel(selectedBlock.type)}`
+            : effectiveMode === 'build'
+              ? '整页搭建'
+              : undefined;
+
+      setTurns((prev) => [
+        ...prev,
+        { id: userMsgId, role: 'user', content: text, scopeLabel: activeScope },
+        {
+          id: aiMsgId,
+          role: 'assistant',
+          content: '',
+          status: 'streaming',
+          stageText: '正在连接 Brick Agent…',
+          blockSteps: [],
+          toolSteps: [],
+          stepsExpanded: true,
+          undoSnapshot: snapshot,
+        },
+      ]);
+      setActiveRibbonTurnId(aiMsgId);
+
+      let workingDoc = puckDataToPageDocument(snapshotData as unknown as PuckCompatibleData, {
+        theme: brandTheme,
+        assets: uploadedAssets,
+        links: merchantLinks,
+        dataSource: pageDataSource,
+      });
+
+      const pageOutline = workingDoc.blocks.map((b) => ({
+        id: b.id,
+        type: b.type,
+        label: resolveBrickLabel(b.type),
+        summary: summarizeBlock(b),
+      }));
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      let receivedDone = false;
+
+      const handleEvent = (ev: AgentStreamEvent) => {
+        switch (ev.type) {
+          case 'stage':
+            patchTurn(aiMsgId, (t) => ({ ...t, stageText: ev.message }));
+            break;
+
+          case 'outline_ready':
+            patchTurn(aiMsgId, (t) => ({
+              ...t,
+              mode: 'build',
+              planTitle: ev.title,
+              blockSteps: ev.blocks.map((b) => ({
+                index: b.index,
+                type: b.type,
+                label: b.label,
+                goal: b.goal,
+                status: 'pending',
+              })),
+            }));
+            break;
+
+          case 'block_progress':
+            patchTurn(aiMsgId, (t) => ({
+              ...t,
+              blockSteps: (t.blockSteps ?? []).map((step) =>
+                step.index === ev.index ? { ...step, status: ev.status } : step,
+              ),
+            }));
+            break;
+
+          case 'tool_call':
+            patchTurn(aiMsgId, (t) => {
+              const existing = t.toolSteps ?? [];
+              const idx = existing.findIndex((s) => s.id === ev.id);
+              const nextItem: ToolStepItem = {
+                id: ev.id,
+                tool: ev.tool,
+                summary: ev.summary,
+                status: ev.status,
+              };
+              const nextSteps =
+                idx >= 0
+                  ? existing.map((s, i) => (i === idx ? nextItem : s))
+                  : [...existing, nextItem];
+              return { ...t, mode: t.mode ?? 'patch', toolSteps: nextSteps };
+            });
+            break;
+
+          case 'page_reset':
+            workingDoc = { ...workingDoc, title: ev.title, description: ev.description, blocks: [] };
+            applyPuckUpdate(workingDoc);
+            break;
+
+          case 'theme_patch':
+            workingDoc = { ...workingDoc, theme: ev.theme };
+            onBrandThemeChange(ev.theme);
+            applyPuckUpdate(workingDoc);
+            break;
+
+          case 'data_source_patch':
+            workingDoc = { ...workingDoc, dataSource: ev.dataSource };
+            onPageDataSourceChange(ev.dataSource, ev.latestResponse ?? null);
+            applyPuckUpdate(workingDoc);
+            break;
+
+          case 'custom_brick_created':
+            onCustomBrickCreated(ev.spec);
+            break;
+
+          case 'block_append':
+            workingDoc = { ...workingDoc, blocks: [...workingDoc.blocks, ev.block] };
+            applyPuckUpdate(workingDoc);
+            break;
+
+          case 'canvas_patch': {
+            const act = ev.action;
+            if (act.kind === 'update_block_props') {
+              workingDoc = {
+                ...workingDoc,
+                blocks: workingDoc.blocks.map((b) =>
+                  b.id === act.blockId ? { ...b, props: { ...b.props, ...act.patch } } : b,
+                ),
+              };
+            } else if (act.kind === 'batch_update_colors') {
+              workingDoc = {
+                ...workingDoc,
+                blocks: workingDoc.blocks.map((b) => {
+                  if (!matchesBlockTarget(act.target, b.id, b.type)) return b;
+                  const colorPatch: Record<string, unknown> = {};
+                  if (act.buttonBgColor !== undefined) colorPatch.buttonBgColor = act.buttonBgColor;
+                  if (act.buttonTextColor !== undefined) colorPatch.buttonTextColor = act.buttonTextColor;
+                  if (act.numberColor !== undefined) colorPatch.numberColor = act.numberColor;
+                  return { ...b, props: { ...b.props, ...colorPatch } };
+                }),
+              };
+            } else if (act.kind === 'insert_block') {
+              const next = [...workingDoc.blocks];
+              next.splice(Math.min(act.index, next.length), 0, act.block);
+              workingDoc = { ...workingDoc, blocks: next };
+            } else if (act.kind === 'move_block') {
+              const idx = workingDoc.blocks.findIndex((b) => b.id === act.blockId);
+              if (idx >= 0) {
+                const next = [...workingDoc.blocks];
+                const [moved] = next.splice(idx, 1);
+                if (moved) next.splice(Math.min(act.toIndex, next.length), 0, moved);
+                workingDoc = { ...workingDoc, blocks: next };
+              }
+            } else if (act.kind === 'reorder_blocks') {
+              const byId = new Map(workingDoc.blocks.map((b) => [b.id, b]));
+              const ordered: BrickNode[] = [];
+              for (const id of act.blockIds) {
+                const found = byId.get(id);
+                if (found) {
+                  ordered.push(found);
+                  byId.delete(id);
+                }
+              }
+              for (const rest of byId.values()) ordered.push(rest);
+              workingDoc = { ...workingDoc, blocks: ordered };
+            } else if (act.kind === 'remove_block') {
+              workingDoc = {
+                ...workingDoc,
+                blocks: workingDoc.blocks.filter((b) => b.id !== act.blockId),
+              };
+            } else if (act.kind === 'replace_block') {
+              workingDoc = {
+                ...workingDoc,
+                blocks: workingDoc.blocks.map((b) => (b.id === act.blockId ? act.block : b)),
+              };
+            } else if (act.kind === 'update_page_meta') {
+              workingDoc = {
+                ...workingDoc,
+                title: act.title ?? workingDoc.title,
+                description: act.description ?? workingDoc.description,
+              };
+            } else if (act.kind === 'update_brand_theme') {
+              const nextTheme = generateSafeThemeFromSeed({
+                seedHex: act.seedHex ?? workingDoc.theme.seedHex,
+                preset: act.preset ?? workingDoc.theme.preset,
+                brandName: act.brandName ?? workingDoc.theme.brandName,
+                logoUrl: workingDoc.theme.logoUrl,
+                modeOverride: act.mode,
+              });
+              workingDoc = { ...workingDoc, theme: nextTheme };
+              onBrandThemeChange(nextTheme);
+            }
+            applyPuckUpdate(workingDoc);
+            break;
+          }
+
+          case 'assistant_text':
+            patchTurn(aiMsgId, (t) => ({ ...t, content: t.content + ev.delta }));
+            break;
+
+          case 'error':
+            patchTurn(aiMsgId, (t) => ({
+              ...t,
+              status: 'error',
+              stageText: undefined,
+              content: t.content ? `${t.content}\n${ev.message}` : ev.message,
+            }));
+            break;
+
+          case 'done': {
+            receivedDone = true;
+            const sec = (ev.usage.latencyMs / 1000).toFixed(1);
+            const totalTokens = ev.usage.inputTokens + ev.usage.outputTokens;
+            const metaText = `${ev.usage.model} · ${sec}s · ${totalTokens.toLocaleString()} tokens`;
+            patchTurn(aiMsgId, (t) => ({
+              ...t,
+              status: t.status === 'error' ? 'error' : 'done',
+              mode: ev.mode,
+              stageText: undefined,
+              stepsExpanded: false,
+              content:
+                t.content.trim() ||
+                (ev.mode === 'build'
+                  ? `已完成页面搭建（共 ${workingDoc.blocks.length} 个积木区块）。`
+                  : '画布已按指令完成局部更新。'),
+              meta: metaText,
+            }));
+            setForceRebuild(false);
+            break;
+          }
+        }
+      };
+
+      const processFrame = (frame: string) => {
+        const dataLines = frame
+          .split('\n')
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).trim());
+        if (dataLines.length === 0) return;
+        try {
+          const parsed = JSON.parse(dataLines.join('\n')) as AgentStreamEvent;
+          handleEvent(parsed);
+        } catch {
+          // Ignore partial non-JSON chunk
+        }
+      };
+
+      try {
+        const response = await fetch('/api/agent/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            prompt: text,
+            mode: effectiveMode,
+            activeViewport: viewportPreset,
+            brandTheme,
+            pageTitle: workingDoc.title,
+            pageDescription: workingDoc.description,
+            pageOutline,
+            currentBlocks: compactBlocksForAgent(workingDoc.blocks),
+            selectedBlock: effectiveMode === 'build' ? null : selectedBlock,
+            uploadedAssets,
+            merchantLinks,
+            dataSource: pageDataSource,
+            lockedBrickTypes: extra?.lockedBrickTypes ?? [],
+            campaignGoal: extra?.campaignGoal ?? '',
+            conversationHistory: turns
+              .filter((t) => t.content.trim().length > 0 && t.id !== 'welcome')
+              .slice(-10)
+              .map((m) => ({ role: m.role, content: m.content })),
+          }),
+        });
+
+        if (!response.ok || !response.body) {
+          throw new Error(`服务响应异常 (${response.status})`);
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true }).replaceAll('\r\n', '\n');
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() ?? '';
+          for (const frame of frames) {
+            processFrame(frame);
+          }
+        }
+
+        if (buffer.trim()) {
+          processFrame(buffer.trim());
+        }
+
+        if (!receivedDone) {
+          patchTurn(aiMsgId, (t) => ({
+            ...t,
+            status: t.status === 'error' ? 'error' : 'done',
+            stageText: undefined,
+            stepsExpanded: false,
+            content: t.content.trim() || '画布已更新完成。',
+          }));
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          patchTurn(aiMsgId, (t) => ({
+            ...t,
+            status: 'aborted',
+            stageText: undefined,
+            content: t.content.trim() || '已手动停止本次生成。',
+          }));
+        } else {
+          patchTurn(aiMsgId, (t) => ({
+            ...t,
+            status: 'error',
+            stageText: undefined,
+            content: `请求失败：${err?.message || '请检查后端 agent-server (:8787) 是否运行'}`,
+          }));
+        }
+      } finally {
+        setRunning(false);
+        abortRef.current = null;
+      }
+    },
+    [
+      appState.data,
+      applyPuckUpdate,
+      brandTheme,
+      forceRebuild,
+      merchantLinks,
+      onBrandThemeChange,
+      onCustomBrickCreated,
+      onPageDataSourceChange,
+      pageDataSource,
+      patchTurn,
+      prompt,
+      resolveBrickLabel,
+      running,
+      selectedBlock,
+      turns,
+      uploadedAssets,
+      viewportPreset,
+    ],
+  );
+
+  const activeRibbonTurn = useMemo(
+    () => (activeRibbonTurnId ? turns.find((t) => t.id === activeRibbonTurnId) ?? null : null),
+    [activeRibbonTurnId, turns],
+  );
+
+  return {
+    prompt,
+    setPrompt,
+    turns,
+    running,
+    forceRebuild,
+    setForceRebuild,
+    selectedBlock,
+    resolveBrickLabel,
+    patchTurn,
+    applyThemeToCanvas,
+    handleLogoFile,
+    handleProductFiles,
+    handleQuickAddUrl,
+    handlePresetPick,
+    handleStop,
+    handleRestoreSnapshot,
+    runAgent,
+    activeRibbonTurn,
+    dismissRibbon: () => setActiveRibbonTurnId(null),
+  };
+}

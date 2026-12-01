@@ -111,7 +111,7 @@ function sanitizeAndResolvePropsForSandbox(
     if ('$$typeof' in (value as Record<string, unknown>)) return undefined;
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (k === 'puck' || k === 'apiBinding' || typeof v === 'function') continue;
+      if (k === 'puck' || k === 'apiBinding' || k === 'styleConfig' || typeof v === 'function') continue;
       const resolved = sanitizeAndResolvePropsForSandbox(v, baseHref, assetMap, k);
       if (resolved !== undefined) {
         out[k] = resolved;

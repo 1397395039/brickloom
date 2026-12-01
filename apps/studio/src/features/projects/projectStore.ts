@@ -11,6 +11,19 @@ import { createStarterCampaignDocument, loadSavedPageDocument, savePageDocument 
 const PROJECTS_LIST_KEY = 'brick_studio_projects_v1';
 const ACTIVE_PROJECT_KEY = 'brick_studio_active_project_v1';
 
+export type ProjectViewportPreset = 'pc' | 'tablet' | 'h5';
+
+export interface ProjectArtboardPositions {
+  primary: { x: number; y: number };
+  companion: { x: number; y: number } | null;
+}
+
+export interface ProjectCanvasLayout {
+  viewportPreset: ProjectViewportPreset;
+  dualArtboard: boolean;
+  positions: ProjectArtboardPositions;
+}
+
 export interface StudioProjectRecord {
   id: string;
   name: string;
@@ -18,6 +31,47 @@ export interface StudioProjectRecord {
   createdAt: string;
   updatedAt: string;
   document: PageDocument;
+  canvasLayout?: ProjectCanvasLayout;
+}
+
+export function createDefaultCanvasLayout(): ProjectCanvasLayout {
+  return {
+    viewportPreset: 'pc',
+    dualArtboard: false,
+    positions: {
+      primary: { x: 0, y: 0 },
+      companion: null,
+    },
+  };
+}
+
+function isFinitePoint(val: unknown): val is { x: number; y: number } {
+  if (!val || typeof val !== 'object') return false;
+  const p = val as Record<string, unknown>;
+  return typeof p.x === 'number' && Number.isFinite(p.x) && typeof p.y === 'number' && Number.isFinite(p.y);
+}
+
+export function sanitizeCanvasLayout(raw: unknown): ProjectCanvasLayout | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const viewportPreset: ProjectViewportPreset =
+    obj.viewportPreset === 'pc' || obj.viewportPreset === 'tablet' || obj.viewportPreset === 'h5'
+      ? obj.viewportPreset
+      : 'pc';
+  const dualArtboard = typeof obj.dualArtboard === 'boolean' ? obj.dualArtboard : false;
+  const rawPositions =
+    obj.positions && typeof obj.positions === 'object' ? (obj.positions as Record<string, unknown>) : null;
+  const primary = isFinitePoint(rawPositions?.primary)
+    ? { x: Math.round(rawPositions.primary.x * 100) / 100, y: Math.round(rawPositions.primary.y * 100) / 100 }
+    : { x: 0, y: 0 };
+  const companion = isFinitePoint(rawPositions?.companion)
+    ? { x: Math.round(rawPositions.companion.x * 100) / 100, y: Math.round(rawPositions.companion.y * 100) / 100 }
+    : null;
+  return {
+    viewportPreset,
+    dualArtboard,
+    positions: { primary, companion },
+  };
 }
 
 export interface CampaignTemplateDef {
@@ -183,9 +237,12 @@ export function loadStudioProjects(): { projects: StudioProjectRecord[]; activeI
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        const projects = parsed.filter(
-          (p: any) => p && typeof p.id === 'string' && p.document && Array.isArray(p.document.blocks),
-        ) as StudioProjectRecord[];
+        const projects = parsed
+          .filter((p: any) => p && typeof p.id === 'string' && p.document && Array.isArray(p.document.blocks))
+          .map((p: any) => {
+            const layout = sanitizeCanvasLayout(p.canvasLayout);
+            return layout ? { ...p, canvasLayout: layout } : { ...p, canvasLayout: undefined };
+          }) as StudioProjectRecord[];
         if (projects.length > 0) {
           const savedActive = window.localStorage.getItem(ACTIVE_PROJECT_KEY);
           const activeId = projects.some((p) => p.id === savedActive) ? savedActive! : projects[0]!.id;
@@ -215,27 +272,34 @@ export function updateProjectListInMemory(
   projects: StudioProjectRecord[],
   activeId: string,
   updatedDoc?: PageDocument,
+  updatedLayout?: ProjectCanvasLayout,
 ): StudioProjectRecord[] {
-  if (!updatedDoc) return projects;
+  if (!updatedDoc && !updatedLayout) return projects;
   const now = new Date().toISOString();
-  return projects.map((p) =>
-    p.id === activeId
-      ? {
-          ...p,
-          name: updatedDoc.title || p.name,
-          updatedAt: now,
-          document: updatedDoc,
-        }
-      : p,
-  );
+  const safeLayout = updatedLayout ? sanitizeCanvasLayout(updatedLayout) : undefined;
+  return projects.map((p) => {
+    if (p.id !== activeId) return p;
+    return {
+      ...p,
+      ...(updatedDoc
+        ? {
+            name: updatedDoc.title || p.name,
+            updatedAt: now,
+            document: updatedDoc,
+          }
+        : {}),
+      ...(safeLayout ? { canvasLayout: safeLayout } : {}),
+    };
+  });
 }
 
 export function saveProjectState(
   projects: StudioProjectRecord[],
   activeId: string,
   updatedDoc?: PageDocument,
+  updatedLayout?: ProjectCanvasLayout,
 ): StudioProjectRecord[] {
-  const next = updateProjectListInMemory(projects, activeId, updatedDoc);
+  const next = updateProjectListInMemory(projects, activeId, updatedDoc, updatedLayout);
   persistProjectsRaw(next, activeId);
   if (updatedDoc) {
     savePageDocument(updatedDoc);

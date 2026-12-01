@@ -49,7 +49,7 @@
 - **OKLCH 品牌安全换肤**：上传品牌 Logo 自动提取主种子色，基于 OKLCH 色彩空间派生满足 **WCAG AA（≥ 4.5:1）** 对比度的全套 `--brick-*` 变量；内置 4 套商业预设风格（旗舰快闪风、高定画廊风、精密黑金风、东方茶室风），支持单块按钮与数字颜色独立覆写。
 - **真实源码自定义积木与安全沙箱**：`@brick/compiler` 提供多阶段自动化编译门禁（TS AST 白名单与零注入审计 → TypeScript 语义检查 → Oxlint 门禁 → 隔离进程 Schema 提取 → `esbuild` + Tailwind v4 增量打包与 SHA-256 校验），支持 SemVer 多版本回滚与独立 iframe 沙箱渲染。
 - **零内置第三方 React 组件库动态扩展**：支持在 Studio 运行期动态安装任意开源或私有 npm 组件库（如 `antd`、`antd-mobile`、`@arco-design/web-react`、`@douyinfe/semi-ui-19` 等），自动反射 `.d.ts` 生成属性面板与 `<Slot />` 嵌套插槽挂载至左侧组件栏，并同步开放源码工坊直接 `import`。
-- **Google 协议动态数据与规则引擎**：支持页面级与组件级 `apiBinding` 数据绑定（遵循 Google JSON Style Guide 与 AIP-193 错误信封），内置声明式 `onDataLoad` / `onClick` / `onSubmit` 交互规则、大促 Mock 场景、CORS 安全代理及断网兜底快照。
+- **多规范动态 API 数据与规则引擎**：支持页面级与组件级 `apiBinding` 数据绑定，内置 **`auto` 智能自动识别**及 8 种主流协议适配（**企业通用 `code/msg/data`**、**Google JSON Style Guide / AIP-193**、**原生 REST / RFC 9457**、**JSend**、**JSON:API**、**GraphQL** 与**私有异构路径自定义映射**），支持声明式 `onDataLoad` / `onClick` / `onSubmit` 交互规则、CORS 安全代理及断网兜底快照。
 - **上线前体检、多云一键发布与源码导出**：发布前自动执行 4 维度 Preflight 体检，一键发布至**本地静态托管**（秒级生成访问地址、短链 `/s/:code`、局域网手机扫码二维码并支持原子回滚）、**Cloudflare Pages**、**Vercel**、**Netlify** 或 **OSS / CDN**，也支持导出免构建单文件 HTML 或 React + Vite 源码 ZIP。
 - **双向 Brick MCP Server**：接入 Cursor / Claude Code 后，既可检索物料、校验页面，也可按规范生成组件脚手架、跑通编译审计并一键热发布至 Brick Studio。
 

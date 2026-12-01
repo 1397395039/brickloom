@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import {
   resolveBrickColors,
+  resolveBrickStyleProperties,
   themeToCssVariables,
   type BrickNode,
   type CustomBrickSpec,
@@ -101,6 +102,13 @@ function buildBlockStyleVars(p: Record<string, any>): string {
   }
   if (c.hasCustomNumberColor) {
     vars.push(`--brick-num-color:${esc(c.numberColor)}`);
+  }
+  if (p.styleConfig && typeof p.styleConfig === 'object') {
+    const { style } = resolveBrickStyleProperties(p.styleConfig);
+    for (const [k, v] of Object.entries(style)) {
+      const cssProp = k.startsWith('--') ? k : k.replace(/([A-Z])/g, '-$1').toLowerCase();
+      vars.push(`${cssProp}:${esc(String(v))}`);
+    }
   }
   return vars.length > 0 ? ` style="${vars.join(';')}"` : '';
 }
@@ -545,15 +553,74 @@ ${bodyHtml}
     setInterval(tick, 1000);
   }
   const FORBIDDEN = new Set(['__proto__', 'prototype', 'constructor']);
+  const walkPath = (root, expr) => {
+    if (!root || !expr) return undefined;
+    const parts = String(expr).replace(/\\[(\\d+)\\]/g, '.$1').split('.').filter(Boolean);
+    if (!parts.length || parts.some((k) => FORBIDDEN.has(k))) return undefined;
+    return parts.reduce((acc, k) => (acc != null && Object.prototype.hasOwnProperty.call(acc, k) ? acc[k] : undefined), root);
+  };
   const getField = (data, path) => {
     if (!data || !path) return undefined;
+    if (path === 'items') return data.items;
+    if (path === 'fields') return data.fields;
     const f = data.fields || {};
     if (Object.prototype.hasOwnProperty.call(f, path)) return f[path];
     const stripped = path.startsWith('fields.') ? path.slice(7) : path;
     if (Object.prototype.hasOwnProperty.call(f, stripped)) return f[stripped];
-    const parts = path.replace(/\\[(\\d+)\\]/g, '.$1').split('.').filter(Boolean);
-    if (parts.some((k) => FORBIDDEN.has(k))) return undefined;
-    return parts.reduce((acc, k) => (acc != null && Object.prototype.hasOwnProperty.call(acc, k) ? acc[k] : undefined), data);
+    const fromData = walkPath(data, path);
+    if (fromData !== undefined) return fromData;
+    const fromFields = walkPath(f, stripped);
+    if (fromFields !== undefined) return fromFields;
+    if (path.startsWith('data.') && path.length > 5) return getField(data, path.slice(5));
+    return undefined;
+  };
+  const toHeaderObj = (hdrs) => {
+    if (!hdrs) return {};
+    if (Array.isArray(hdrs)) {
+      const out = {};
+      hdrs.forEach((h) => { if (h && h.key && String(h.key).trim()) out[String(h.key).trim()] = String(h.value ?? ''); });
+      return out;
+    }
+    return typeof hdrs === 'object' ? hdrs : {};
+  };
+  const normalizeApiPayload = (raw, cfg) => {
+    if (!raw || typeof raw !== 'object') return null;
+    const proto = (cfg && cfg.responseProtocol) || 'auto';
+    const adapter = (cfg && cfg.customAdapter) || {};
+    const toData = (payload, itemsOverride) => {
+      if (Array.isArray(payload)) return { fields: { count: payload.length }, items: payload, interactions: [] };
+      if (!payload || typeof payload !== 'object') return { fields: payload != null ? { value: payload } : {}, items: itemsOverride || [], interactions: [] };
+      const fields = payload.fields && typeof payload.fields === 'object' && !Array.isArray(payload.fields) ? { ...payload.fields } : {};
+      Object.keys(payload).forEach((k) => { if (!FORBIDDEN.has(k) && !Array.isArray(payload[k]) && k !== 'fields' && k !== 'items' && k !== 'interactions' && !(k in fields)) fields[k] = payload[k]; });
+      const listKey = ['items', 'list', 'rows', 'records', 'results', 'products', 'coupons', 'tiers', 'reviews'].find((k) => Array.isArray(payload[k]));
+      return { ...payload, fields, items: itemsOverride || (listKey ? payload[listKey] : []), interactions: Array.isArray(payload.interactions) ? payload.interactions : [] };
+    };
+    if (proto === 'custom') {
+      if (adapter.codePath) {
+        const c = String(walkPath(raw, adapter.codePath) ?? '').trim().toLowerCase();
+        const okSet = String(adapter.successValues || '0,200,0000,ok,success,true').split(',').map((s) => s.trim().toLowerCase());
+        if (!okSet.includes(c)) return null;
+      }
+      const p = adapter.dataPath ? walkPath(raw, adapter.dataPath) : raw;
+      const it = adapter.itemsPath ? (walkPath(p, adapter.itemsPath) || walkPath(raw, adapter.itemsPath)) : undefined;
+      return p !== undefined ? toData(p, Array.isArray(it) ? it : undefined) : null;
+    }
+    if (Array.isArray(raw)) return toData(raw);
+    if (Array.isArray(raw.errors) && raw.errors.length && !raw.data) return null;
+    if (raw.error && !raw.data) return null;
+    if (typeof raw.status === 'string' && ['fail', 'error'].includes(raw.status.toLowerCase())) return null;
+    if (raw.success === false || raw.ok === false) return null;
+    const rawCode = raw.code ?? raw.errcode ?? raw.errCode ?? raw.errno ?? raw.ret;
+    if (rawCode !== undefined && raw.success !== true && ('data' in raw || 'result' in raw || 'msg' in raw || 'message' in raw)) {
+      if (!['0', '200', '201', '204', '0000', '00000', 'ok', 'success', 'true'].includes(String(rawCode).trim().toLowerCase())) return null;
+    }
+    if (Array.isArray(raw.data) && raw.data[0] && typeof raw.data[0].type === 'string' && raw.data[0].attributes) {
+      return toData(raw.meta || {}, raw.data.map((r) => ({ id: r.id, type: r.type, ...(r.attributes || {}) })));
+    }
+    if ('data' in raw && raw.data != null) return toData(raw.data);
+    if ('result' in raw && raw.result != null) return toData(raw.result);
+    if ('payload' in raw && raw.payload != null) return toData(raw.payload);
+    return toData(raw);
   };
   const interp = (s, data) => typeof s === 'string' ? s.replace(/\\{\\{\\s*([^}]+?)\\s*\\}\\}/g, (_, k) => { const v = getField(data, k); return v != null ? String(v) : _; }) : s;
   const checkCond = (c, data) => {
@@ -654,9 +721,13 @@ ${bodyHtml}
   if (apiCfg && apiCfg.enabled) {
     if (apiCfg.fallbackResponse && apiCfg.fallbackResponse.data) applyPageData(apiCfg.fallbackResponse.data);
     if (apiCfg.endpoint && /^https?:\\/\\//i.test(apiCfg.endpoint)) {
-      fetch(apiCfg.endpoint, { method: apiCfg.method || 'GET', headers: { Accept: 'application/json', ...(apiCfg.headers || {}) } })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((json) => { if (json && json.data) applyPageData(json.data); })
+      fetch(apiCfg.endpoint, {
+        method: apiCfg.method || 'GET',
+        headers: { Accept: 'application/json', ...(apiCfg.method === 'POST' ? { 'Content-Type': 'application/json' } : {}), ...toHeaderObj(apiCfg.headers) },
+        body: apiCfg.method === 'POST' && apiCfg.requestBody ? apiCfg.requestBody : undefined,
+      })
+        .then((r) => r.json().catch(() => null))
+        .then((json) => { const d = normalizeApiPayload(json, apiCfg); if (d) applyPageData(d); })
         .catch(() => {});
     }
   }
@@ -683,9 +754,13 @@ ${bodyHtml}
     };
     if (binding.fallbackResponse && binding.fallbackResponse.data) applyComp(binding.fallbackResponse.data);
     if (binding.sourceMode === 'custom' && binding.endpoint && /^https?:\\/\\//i.test(binding.endpoint)) {
-      fetch(binding.endpoint, { method: binding.method || 'GET', headers: { Accept: 'application/json', ...(binding.headers || {}) } })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((json) => { if (json && json.data) applyComp(json.data); })
+      fetch(binding.endpoint, {
+        method: binding.method || 'GET',
+        headers: { Accept: 'application/json', ...(binding.method === 'POST' ? { 'Content-Type': 'application/json' } : {}), ...toHeaderObj(binding.headers) },
+        body: binding.method === 'POST' && binding.requestBody ? binding.requestBody : undefined,
+      })
+        .then((r) => r.json().catch(() => null))
+        .then((json) => { const d = normalizeApiPayload(json, binding); if (d) applyComp(d); })
         .catch(() => {});
     }
   });

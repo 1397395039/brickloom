@@ -1,17 +1,41 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  buildExternalThemeBridgeVars,
   visibilityClassName,
   type BrickApiBinding,
+  type BrickStyleConfig,
   type CustomBrickSpec,
   type GoogleApiData,
   type VisibilityMode,
 } from '@brick/spec';
 import { resolveVisualSrc, useAssetRegistry } from '../art/ArtVisual.js';
 import { useRuntimeData } from '../runtime/RuntimeDataProvider.js';
-import { useBrandPortalContainer } from '../theme/BrandThemeProvider.js';
+import { useBrandPortalContainer, useBrandTheme } from '../theme/BrandThemeProvider.js';
 import { ensureHostReactBridge } from './hostReactBridge.js';
 
 const externalModuleCache = new Map<string, Promise<React.ComponentType<any>>>();
+
+// Inline icon / affix props must NEVER render full-width 128px Puck DropZones!
+const NON_DROPZONE_INLINE_SLOTS = new Set(['icon', 'thumb', 'avatar', 'prefix', 'suffix']);
+
+const EXT_LAYOUT_HELPER_CSS = `
+.brick-ext-pack-scope .arco-steps:not(.arco-steps-vertical) [data-puck-dropzone],
+.brick-ext-pack-scope .ant-steps-horizontal [data-puck-dropzone] {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: flex-start !important;
+  width: 100% !important;
+  gap: 16px !important;
+}
+.brick-ext-pack-scope .arco-steps:not(.arco-steps-vertical) [data-puck-dropzone] > *,
+.brick-ext-pack-scope .ant-steps-horizontal [data-puck-dropzone] > * {
+  flex: 1 1 0% !important;
+  min-width: 0 !important;
+}
+.brick-ext-pack-scope .arco-steps-item .brick-ext-pack-scope {
+  padding: 0 !important;
+}
+`;
 
 function resolveRuntimeUrl(rawUrl: string): string {
   if (!rawUrl) return '';
@@ -72,8 +96,19 @@ async function loadExternalComponentModule(esmUrl: string): Promise<React.Compon
   return loader;
 }
 
+function ensureHelperCssInjected(doc: Document | null | undefined): void {
+  if (!doc) return;
+  if (!doc.head.querySelector('[data-brick-ext-helpers="true"]')) {
+    const helperEl = doc.createElement('style');
+    helperEl.setAttribute('data-brick-ext-helpers', 'true');
+    helperEl.textContent = EXT_LAYOUT_HELPER_CSS;
+    doc.head.appendChild(helperEl);
+  }
+}
+
 function ensureStyleInjected(doc: Document | null | undefined, styleUrl: string): void {
   if (!doc || !styleUrl) return;
+  ensureHelperCssInjected(doc);
   const attrVal = styleUrl;
   const existing = doc.head.querySelector(`[data-brick-ext-style="${CSS.escape(attrVal)}"]`);
   if (existing) return;
@@ -109,8 +144,9 @@ export interface ExternalBrickHostProps {
 /**
  * Renders an external npm React component directly inside Puck's React tree:
  * - Zero per-component iframe overhead
- * - Full native Puck `<Slot />` drag-and-drop nesting for `children` and named `ReactNode` props
- * - Scoped `@layer external-pack` stylesheet injection + OKLCH `--brick-*` theme variable mapping
+ * - Native compound child synthesis for `Steps` (`Steps.Step`), `Timeline` (`Timeline.Item`), etc.
+ * - Full native Puck `<Slot />` drag-and-drop nesting for layout containers (`Card`, `Collapse`, `Flex`, etc.)
+ * - Automatic OKLCH / Brand Hex -> Arco `--primary-6` RGB triplet / Antd / Semi / Antd-Mobile CSS token bridging
  * - Declarative `brickActionUrl` / `RuntimeDataProvider` click action bridging
  */
 export const ExternalBrickHost: React.FC<ExternalBrickHostProps> = ({
@@ -123,6 +159,7 @@ export const ExternalBrickHost: React.FC<ExternalBrickHostProps> = ({
   const ext = spec.externalMeta;
   const assetMap = useAssetRegistry();
   const runtime = useRuntimeData();
+  const brandTheme = useBrandTheme();
   const portalContainer = useBrandPortalContainer();
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -137,6 +174,7 @@ export const ExternalBrickHost: React.FC<ExternalBrickHostProps> = ({
     let active = true;
     const ownerDoc = wrapRef.current?.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
     ensureHostReactBridge(ownerDoc?.defaultView ?? (typeof window !== 'undefined' ? window : null));
+    ensureHelperCssInjected(ownerDoc);
     if (styleUrl) {
       ensureStyleInjected(ownerDoc, styleUrl);
       if (typeof document !== 'undefined' && ownerDoc !== document) {
@@ -147,6 +185,11 @@ export const ExternalBrickHost: React.FC<ExternalBrickHostProps> = ({
     void loadExternalComponentModule(esmUrl)
       .then((Comp) => {
         if (active) {
+          const docNow = wrapRef.current?.ownerDocument;
+          if (docNow) {
+            ensureHelperCssInjected(docNow);
+            if (styleUrl) ensureStyleInjected(docNow, styleUrl);
+          }
           setLoadError(null);
           setLoadedComp(() => Comp);
         }
@@ -160,8 +203,21 @@ export const ExternalBrickHost: React.FC<ExternalBrickHostProps> = ({
     };
   }, [ext?.esmUrl, ext?.styleUrl]);
 
+  const styleCfg = (rawProps.styleConfig as Partial<BrickStyleConfig> | undefined) ?? undefined;
+  const accentColorOverride = styleCfg?.accentColor?.trim() ?? '';
+  const hasExplicitPadding = Boolean(
+    styleCfg &&
+      (styleCfg.paddingTop !== undefined ||
+        styleCfg.paddingRight !== undefined ||
+        styleCfg.paddingBottom !== undefined ||
+        styleCfg.paddingLeft !== undefined),
+  );
+
   const mappedStyle = useMemo(() => {
-    const vars: Record<string, string> = {};
+    const effectiveAccent = accentColorOverride || brandTheme.primaryColor;
+    const vars: Record<string, string> = {
+      ...buildExternalThemeBridgeVars(effectiveAccent),
+    };
     if (ext?.themeVarMapping) {
       for (const [cssVar, targetExpr] of Object.entries(ext.themeVarMapping)) {
         if (cssVar.startsWith('--') && typeof targetExpr === 'string') {
@@ -169,8 +225,11 @@ export const ExternalBrickHost: React.FC<ExternalBrickHostProps> = ({
         }
       }
     }
+    if (accentColorOverride) {
+      Object.assign(vars, buildExternalThemeBridgeVars(accentColorOverride));
+    }
     return vars as React.CSSProperties;
-  }, [ext]);
+  }, [accentColorOverride, brandTheme.primaryColor, ext]);
 
   if (!ext) {
     return null;
@@ -198,6 +257,22 @@ export const ExternalBrickHost: React.FC<ExternalBrickHostProps> = ({
     );
   }
 
+  // Compound Sub-Component Direct Child Synthesis (`Steps` -> `<Steps.Step />`, `Timeline` -> `<Timeline.Item />`)
+  const rawItems = Array.isArray(rawProps.items) ? (rawProps.items as Array<Record<string, any>>) : null;
+  const StaticStepComp = (LoadedComp as any)?.Step as React.ComponentType<any> | undefined;
+  const StaticTimelineItemComp = (LoadedComp as any)?.Item as React.ComponentType<any> | undefined;
+
+  const shouldSynthesizeSteps = Boolean(
+    rawItems && rawItems.length > 0 && StaticStepComp && ext.packageName !== 'antd' && /Steps$/i.test(ext.exportName),
+  );
+  const shouldSynthesizeTimeline = Boolean(
+    rawItems &&
+      rawItems.length > 0 &&
+      StaticTimelineItemComp &&
+      ext.packageName !== 'antd' &&
+      /Timeline$/i.test(ext.exportName),
+  );
+
   // Strip internal Brick meta props & resolve `art://` / `asset://` image strings
   const cleanProps: Record<string, unknown> = {};
   const slotSet = new Set(ext.slotFields);
@@ -209,9 +284,11 @@ export const ExternalBrickHost: React.FC<ExternalBrickHostProps> = ({
       k === 'buttonBgColor' ||
       k === 'buttonTextColor' ||
       k === 'numberColor' ||
+      k === 'styleConfig' ||
       k === 'apiBinding' ||
       k === 'childrenText' ||
       k === 'brickActionUrl' ||
+      ((shouldSynthesizeSteps || shouldSynthesizeTimeline) && k === 'items') ||
       slotSet.has(k)
     ) {
       continue;
@@ -223,28 +300,57 @@ export const ExternalBrickHost: React.FC<ExternalBrickHostProps> = ({
     }
   }
 
-  // Instantiate Puck `<Slot />` functions into React elements
+  // Instantiate layout Puck `<Slot />` functions (skipping inline icon/affix slots that break badges/steps!)
   for (const slotKey of ext.slotFields) {
-    if (slotKey === 'childrenSlot') continue;
+    if (slotKey === 'childrenSlot' || NON_DROPZONE_INLINE_SLOTS.has(slotKey)) continue;
     const rawSlot = rawProps[slotKey];
     if (typeof rawSlot === 'function') {
-      const SlotComp = rawSlot as React.ComponentType;
-      cleanProps[slotKey] = <SlotComp />;
+      if (mode === 'edit') {
+        const SlotComp = rawSlot as React.ComponentType<any>;
+        cleanProps[slotKey] = <SlotComp minEmptyHeight={44} />;
+      }
     } else if (React.isValidElement(rawSlot)) {
       cleanProps[slotKey] = rawSlot;
     }
   }
 
-  // Dual `children` resolution: combine optional `childrenText` + Puck `childrenSlot` dropzone
-  let resolvedChildren: React.ReactNode = undefined;
-  if (ext.hasDualChildren) {
+  let synthesizedCompoundChildren: React.ReactNode = undefined;
+  if (shouldSynthesizeSteps && rawItems && StaticStepComp) {
+    synthesizedCompoundChildren = rawItems.map((item, idx) =>
+      React.createElement(StaticStepComp, {
+        key: item.key ?? idx,
+        title: item.title ?? item.label ?? `步骤 ${idx + 1}`,
+        description: item.description ?? item.subTitle ?? undefined,
+        ...(item.status ? { status: item.status } : {}),
+        ...(typeof item.disabled === 'boolean' ? { disabled: item.disabled } : {}),
+      }),
+    );
+  } else if (shouldSynthesizeTimeline && rawItems && StaticTimelineItemComp) {
+    synthesizedCompoundChildren = rawItems.map((item, idx) =>
+      React.createElement(
+        StaticTimelineItemComp,
+        {
+          key: item.key ?? idx,
+          label: item.label ?? undefined,
+          dotColor: item.color || undefined,
+        },
+        item.children ?? item.content ?? item.title ?? `节点 ${idx + 1}`,
+      ),
+    );
+  }
+
+  // Dual `children` resolution: prefer synthesized compound children or `items`-driven components without cluttering DropZones!
+  let resolvedChildren: React.ReactNode = synthesizedCompoundChildren;
+  const isItemsDrivenComponent = Boolean(rawItems && rawItems.length > 0);
+
+  if (resolvedChildren === undefined && ext.hasDualChildren && !isItemsDrivenComponent) {
     const textPart = typeof rawProps.childrenText === 'string' && rawProps.childrenText.trim()
       ? rawProps.childrenText
       : null;
     const RawChildrenSlot = rawProps.childrenSlot;
     const slotElement =
       typeof RawChildrenSlot === 'function' ? (
-        React.createElement(RawChildrenSlot as React.ComponentType)
+        React.createElement(RawChildrenSlot as React.ComponentType<any>, { minEmptyHeight: 52 })
       ) : React.isValidElement(RawChildrenSlot) ? (
         RawChildrenSlot
       ) : null;
@@ -264,11 +370,12 @@ export const ExternalBrickHost: React.FC<ExternalBrickHostProps> = ({
     }
   }
 
-  // Bridge declarative action triggers (`onClick`, `onSubmit`, `onPress`)
+  // Bridge declarative action triggers (`onClick`, `onSubmit`, `onPress`) into separate `eventProps` object
+  const eventProps: Record<string, unknown> = {};
   const actionUrl = typeof rawProps.brickActionUrl === 'string' ? rawProps.brickActionUrl.trim() : '';
   if (ext.actionPropNames.length > 0 && mode !== 'edit') {
     const handleAction = (e?: any) => {
-      const ownerDoc = wrapRef.current?.ownerDocument ?? document;
+      const ownerDoc = (e?.currentTarget as HTMLElement | undefined)?.ownerDocument ?? document;
       const componentBinding = (rawProps.apiBinding as BrickApiBinding | undefined) ?? undefined;
       const handled = runtime?.dispatchInteraction({
         trigger: 'onClick',
@@ -289,7 +396,7 @@ export const ExternalBrickHost: React.FC<ExternalBrickHostProps> = ({
       }
     };
     for (const actProp of ext.actionPropNames) {
-      cleanProps[actProp] = handleAction;
+      eventProps[actProp] = handleAction;
     }
   }
 
@@ -298,16 +405,21 @@ export const ExternalBrickHost: React.FC<ExternalBrickHostProps> = ({
     cleanProps.getPopupContainer = () => portalContainer;
   }
 
+  const isChildSubBrick = /\./.test(ext.exportName);
+  const defaultPaddingClass = hasExplicitPadding || isChildSubBrick ? '' : 'px-5 py-4';
+
   return (
     <div
       ref={wrapRef}
-      className={`brick-ext-pack-scope ${visibilityClassName(visibility)} px-4 py-2`}
+      className={`brick-ext-pack-scope ${visibilityClassName(visibility)} ${defaultPaddingClass}`.trim()}
       style={mappedStyle}
     >
       {resolvedChildren !== undefined ? (
-        <LoadedComp {...cleanProps}>{resolvedChildren}</LoadedComp>
+        <LoadedComp {...cleanProps} {...eventProps}>
+          {resolvedChildren}
+        </LoadedComp>
       ) : (
-        <LoadedComp {...cleanProps} />
+        <LoadedComp {...cleanProps} {...eventProps} />
       )}
     </div>
   );

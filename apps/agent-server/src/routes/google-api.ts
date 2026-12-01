@@ -1,6 +1,14 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { parseGoogleApiResponse, type GoogleApiResponse } from '@brick/spec';
+import {
+  ApiResponseProtocolSchema,
+  CustomApiAdapterSchema,
+  parseApiResponse,
+  type ApiParseResult,
+  type ApiResponseProtocol,
+  type CustomApiAdapter,
+  type GoogleApiResponse,
+} from '@brick/spec';
 import { readResponseTextBounded, safeFetch, SsrfBlockedError } from '../security/safe-fetch.js';
 
 export const googleApiRoutes = new Hono();
@@ -146,7 +154,7 @@ export function buildCampaignScenario(scenario: string): GoogleApiResponse {
         'campaign.name': '48h 限时抢购专场',
         'inventory.remaining': 23,
         'hero.headline': '限时直降 ¥80 · 仅剩最后 23 套现货',
-        'hero.subheadline': '由 Google 规范接口实时下发库存、倒计时与动态促销规则，刷新即同步最新价。',
+        'hero.subheadline': '由实时业务接口下发库存、倒计时与动态促销规则，刷新即同步最新价。',
         'hero.ctaText': '立即锁单 ¥149（剩 23 套）',
         'countdown.title': '本场闪购距离涨价仅剩',
         'countdown.endTimeIso': futureEnd,
@@ -242,7 +250,7 @@ export function buildComponentGoogleScenario(brickName: string): GoogleApiRespon
           updated: nowIso,
           fields: {
             title: '实时库存 · 爆款直降橱窗（API 驱动）',
-            subtitle: '商品价格、标签与库存状态均来自组件独立 Google 协议接口',
+            subtitle: '商品价格、标签与库存状态均来自组件独立接口',
             buttonBgColor: '#059669',
             buttonTextColor: '#FFFFFF',
             numberColor: '#EA580C',
@@ -299,7 +307,7 @@ export function buildComponentGoogleScenario(brickName: string): GoogleApiRespon
           updated: nowIso,
           fields: {
             title: '实时发券中心（组件独立 API 下发）',
-            subtitle: '券面金额与核销码由 Google 协议接口实时动态派发',
+            subtitle: '券面金额与核销码由接口实时动态派发',
             buttonBgColor: '#7C3AED',
             buttonTextColor: '#FFFFFF',
             numberColor: '#DC2626',
@@ -418,8 +426,8 @@ export function buildComponentGoogleScenario(brickName: string): GoogleApiRespon
           fields: {
             headline: `${brickName} · 组件 API 实时驱动标题`,
             title: `${brickName} · 组件 API 实时标题`,
-            subheadline: '本区块内容、数值与配色已直接关联组件级 Google 规范 API，支持独立刷新与交互。',
-            subtitle: '数据来自组件独立 Google JSON Style Guide 接口',
+            subheadline: '本区块内容、数值与配色已直接关联组件级动态 API，支持多协议自适应与独立轮询。',
+            subtitle: '数据来自组件独立业务接口',
             badgeText: 'API 实时同步',
             metricValue: '98.6%',
             metricLabel: '实时好评率',
@@ -444,6 +452,294 @@ export function buildComponentGoogleScenario(brickName: string): GoogleApiRespon
               actions: [{ type: 'toast', message: `已触发「${brickName}」组件级 API 交互规则`, level: 'success' }],
             },
           ],
+        },
+      };
+  }
+}
+
+/**
+ * Multi-company / Open-Standard demo API generator so users can 1-click preview
+ * domestic enterprise (`code/msg/data`), native REST, JSend, JSON:API, GraphQL, and Custom envelopes.
+ */
+export function buildMultiProtocolMockScenario(params: {
+  format?: string;
+  scenario?: string;
+  brick?: string;
+}): { status: number; body: unknown } {
+  const format = (params.format || 'enterprise-code').toLowerCase();
+  const isError = params.scenario === 'error';
+  const futureEnd = new Date(Date.now() + 5 * 3600 * 1000).toISOString();
+
+  // If `brick` query param is set, adapt component mock data into the requested company envelope!
+  if (params.brick) {
+    const baseComp = buildComponentGoogleScenario(params.brick).data!;
+    if (format === 'enterprise-code') {
+      return {
+        status: 200,
+        body: {
+          code: 0,
+          msg: 'ok',
+          success: true,
+          traceId: `tr_${Date.now()}`,
+          data: {
+            ...baseComp.fields,
+            list: baseComp.items,
+            interactions: baseComp.interactions,
+          },
+        },
+      };
+    }
+    if (format === 'rest-plain') {
+      return {
+        status: 200,
+        body: {
+          ...baseComp.fields,
+          items: baseComp.items,
+        },
+      };
+    }
+  }
+
+  const sampleProducts = [
+    {
+      id: 'ent-sku-01',
+      name: '云南保山日晒瑰夏礼盒',
+      subtitle: '企业 BFF 实时同步库存与渠道到手价',
+      price: '¥138',
+      originalPrice: '¥218',
+      tag: '企业直供',
+      imageUrl: 'art://gift-box',
+      buyUrl: 'https://shop.example.com/sku/baoshan-01',
+    },
+    {
+      id: 'ent-sku-02',
+      name: '意式黄金拼配现烘豆 500g',
+      subtitle: '油脂丰厚焦糖尾韵，满 2 件立减',
+      price: '¥88',
+      originalPrice: '¥139',
+      tag: '爆款返场',
+      imageUrl: 'art://coffee-roast',
+      buyUrl: 'https://shop.example.com/sku/espresso-02',
+    },
+  ];
+
+  switch (format) {
+    case 'jsend':
+      if (isError) {
+        return {
+          status: 400,
+          body: {
+            status: 'fail',
+            data: { campaignId: '当前场次已结束或尚未开抢' },
+          },
+        };
+      }
+      return {
+        status: 200,
+        body: {
+          status: 'success',
+          data: {
+            headline: 'JSend 协议实时专场 · 满 ¥199 减 ¥60',
+            subheadline: '遵循 JSend { status: "success", data } 规范，支持字段与商品列表自动识别。',
+            ctaText: '立即领取 ¥60 补贴券',
+            endTimeIso: futureEnd,
+            inventory: { remaining: 34 },
+            couponCode: 'JSEND60',
+            items: sampleProducts,
+          },
+        },
+      };
+
+    case 'json-api':
+      if (isError) {
+        return {
+          status: 422,
+          body: {
+            jsonapi: { version: '1.1' },
+            errors: [
+              {
+                status: '422',
+                code: 'QUOTA_EXHAUSTED',
+                title: 'Promotion Quota Exhausted',
+                detail: '本时段限量补贴名额已领完，请等待下一整点放券',
+              },
+            ],
+          },
+        };
+      }
+      return {
+        status: 200,
+        body: {
+          jsonapi: { version: '1.1' },
+          meta: {
+            headline: 'JSON:API 国际标准规范 · 全球庄园直采季',
+            subheadline: '自动展平 data[].attributes 资源属性并合并 meta 元信息，零胶水代码直连组件。',
+            ctaText: '选购庄园直采豆',
+            priceText: '会员直采价 ¥138',
+            remaining: 29,
+          },
+          data: sampleProducts.map((p) => ({
+            type: 'products',
+            id: p.id,
+            attributes: {
+              name: p.name,
+              subtitle: p.subtitle,
+              price: p.price,
+              originalPrice: p.originalPrice,
+              tag: p.tag,
+              imageUrl: p.imageUrl,
+              buyUrl: p.buyUrl,
+            },
+          })),
+        },
+      };
+
+    case 'graphql':
+      if (isError) {
+        return {
+          status: 200,
+          body: {
+            data: null,
+            errors: [
+              {
+                message: 'Campaign node is gated for VIP members only',
+                path: ['campaign'],
+                extensions: { code: 'FORBIDDEN' },
+              },
+            ],
+          },
+        };
+      }
+      return {
+        status: 200,
+        body: {
+          data: {
+            campaign: {
+              headline: 'GraphQL 实时聚合查询 · 精品烘焙订阅季',
+              subheadline: '自动解包 data.campaign 查询节点与 Relay edges/node 连接结构。',
+              ctaText: '开启季度订阅 ¥138',
+              endTimeIso: futureEnd,
+              inventory: { remaining: 19 },
+              products: {
+                edges: sampleProducts.map((node) => ({ node })),
+              },
+            },
+          },
+        },
+      };
+
+    case 'rest-plain':
+      if (isError) {
+        return {
+          status: 409,
+          body: {
+            type: 'https://api.example.com/problems/out-of-stock',
+            title: 'Flash Sale Sold Out',
+            status: 409,
+            detail: 'RFC 9457 Problem Details：当前批次秒杀商品已抢光',
+          },
+        };
+      }
+      return {
+        status: 200,
+        body: {
+          headline: '原生 REST 直出 JSON · 周末快闪买一送一',
+          subheadline: '无需外层 data 包装，直接消费 RESTful 资源对象或顶层 JSON 数组。',
+          ctaText: '立即抢买一送一',
+          priceText: '快闪价 ¥138',
+          endTimeIso: futureEnd,
+          inventory: { remaining: 16 },
+          products: sampleProducts,
+        },
+      };
+
+    case 'custom':
+      if (isError) {
+        return {
+          status: 200,
+          body: {
+            Header: { RetCode: 'E4009', RetMsg: '网关签名已过期或活动未生效' },
+            Body: null,
+          },
+        };
+      }
+      return {
+        status: 200,
+        body: {
+          Header: { RetCode: '0000', RetMsg: '交易成功' },
+          Body: {
+            CampaignInfo: {
+              headline: '私有网关异构报文 · 自定义路径映射成功',
+              subheadline: '通过 dataPath / itemsPath / codePath 自由适配任意内部网关协议。',
+              ctaText: '立即核销专属权益',
+              remaining: 42,
+            },
+            SkuRecords: sampleProducts,
+          },
+        },
+      };
+
+    case 'enterprise-code':
+    default:
+      if (isError) {
+        return {
+          status: 200,
+          body: {
+            code: 40029,
+            msg: '活动场次库存不足，请切换其他规格（企业规范业务码拦截示例）',
+            success: false,
+            data: null,
+          },
+        };
+      }
+      return {
+        status: 200,
+        body: {
+          code: 0,
+          msg: 'ok',
+          success: true,
+          traceId: `trace_${Date.now()}`,
+          data: {
+            hero: {
+              headline: '企业微服务规范直连 · 会员内购直降 ¥80',
+              subheadline: '原生兼容国内大厂与 Spring/Go 微服务 { code: 0, msg: "ok", data: { ..., list: [] } } 返回结构。',
+              ctaText: '立即抢内购价 ¥138',
+            },
+            countdown: {
+              title: '内购专场结束倒计时',
+              endTimeIso: futureEnd,
+            },
+            inventory: {
+              remaining: 26,
+            },
+            pricing: {
+              stickyPrice: '内购价 ¥138',
+              originalPrice: '零售价 ¥218',
+            },
+            coupon: {
+              flashCode: 'CORP80',
+            },
+            list: sampleProducts,
+            total: sampleProducts.length,
+            interactions: [
+              {
+                id: 'ent-low-stock-highlight',
+                enabled: true,
+                description: '企业接口返回库存小于 50 时自动高亮全页按钮与价格色值',
+                trigger: 'onDataLoad',
+                condition: { field: 'inventory.remaining', operator: 'lt', value: 50 },
+                actions: [
+                  { type: 'setProp', target: 'HeroPromo', prop: 'headline', value: '{{hero.headline}}' },
+                  { type: 'setProp', target: 'HeroPromo', prop: 'subheadline', value: '{{hero.subheadline}}' },
+                  { type: 'setAction', target: 'HeroPromo', ctaText: '{{hero.ctaText}}', ctaUrl: '#products' },
+                  { type: 'setProp', target: 'CountdownBar', prop: 'title', value: '{{countdown.title}}' },
+                  { type: 'setProp', target: 'CountdownBar', prop: 'endTimeIso', value: '{{countdown.endTimeIso}}' },
+                  { type: 'setProp', target: 'StickyBottomCta', prop: 'priceText', value: '{{pricing.stickyPrice}}' },
+                  { type: 'setProp', target: 'StickyBottomCta', prop: 'originalPriceText', value: '{{pricing.originalPrice}}' },
+                ],
+              },
+            ],
+          },
         },
       };
   }
@@ -491,34 +787,55 @@ googleApiRoutes.get('/mock/google-campaign', (c) => {
   return c.json(buildCampaignScenario(scenario));
 });
 
-// Safe proxy for external merchant Google-protocol APIs (avoids browser CORS failures)
+/**
+ * Built-in multi-company & open-standard demo campaign API
+ * GET /api/mock/enterprise-campaign?format=enterprise-code|rest-plain|jsend|json-api|graphql|custom&scenario=default|error&brick=...
+ */
+googleApiRoutes.get('/mock/enterprise-campaign', (c) => {
+  const built = buildMultiProtocolMockScenario({
+    format: c.req.query('format'),
+    scenario: c.req.query('scenario'),
+    brick: c.req.query('brick'),
+  });
+  return c.json(built.body, built.status as any);
+});
+
+// Safe proxy for external merchant APIs across any company specification (avoids browser CORS failures)
 const proxyReqSchema = z.object({
   endpoint: z.string().url(),
   method: z.enum(['GET', 'POST']).default('GET'),
   headers: z.record(z.string()).default({}),
   body: z.string().optional(),
+  protocol: ApiResponseProtocolSchema.default('auto'),
+  customAdapter: CustomApiAdapterSchema.optional(),
 });
 
 /**
- * Fetches & validates a Google JSON Style Guide endpoint directly in-process (for built-in /api/mock/*)
- * or via SSRF-hardened server-side HTTP fetch (for external https:// endpoints), used by both proxy and Agent tools.
+ * Fetches & validates an API endpoint across any supported company specification directly in-process
+ * (for built-in `/api/mock/*`) or via SSRF-hardened server-side HTTP fetch (for external endpoints),
+ * used by proxy, preflight audit, and Agent tools.
  */
 export async function fetchAndValidateGoogleEndpoint(params: {
   endpoint: string;
   method?: 'GET' | 'POST';
   headers?: Record<string, string>;
   body?: string;
+  protocol?: ApiResponseProtocol;
+  customAdapter?: Partial<CustomApiAdapter>;
 }): Promise<{
   status: number;
   raw: unknown;
-  parsed: ReturnType<typeof parseGoogleApiResponse>;
+  parsed: ApiParseResult;
 }> {
   const endpoint = params.endpoint.trim();
+  const protocol = params.protocol ?? 'auto';
+  const customAdapter = params.customAdapter;
+
   if (endpoint.startsWith('/api/mock/google-brick')) {
     const queryStr = endpoint.includes('?') ? endpoint.slice(endpoint.indexOf('?') + 1) : '';
     const sp = new URLSearchParams(queryStr);
     const raw = buildComponentGoogleScenario(sp.get('brick') || 'HeroPromo');
-    return { status: 200, raw, parsed: parseGoogleApiResponse(raw) };
+    return { status: 200, raw, parsed: parseApiResponse(raw, { protocol, customAdapter, httpStatus: 200 }) };
   }
   if (endpoint.startsWith('/api/mock/google-campaign')) {
     const queryStr = endpoint.includes('?') ? endpoint.slice(endpoint.indexOf('?') + 1) : '';
@@ -541,10 +858,28 @@ export async function fetchAndValidateGoogleEndpoint(params: {
           ],
         },
       };
-      return { status: codeNum, raw: errRaw, parsed: parseGoogleApiResponse(errRaw) };
+      return {
+        status: codeNum,
+        raw: errRaw,
+        parsed: parseApiResponse(errRaw, { protocol, customAdapter, httpStatus: codeNum }),
+      };
     }
     const raw = buildCampaignScenario(sp.get('scenario') || 'flash-sale');
-    return { status: 200, raw, parsed: parseGoogleApiResponse(raw) };
+    return { status: 200, raw, parsed: parseApiResponse(raw, { protocol, customAdapter, httpStatus: 200 }) };
+  }
+  if (endpoint.startsWith('/api/mock/enterprise-campaign')) {
+    const queryStr = endpoint.includes('?') ? endpoint.slice(endpoint.indexOf('?') + 1) : '';
+    const sp = new URLSearchParams(queryStr);
+    const built = buildMultiProtocolMockScenario({
+      format: sp.get('format') || undefined,
+      scenario: sp.get('scenario') || undefined,
+      brick: sp.get('brick') || undefined,
+    });
+    return {
+      status: built.status,
+      raw: built.body,
+      parsed: parseApiResponse(built.body, { protocol, customAdapter, httpStatus: built.status }),
+    };
   }
 
   try {
@@ -566,7 +901,7 @@ export async function fetchAndValidateGoogleEndpoint(params: {
     } catch {
       json = null;
     }
-    if (!json) {
+    if (json === null) {
       const badGw = {
         apiVersion: '1.0',
         error: {
@@ -576,9 +911,13 @@ export async function fetchAndValidateGoogleEndpoint(params: {
           errors: [],
         },
       };
-      return { status: 502, raw: badGw, parsed: parseGoogleApiResponse(badGw) };
+      return { status: 502, raw: badGw, parsed: parseApiResponse(badGw, { protocol: 'google-json' }) };
     }
-    return { status: upstream.status, raw: json, parsed: parseGoogleApiResponse(json) };
+    return {
+      status: upstream.status,
+      raw: json,
+      parsed: parseApiResponse(json, { protocol, customAdapter, httpStatus: upstream.status }),
+    };
   } catch (err: any) {
     if (err instanceof SsrfBlockedError) {
       const blocked = {
@@ -590,7 +929,7 @@ export async function fetchAndValidateGoogleEndpoint(params: {
           errors: [],
         },
       };
-      return { status: 403, raw: blocked, parsed: parseGoogleApiResponse(blocked) };
+      return { status: 403, raw: blocked, parsed: parseApiResponse(blocked, { protocol: 'google-json' }) };
     }
     const unavailable = {
       apiVersion: '1.0',
@@ -601,11 +940,13 @@ export async function fetchAndValidateGoogleEndpoint(params: {
         errors: [],
       },
     };
-    return { status: 502, raw: unavailable, parsed: parseGoogleApiResponse(unavailable) };
+    return { status: 502, raw: unavailable, parsed: parseApiResponse(unavailable, { protocol: 'google-json' }) };
   }
 }
 
-googleApiRoutes.post('/proxy/google-api', async (c) => {
+export const fetchAndValidateApiEndpoint = fetchAndValidateGoogleEndpoint;
+
+async function handleApiProxyRequest(c: any) {
   const raw = await c.req.json().catch(() => null);
   const parsed = proxyReqSchema.safeParse(raw);
   if (!parsed.success) {
@@ -632,9 +973,15 @@ googleApiRoutes.post('/proxy/google-api', async (c) => {
     method: parsed.data.method,
     headers: parsed.data.headers,
     body: parsed.data.body,
+    protocol: parsed.data.protocol,
+    customAdapter: parsed.data.customAdapter,
   });
 
+  c.header('X-Brick-Api-Protocol', result.parsed.detectedProtocol);
   c.header('X-Brick-Google-Protocol-Valid', String(result.parsed.protocolValid));
   const status = result.status >= 200 && result.status < 600 ? (result.status as any) : 200;
   return c.json(result.raw, status);
-});
+}
+
+googleApiRoutes.post('/proxy/google-api', handleApiProxyRequest);
+googleApiRoutes.post('/proxy/api-data', handleApiProxyRequest);

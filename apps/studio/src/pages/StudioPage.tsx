@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Puck, type Plugin } from '@puckeditor/core';
-import { Sparkles } from 'lucide-react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Puck } from '@puckeditor/core';
+import { ReactFlowProvider } from '@xyflow/react';
 import { buildPuckConfig, StudioApiBridgeContext } from '@brick/bricks';
 import {
   createDefaultPageApiConfig,
@@ -18,32 +18,41 @@ import {
   type PuckCompatibleData,
   type UploadedAsset,
 } from '@brick/spec';
-import { AgentChatPanel } from '../features/agent-chat/AgentChatPanel.js';
+import { BottomAiDock } from '../features/agent-chat/BottomAiDock.js';
 import { hydrateDocumentBlobsFromIndexedDb } from '../features/canvas/assetDb.js';
-import { StudioContext, type StudioNavigatorTab } from '../features/canvas/StudioContext.js';
+import { useCanvasStore } from '../features/canvas/canvasStore.js';
+import { InfiniteCanvasWorkspace } from '../features/canvas/InfiniteCanvasWorkspace.js';
 import {
   loadCachedCustomBricks,
   saveCachedCustomBricks,
   savePageDocument,
 } from '../features/canvas/storage.js';
+import { StudioContext } from '../features/canvas/StudioContext.js';
+import { deleteProjectCamera } from '../features/canvas/workspacePrefs.js';
 import { CustomBrickWorkbench } from '../features/custom-bricks/CustomBrickWorkbench.js';
 import { PageApiConfigModal } from '../features/data-source/PageApiConfigModal.js';
 import { downloadStandaloneHtml, downloadViteProjectZip } from '../features/exporter/exporters.js';
 import { ExternalPackagesModal } from '../features/npm-pool/ExternalPackagesModal.js';
 import { ProjectsModal } from '../features/projects/ProjectsModal.js';
 import {
+  createDefaultCanvasLayout,
   createProjectRecord,
   loadStudioProjects,
   persistProjectsToStorage,
   saveProjectState,
   updateProjectListInMemory,
+  type ProjectCanvasLayout,
   type StudioProjectRecord,
 } from '../features/projects/projectStore.js';
 import { PublishModal } from '../features/publish/PublishModal.js';
+import { CanvasActionBar } from '../features/studio-shell/CanvasActionBar.js';
+import { CanvasToolRail } from '../features/studio-shell/CanvasToolRail.js';
+import { CommandPalette } from '../features/studio-shell/CommandPalette.js';
+import { FloatingInspector } from '../features/studio-shell/FloatingInspector.js';
 import { ShortcutsDialog } from '../features/studio-shell/ShortcutsDialog.js';
+import { StudioDrawerItem } from '../features/studio-shell/StudioDrawerItem.js';
 import { StudioHeader } from '../features/studio-shell/StudioHeader.js';
 import { StudioInspector } from '../features/studio-shell/StudioInspector.js';
-import { StudioDrawerItem, StudioNavigator } from '../features/studio-shell/StudioNavigator.js';
 import { STUDIO_DICTIONARY } from '../features/studio-shell/studioDictionary.js';
 
 interface StudioPageProps {
@@ -52,12 +61,13 @@ interface StudioPageProps {
 
 export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   const initialProjectBundle = useMemo(() => loadStudioProjects(), []);
-  const initialDoc = useMemo(
+  const initialProject = useMemo(
     () =>
-      initialProjectBundle.projects.find((p) => p.id === initialProjectBundle.activeId)?.document ??
-      initialProjectBundle.projects[0]!.document,
+      initialProjectBundle.projects.find((p) => p.id === initialProjectBundle.activeId) ??
+      initialProjectBundle.projects[0]!,
     [initialProjectBundle],
   );
+  const initialDoc = initialProject.document;
   const [projects, setProjects] = useState<StudioProjectRecord[]>(initialProjectBundle.projects);
   const [activeProjectId, setActiveProjectId] = useState<string>(initialProjectBundle.activeId);
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
@@ -72,7 +82,9 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   const [liveApiResponse, setLiveApiResponse] = useState<GoogleApiResponse | null>(
     () => initialDoc.dataSource?.fallbackResponse ?? null,
   );
-  const [customBricks, setCustomBricks] = useState<CustomBrickSpec[]>(() => loadCachedCustomBricks());
+  const [customBricks, setCustomBricks] = useState<CustomBrickSpec[]>(() =>
+    loadCachedCustomBricks(),
+  );
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [workbenchSessionKey, setWorkbenchSessionKey] = useState(0);
   const [externalPackagesOpen, setExternalPackagesOpen] = useState(false);
@@ -87,11 +99,16 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   const [lastSavedAt, setLastSavedAt] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [canvasPreviewMode, setCanvasPreviewMode] = useState<'edit' | 'interactive'>('edit');
-  const [activeNavigatorTab, setActiveNavigatorTab] = useState<StudioNavigatorTab>('blocks');
-  const [aiChatFocusSignal, setAiChatFocusSignal] = useState(0);
-  const [blockSearchFocusSignal, setBlockSearchFocusSignal] = useState(0);
   const [puckVersionKey, setPuckVersionKey] = useState(0);
-  const [puckDataForMount, setPuckDataForMount] = useState(() => pageDocumentToPuckData(initialDoc));
+  const [puckDataForMount, setPuckDataForMount] = useState(() =>
+    pageDocumentToPuckData(initialDoc),
+  );
+
+  useLayoutEffect(() => {
+    useCanvasStore
+      .getState()
+      .hydrateProjectCanvasState(initialProject.id, initialProject.canvasLayout);
+  }, [initialProject]);
 
   const currentDocRef = useRef(currentDoc);
   const activeProjectIdRef = useRef(activeProjectId);
@@ -114,6 +131,33 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
 
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingDocToPersistRef = useRef<PageDocument | null>(null);
+  const layoutPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingLayoutToPersistRef = useRef<{
+    projectId: string;
+    layout: ProjectCanvasLayout;
+  } | null>(null);
+
+  const flushLayoutNow = useCallback(() => {
+    if (layoutPersistTimerRef.current) {
+      clearTimeout(layoutPersistTimerRef.current);
+      layoutPersistTimerRef.current = null;
+    }
+    const pending = pendingLayoutToPersistRef.current;
+    if (!pending) return;
+    pendingLayoutToPersistRef.current = null;
+    const updatedProjects = updateProjectListInMemory(
+      projectsRef.current,
+      pending.projectId,
+      undefined,
+      pending.layout,
+    );
+    projectsRef.current = updatedProjects;
+    setProjects(updatedProjects);
+    const projRes = persistProjectsToStorage(updatedProjects, activeProjectIdRef.current);
+    if (!projRes.ok && projRes.message) {
+      setSaveError(projRes.message);
+    }
+  }, []);
 
   const flushPersistNow = useCallback((doc: PageDocument) => {
     if (persistTimerRef.current) {
@@ -156,11 +200,73 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     [flushPersistNow],
   );
 
+  // Persist document-level canvasLayout changes (`viewportPreset`, `dualArtboard`, `positions`)
+  // into `StudioProjectRecord` without polluting `PageDocument`.
+  useEffect(() => {
+    let prevSeq = useCanvasStore.getState().layoutHydrationSeq;
+    let prevSnap = {
+      viewportPreset: useCanvasStore.getState().viewportPreset,
+      dualArtboard: useCanvasStore.getState().dualArtboard,
+      artboardPositions: useCanvasStore.getState().artboardPositions,
+    };
+
+    const unsub = useCanvasStore.subscribe((state) => {
+      if (state.layoutHydrationSeq !== prevSeq) {
+        prevSeq = state.layoutHydrationSeq;
+        prevSnap = {
+          viewportPreset: state.viewportPreset,
+          dualArtboard: state.dualArtboard,
+          artboardPositions: state.artboardPositions,
+        };
+        return;
+      }
+      if (
+        state.viewportPreset === prevSnap.viewportPreset &&
+        state.dualArtboard === prevSnap.dualArtboard &&
+        state.artboardPositions === prevSnap.artboardPositions
+      ) {
+        return;
+      }
+      prevSnap = {
+        viewportPreset: state.viewportPreset,
+        dualArtboard: state.dualArtboard,
+        artboardPositions: state.artboardPositions,
+      };
+      if (!state.activeProjectId || state.activeProjectId !== activeProjectIdRef.current) return;
+      pendingLayoutToPersistRef.current = {
+        projectId: state.activeProjectId,
+        layout: {
+          viewportPreset: state.viewportPreset,
+          dualArtboard: state.dualArtboard,
+          positions: {
+            primary: { ...state.artboardPositions.primary },
+            companion: state.artboardPositions.companion
+              ? { ...state.artboardPositions.companion }
+              : null,
+          },
+        },
+      };
+      if (layoutPersistTimerRef.current) {
+        clearTimeout(layoutPersistTimerRef.current);
+      }
+      layoutPersistTimerRef.current = setTimeout(() => {
+        layoutPersistTimerRef.current = null;
+        flushLayoutNow();
+      }, 220);
+    });
+
+    return () => {
+      unsub();
+      flushLayoutNow();
+    };
+  }, [flushLayoutNow]);
+
   useEffect(() => {
     const onBeforeUnload = () => {
       if (pendingDocToPersistRef.current) {
         flushPersistNow(pendingDocToPersistRef.current);
       }
+      flushLayoutNow();
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
@@ -168,8 +274,9 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       if (pendingDocToPersistRef.current) {
         flushPersistNow(pendingDocToPersistRef.current);
       }
+      flushLayoutNow();
     };
-  }, [flushPersistNow]);
+  }, [flushLayoutNow, flushPersistNow]);
 
   const loadDocumentIntoStudio = useCallback(
     (doc: PageDocument, options?: { remountCanvas?: boolean }) => {
@@ -222,19 +329,6 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     return () => {
       active = false;
     };
-  }, []);
-
-  // Global Spotlight Block Search shortcut (⌘K / Ctrl+K)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setActiveNavigatorTab('blocks');
-        setBlockSearchFocusSignal((n) => n + 1);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   const puckConfig = useMemo(
@@ -343,7 +437,6 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       setCurrentDoc(updated);
       persistDoc(updated);
       const nextPuckData = pageDocumentToPuckData(updated);
-      // Dispatch directly into Puck so inserting a custom brick preserves Undo/Redo history!
       if (puckDispatchRef.current) {
         puckDispatchRef.current({ type: 'setData', data: nextPuckData });
       } else {
@@ -409,8 +502,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   }, [currentDoc, customBricks]);
 
   const handleAskAiForSelection = useCallback(() => {
-    setActiveNavigatorTab('ai');
-    setAiChatFocusSignal((n) => n + 1);
+    useCanvasStore.getState().requestAiFocus();
   }, []);
 
   const handleRestorePublishedDoc = useCallback(
@@ -423,13 +515,15 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
 
   const handleSwitchProject = useCallback(
     (projectId: string) => {
-      const target = projects.find((p) => p.id === projectId);
-      if (!target) return;
       if (pendingDocToPersistRef.current) {
         flushPersistNow(pendingDocToPersistRef.current);
       }
+      flushLayoutNow();
+      const target = projectsRef.current.find((p) => p.id === projectId);
+      if (!target) return;
       activeProjectIdRef.current = projectId;
       setActiveProjectId(projectId);
+      useCanvasStore.getState().hydrateProjectCanvasState(projectId, target.canvasLayout);
       saveProjectState(projectsRef.current, projectId, target.document);
       loadDocumentIntoStudio(target.document, { remountCanvas: true });
       void hydrateDocumentBlobsFromIndexedDb(target.document).then((hydrated) => {
@@ -438,24 +532,31 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         }
       });
     },
-    [flushPersistNow, loadDocumentIntoStudio, projects],
+    [flushLayoutNow, flushPersistNow, loadDocumentIntoStudio],
   );
 
   const handleCreateProjectFromTemplate = useCallback(
     (templateId: string) => {
+      if (pendingDocToPersistRef.current) {
+        flushPersistNow(pendingDocToPersistRef.current);
+      }
+      flushLayoutNow();
       const created = createProjectRecord(templateId);
-      const nextList = [created, ...projects];
+      created.canvasLayout = createDefaultCanvasLayout();
+      const nextList = [created, ...projectsRef.current];
       activeProjectIdRef.current = created.id;
       setActiveProjectId(created.id);
-      setProjects(saveProjectState(nextList, created.id, created.document));
+      useCanvasStore.getState().hydrateProjectCanvasState(created.id, created.canvasLayout);
+      setProjects(saveProjectState(nextList, created.id, created.document, created.canvasLayout));
       loadDocumentIntoStudio(created.document, { remountCanvas: true });
     },
-    [loadDocumentIntoStudio, projects],
+    [flushLayoutNow, flushPersistNow, loadDocumentIntoStudio],
   );
 
   const handleDuplicateProject = useCallback(
     (projectId: string) => {
-      const source = projects.find((p) => p.id === projectId);
+      flushLayoutNow();
+      const source = projectsRef.current.find((p) => p.id === projectId);
       if (!source) return;
       const now = new Date().toISOString();
       const copyDoc: PageDocument = structuredClone(source.document);
@@ -467,18 +568,24 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         createdAt: now,
         updatedAt: now,
         document: copyDoc,
+        ...(source.canvasLayout ? { canvasLayout: structuredClone(source.canvasLayout) } : {}),
       };
-      const nextList = [copy, ...projects];
+      const nextList = [copy, ...projectsRef.current];
       setProjects(saveProjectState(nextList, activeProjectIdRef.current));
     },
-    [projects],
+    [flushLayoutNow],
   );
 
   const handleRenameProject = useCallback(
     (projectId: string, nextName: string) => {
-      const nextList = projects.map((p) =>
+      const nextList = projectsRef.current.map((p) =>
         p.id === projectId
-          ? { ...p, name: nextName, updatedAt: new Date().toISOString(), document: { ...p.document, title: nextName } }
+          ? {
+              ...p,
+              name: nextName,
+              updatedAt: new Date().toISOString(),
+              document: { ...p.document, title: nextName },
+            }
           : p,
       );
       setProjects(saveProjectState(nextList, activeProjectIdRef.current));
@@ -487,44 +594,59 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         loadDocumentIntoStudio(updated, { remountCanvas: false });
       }
     },
-    [loadDocumentIntoStudio, projects],
+    [loadDocumentIntoStudio],
   );
 
   const handleDeleteProject = useCallback(
     (projectId: string) => {
-      if (projects.length <= 1) return;
-      const nextList = projects.filter((p) => p.id !== projectId);
+      if (projectsRef.current.length <= 1) return;
+      if (pendingLayoutToPersistRef.current?.projectId === projectId) {
+        pendingLayoutToPersistRef.current = null;
+      }
+      deleteProjectCamera(projectId);
+      const nextList = projectsRef.current.filter((p) => p.id !== projectId);
       let nextActive = activeProjectIdRef.current;
       let nextDoc: PageDocument | undefined;
       if (projectId === nextActive) {
-        nextActive = nextList[0]!.id;
-        nextDoc = nextList[0]!.document;
+        const nextProject = nextList[0]!;
+        nextActive = nextProject.id;
+        nextDoc = nextProject.document;
         activeProjectIdRef.current = nextActive;
         setActiveProjectId(nextActive);
+        useCanvasStore
+          .getState()
+          .hydrateProjectCanvasState(nextActive, nextProject.canvasLayout);
         loadDocumentIntoStudio(nextDoc, { remountCanvas: true });
       }
       setProjects(saveProjectState(nextList, nextActive, nextDoc));
     },
-    [loadDocumentIntoStudio, projects],
+    [loadDocumentIntoStudio],
   );
 
   const handleImportProjectDocument = useCallback(
     (doc: PageDocument) => {
+      if (pendingDocToPersistRef.current) {
+        flushPersistNow(pendingDocToPersistRef.current);
+      }
+      flushLayoutNow();
       const now = new Date().toISOString();
+      const defaultLayout = createDefaultCanvasLayout();
       const created: StudioProjectRecord = {
         id: `proj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
         name: doc.title || '导入活动页',
         createdAt: now,
         updatedAt: now,
         document: doc,
+        canvasLayout: defaultLayout,
       };
-      const nextList = [created, ...projects];
+      const nextList = [created, ...projectsRef.current];
       activeProjectIdRef.current = created.id;
       setActiveProjectId(created.id);
-      setProjects(saveProjectState(nextList, created.id, doc));
+      useCanvasStore.getState().hydrateProjectCanvasState(created.id, defaultLayout);
+      setProjects(saveProjectState(nextList, created.id, doc, defaultLayout));
       loadDocumentIntoStudio(doc, { remountCanvas: true });
     },
-    [loadDocumentIntoStudio, projects],
+    [flushLayoutNow, flushPersistNow, loadDocumentIntoStudio],
   );
 
   const handleResetCurrentCanvas = useCallback(() => {
@@ -541,25 +663,6 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     persistDoc(emptyDoc);
   }, [loadDocumentIntoStudio, persistDoc]);
 
-  // Unified macOS 3-pane Navigator plugin (using Puck's legacy-side-bar slot hides the redundant 68px nav rail on desktop)
-  // while keeping the mobile AI plugin accessible on compact screens.
-  const studioPlugins: Plugin[] = useMemo(
-    () => [
-      {
-        name: 'legacy-side-bar',
-        label: '导航器',
-        render: () => <StudioNavigator />,
-      },
-      {
-        name: 'brick-ai-agent',
-        label: 'AI 助手',
-        icon: <Sparkles className="h-4 w-4" />,
-        render: () => <AgentChatPanel />,
-      },
-    ],
-    [],
-  );
-
   const componentBoundCount = useMemo(() => {
     let count = 0;
     walkPageBlocks(currentDoc, (b) => {
@@ -570,6 +673,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
 
   const studioCtx = useMemo(
     () => ({
+      currentDoc,
       brandTheme,
       onBrandThemeChange: handleBrandThemeChange,
       uploadedAssets,
@@ -602,13 +706,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       registerPuckDispatch,
       blockCount: currentDoc.blocks.length,
       componentBoundCount,
-      activeNavigatorTab,
-      onActiveNavigatorTabChange: setActiveNavigatorTab,
-      aiChatFocusSignal,
       onAskAiForSelection: handleAskAiForSelection,
-      blockSearchFocusSignal,
     }),
     [
+      currentDoc,
       brandTheme,
       handleBrandThemeChange,
       uploadedAssets,
@@ -636,12 +737,8 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       projects.length,
       canvasPreviewMode,
       registerPuckDispatch,
-      currentDoc.blocks.length,
       componentBoundCount,
-      activeNavigatorTab,
-      aiChatFocusSignal,
       handleAskAiForSelection,
-      blockSearchFocusSignal,
     ],
   );
 
@@ -657,7 +754,6 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
 
   const puckOverrides = useMemo(
     () => ({
-      header: () => <StudioHeader />,
       drawerItem: ({ children, name }: { children: React.ReactNode; name: string }) => (
         <StudioDrawerItem name={name}>{children}</StudioDrawerItem>
       ),
@@ -676,6 +772,21 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
           {children}
         </StudioInspector>
       ),
+      actionBar: ({
+        label,
+        children,
+        parentAction,
+        dragHandle,
+      }: {
+        label?: string;
+        children: React.ReactNode;
+        parentAction: React.ReactNode;
+        dragHandle?: React.ReactNode;
+      }) => (
+        <CanvasActionBar label={label} parentAction={parentAction} dragHandle={dragHandle}>
+          {children}
+        </CanvasActionBar>
+      ),
     }),
     [],
   );
@@ -683,24 +794,27 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   return (
     <StudioContext.Provider value={studioCtx}>
       <StudioApiBridgeContext.Provider value={apiBridgeValue}>
-        <div className="h-screen w-screen overflow-hidden bg-[#ebebf0]">
+        <div className="h-screen w-screen overflow-hidden bg-[#e9eaef]">
           <Puck
             key={puckVersionKey}
             config={puckConfig as any}
             data={puckDataForMount as any}
-            ui={{ leftSideBarWidth: 274, rightSideBarWidth: 308 }}
+            height="100vh"
             onChange={handlePuckChange}
-            plugins={studioPlugins}
             dictionary={STUDIO_DICTIONARY}
-            viewports={[
-              { width: 375, height: 'auto', label: '手机 H5 (375px)', icon: 'Smartphone' },
-              { width: 768, height: 'auto', label: '平板 (768px)', icon: 'Tablet' },
-              { width: 1280, height: 'auto', label: '桌面 PC (1280px)', icon: 'Monitor' },
-            ]}
-            headerTitle="Brick Studio"
-            headerPath={brandTheme.brandName}
             overrides={puckOverrides}
-          />
+          >
+            <ReactFlowProvider>
+              <div className="relative h-screen w-screen overflow-hidden bg-[#e9eaef]">
+                <StudioHeader />
+                <InfiniteCanvasWorkspace />
+                <CanvasToolRail />
+                <FloatingInspector />
+                <BottomAiDock />
+                <CommandPalette />
+              </div>
+            </ReactFlowProvider>
+          </Puck>
         </div>
       </StudioApiBridgeContext.Provider>
 

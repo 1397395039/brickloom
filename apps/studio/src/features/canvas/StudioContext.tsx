@@ -5,12 +5,12 @@ import type {
   GoogleApiResponse,
   MerchantLink,
   PageApiConfig,
+  PageDocument,
   UploadedAsset,
 } from '@brick/spec';
 
-export type StudioNavigatorTab = 'blocks' | 'outline' | 'ai';
-
 export interface StudioContextValue {
+  currentDoc: PageDocument;
   brandTheme: BrandThemeTokens;
   onBrandThemeChange: (next: BrandThemeTokens) => void;
   uploadedAssets: UploadedAsset[];
@@ -41,11 +41,7 @@ export interface StudioContextValue {
   registerPuckDispatch: (dispatch: ((action: any) => void) | null) => void;
   blockCount: number;
   componentBoundCount: number;
-  activeNavigatorTab: StudioNavigatorTab;
-  onActiveNavigatorTabChange: (tab: StudioNavigatorTab) => void;
-  aiChatFocusSignal: number;
   onAskAiForSelection: () => void;
-  blockSearchFocusSignal: number;
 }
 
 export const StudioContext = createContext<StudioContextValue | null>(null);

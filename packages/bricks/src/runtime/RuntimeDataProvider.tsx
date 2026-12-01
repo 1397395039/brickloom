@@ -2,9 +2,12 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import {
   collectMatchedInteractionActions,
   createDefaultPageApiConfig,
-  parseGoogleApiResponse,
+  parseApiResponse,
   resolveBlockWithRuntimeData,
+  resolveBrickStyleProperties,
+  type ApiResponseProtocol,
   type BrickApiBinding,
+  type BrickStyleConfig,
   type GoogleApiData,
   type GoogleApiError,
   type GoogleApiResponse,
@@ -26,6 +29,7 @@ export interface RuntimeDataContextValue {
   rawResponse: GoogleApiResponse | null;
   error: GoogleApiError | { message: string } | null;
   protocolValid: boolean;
+  detectedProtocol: ApiResponseProtocol;
   lastFetchedAt: string | null;
   refetch: () => Promise<void>;
   dispatchInteraction: (params: {
@@ -45,21 +49,23 @@ export function useRuntimeData(): RuntimeDataContextValue | null {
   return useContext(RuntimeDataContext);
 }
 
-async function parseCheckedJsonResponse(res: Response): Promise<unknown> {
-  const json = await res.json().catch(() => null);
-  if (!res.ok) {
-    if (json && typeof json === 'object' && ('error' in json || 'apiVersion' in json)) {
-      return json;
-    }
-    throw new Error(`接口返回 HTTP ${res.status}`);
-  }
-  if (json === null) {
-    throw new Error(`接口返回了非 JSON 内容 (HTTP ${res.status})`);
-  }
-  return json;
+interface CheckedFetchPayload {
+  httpStatus: number;
+  json: unknown;
 }
 
-async function fetchGoogleApiPayload(config: PageApiConfig): Promise<unknown> {
+async function parseCheckedJsonResponse(res: Response): Promise<CheckedFetchPayload> {
+  const json = await res.json().catch(() => null);
+  if (json === null) {
+    if (!res.ok) {
+      throw new Error(`接口返回 HTTP ${res.status}`);
+    }
+    throw new Error(`接口返回了非 JSON 内容 (HTTP ${res.status})`);
+  }
+  return { httpStatus: res.status, json };
+}
+
+async function fetchApiPayload(config: PageApiConfig): Promise<CheckedFetchPayload> {
   const endpoint = config.endpoint.trim();
   const customHeaders: Record<string, string> = {};
   for (const h of config.headers ?? []) {
@@ -103,6 +109,8 @@ async function fetchGoogleApiPayload(config: PageApiConfig): Promise<unknown> {
         method: config.method || 'GET',
         headers: customHeaders,
         body: config.method === 'POST' ? config.requestBody : undefined,
+        protocol: config.responseProtocol ?? 'auto',
+        customAdapter: config.customAdapter,
       }),
     });
     return await parseCheckedJsonResponse(proxyRes);
@@ -117,7 +125,8 @@ interface RuntimeDataProviderProps {
 }
 
 /**
- * Page-level runtime engine that fetches Google JSON Style Guide API responses,
+ * Page-level runtime engine that fetches multi-protocol API responses
+ * (auto-detecting Google JSON, enterprise code/msg/data, REST, JSend, JSON:API, GraphQL, or custom adapters),
  * applies dynamic field bindings & `onDataLoad` rules to every brick,
  * and dispatches declarative `onClick` / `onSubmit` interaction rules.
  */
@@ -135,6 +144,7 @@ export const RuntimeDataProvider: React.FC<RuntimeDataProviderProps> = ({
     data: GoogleApiData | null;
     error: GoogleApiError | { message: string } | null;
     protocolValid: boolean;
+    detectedProtocol: ApiResponseProtocol;
     lastFetchedAt: string | null;
   }>({
     endpointKey: '',
@@ -143,11 +153,13 @@ export const RuntimeDataProvider: React.FC<RuntimeDataProviderProps> = ({
     data: null,
     error: null,
     protocolValid: true,
+    detectedProtocol: config.responseProtocol ?? 'auto',
     lastFetchedAt: null,
   });
   const [toasts, setToasts] = useState<RuntimeToastItem[]>([]);
   const mountedRef = useRef(true);
-  const endpointKey = `${config.method}:${config.endpoint}:${config.requestBody}`;
+  const customAdapterSig = config.customAdapter ? JSON.stringify(config.customAdapter) : '';
+  const endpointKey = `${config.method}:${config.endpoint}:${config.requestBody}:${config.responseProtocol ?? 'auto'}:${customAdapterSig}`;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -171,27 +183,37 @@ export const RuntimeDataProvider: React.FC<RuntimeDataProviderProps> = ({
 
     setFetchState((prev) => ({ ...prev, endpointKey, status: 'loading', error: null }));
     try {
-      const json = await fetchGoogleApiPayload(config);
+      const { httpStatus, json } = await fetchApiPayload(config);
       if (!mountedRef.current) return;
-      const parsed = parseGoogleApiResponse(json);
+      const parsed = parseApiResponse(json, {
+        protocol: config.responseProtocol ?? 'auto',
+        customAdapter: config.customAdapter,
+        httpStatus,
+      });
       if (parsed.ok && parsed.data) {
         setFetchState({
           endpointKey,
           status: 'ready',
-          rawResponse: json as GoogleApiResponse,
+          rawResponse: parsed.normalizedResponse ?? {
+            apiVersion: parsed.apiVersion,
+            context: parsed.detectedProtocol,
+            data: parsed.data,
+          },
           data: parsed.data,
           error: null,
           protocolValid: parsed.protocolValid,
+          detectedProtocol: parsed.detectedProtocol,
           lastFetchedAt: new Date().toISOString(),
         });
       } else {
-        const apiErr = parsed.error ?? { message: parsed.issues.join('；') || '接口返回不符合 Google API 协议' };
+        const apiErr = parsed.error ?? { message: parsed.issues.join('；') || '接口返回解析失败' };
         setFetchState((prev) => ({
           ...prev,
           endpointKey,
           status: 'error',
           error: apiErr,
           protocolValid: parsed.protocolValid,
+          detectedProtocol: parsed.detectedProtocol,
         }));
       }
     } catch (err: any) {
@@ -252,6 +274,9 @@ export const RuntimeDataProvider: React.FC<RuntimeDataProviderProps> = ({
             : 'idle';
   const error = !config.enabled ? null : isSameFetchKey ? fetchState.error : null;
   const protocolValid = isSameFetchKey ? fetchState.protocolValid : true;
+  const detectedProtocol = isSameFetchKey
+    ? fetchState.detectedProtocol
+    : (config.responseProtocol ?? 'auto');
   const lastFetchedAt = isSameFetchKey ? fetchState.lastFetchedAt : null;
 
   const executeAction = useCallback(
@@ -342,11 +367,24 @@ export const RuntimeDataProvider: React.FC<RuntimeDataProviderProps> = ({
       rawResponse,
       error,
       protocolValid,
+      detectedProtocol,
       lastFetchedAt,
       refetch,
       dispatchInteraction,
     }),
-    [config, editMode, status, data, rawResponse, error, protocolValid, lastFetchedAt, refetch, dispatchInteraction],
+    [
+      config,
+      detectedProtocol,
+      dispatchInteraction,
+      editMode,
+      error,
+      lastFetchedAt,
+      protocolValid,
+      rawResponse,
+      refetch,
+      status,
+      data,
+    ],
   );
 
   return (
@@ -400,8 +438,8 @@ interface RuntimeBrickWrapperProps {
 
 /**
  * Wraps any built-in or custom brick so it transparently receives:
- * - Page-level Google API field bindings, `{{...}}` template substitution, and `onDataLoad` rules
- * - Component-level `apiBinding` (associated to either the shared Page API or THIS component's dedicated Google API)
+ * - Page-level API field bindings, `{{...}}` template substitution, and `onDataLoad` rules
+ * - Component-level `apiBinding` (associated to either the shared Page API or THIS component's dedicated multi-protocol API)
  * - Delegated `onClick` rule execution (page-level + component-level)
  */
 export const RuntimeBrickWrapper: React.FC<RuntimeBrickWrapperProps> = ({
@@ -423,13 +461,20 @@ export const RuntimeBrickWrapper: React.FC<RuntimeBrickWrapperProps> = ({
       : '';
   const customMethod = componentBinding?.method ?? 'GET';
   const customRefresh = componentBinding?.refreshIntervalSec ?? 0;
+  const customProtocol = componentBinding?.responseProtocol ?? 'auto';
+  const customAdapter = componentBinding?.customAdapter;
+  const customHeaders = componentBinding?.headers;
+  const customBody = componentBinding?.requestBody ?? '';
 
   const [compFetchState, setCompFetchState] = useState<{
     key: string;
     data: GoogleApiData | null;
   }>({ key: '', data: null });
 
-  const compKey = customEndpoint ? `${customMethod}:${customEndpoint}` : '';
+  const adapterKey = customAdapter ? JSON.stringify(customAdapter) : '';
+  const compKey = customEndpoint
+    ? `${customMethod}:${customEndpoint}:${customProtocol}:${adapterKey}:${customBody}`
+    : '';
 
   useEffect(() => {
     if (!customEndpoint) return undefined;
@@ -437,14 +482,22 @@ export const RuntimeBrickWrapper: React.FC<RuntimeBrickWrapperProps> = ({
 
     const runFetch = async () => {
       try {
-        const json = await fetchGoogleApiPayload({
+        const { httpStatus, json } = await fetchApiPayload({
           ...createDefaultPageApiConfig(),
           enabled: true,
           endpoint: customEndpoint,
           method: customMethod,
+          headers: customHeaders ?? [],
+          requestBody: customBody,
+          responseProtocol: customProtocol,
+          customAdapter,
         });
         if (!active) return;
-        const parsed = parseGoogleApiResponse(json);
+        const parsed = parseApiResponse(json, {
+          protocol: customProtocol,
+          customAdapter,
+          httpStatus,
+        });
         if (parsed.ok && parsed.data) {
           setCompFetchState({ key: compKey, data: parsed.data });
         }
@@ -469,7 +522,16 @@ export const RuntimeBrickWrapper: React.FC<RuntimeBrickWrapperProps> = ({
       window.clearTimeout(kick);
       if (intervalId !== undefined) window.clearInterval(intervalId);
     };
-  }, [compKey, customEndpoint, customMethod, customRefresh]);
+  }, [
+    compKey,
+    customAdapter,
+    customBody,
+    customEndpoint,
+    customHeaders,
+    customMethod,
+    customProtocol,
+    customRefresh,
+  ]);
 
   const componentData = useMemo(() => {
     if (!componentBinding?.enabled) return null;
@@ -551,6 +613,11 @@ export const RuntimeBrickWrapper: React.FC<RuntimeBrickWrapperProps> = ({
     [blockId, blockType, componentBinding, componentData, runtime, runtimeConfig, runtimeData],
   );
 
+  const blockStyle = useMemo(() => {
+    const rawStyle = (resolved.props.styleConfig ?? props.styleConfig) as Partial<BrickStyleConfig> | undefined;
+    return resolveBrickStyleProperties(rawStyle);
+  }, [props.styleConfig, resolved.props.styleConfig]);
+
   if (resolved.hidden) {
     if (isEditMode) {
       return (
@@ -578,6 +645,8 @@ export const RuntimeBrickWrapper: React.FC<RuntimeBrickWrapperProps> = ({
       data-brick-id={blockId}
       data-brick-type={blockType}
       data-api-bound={componentBinding?.enabled ? componentBinding.sourceMode : undefined}
+      data-brick-custom-bg={blockStyle.hasCustomBackground ? 'true' : undefined}
+      style={blockStyle.style as React.CSSProperties}
     >
       {children(resolved.props, componentData)}
     </div>

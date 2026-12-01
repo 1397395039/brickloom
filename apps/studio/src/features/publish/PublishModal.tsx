@@ -41,7 +41,7 @@ interface PublishModalProps {
 const CATEGORY_LABELS: Record<PreflightCategory, string> = {
   schema: '结构契约与自定义组件',
   assets: '视觉素材与外链可达性',
-  api: 'Google API 协议连通性',
+  api: '动态 API 协议连通性',
   'h5-wcag': 'H5 适配与 WCAG 对比度',
 };
 
@@ -316,7 +316,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                 一键发布上线（上线前体检与独立托管）
               </h2>
               <p className="text-[11px] text-[#6e6e73]">
-                自动体检 Schema、素材外链、Google API 协议与 H5/WCAG 对比度，秒级生成独立站点、短链与扫码二维码
+                自动体检 Schema、素材外链、动态 API 协议与 H5/WCAG 对比度，秒级生成独立站点、短链与扫码二维码
               </p>
             </div>
           </div>
@@ -661,7 +661,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                   <div className="rounded-xl border border-dashed border-[#d1d5db] bg-white p-6 text-center text-xs text-[#6b7280]">
                     <Globe className="mx-auto h-7 w-7 text-[#9ca3af]" />
                     <p className="mt-2.5 leading-relaxed">
-                      点击上方「一键构建并发布上线」，系统将打包当前页面主题、图片素材、自定义沙箱组件与 Google API 运行时，生成独立可访问站点与扫码二维码。
+                      点击上方「一键构建并发布上线」，系统将打包当前页面主题、图片素材、自定义沙箱组件与多协议动态 API 运行时，生成独立可访问站点与扫码二维码。
                     </p>
                   </div>
                 )}

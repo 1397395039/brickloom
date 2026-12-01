@@ -4,6 +4,7 @@ import {
   baseBrickPropsSchema,
   BrickApiBindingSchema,
   brickSchemaToPuckFields,
+  buildExternalThemeBridgeVars,
   collectMatchedInteractionActions,
   contrastRatio,
   createDefaultPageApiConfig,
@@ -13,12 +14,16 @@ import {
   evaluateCustomBrickCompliance,
   generateCompliantBrickSourcePreview,
   generateSafeThemeFromSeed,
+  getValueByPath,
   pageDocumentToPuckData,
+  parseApiResponse,
   parseGoogleApiResponse,
+  parseSafeInlineCss,
   puckDataToPageDocument,
   reconcileBrickVersions,
   resolveBlockWithRuntimeData,
   resolveBrickColors,
+  resolveBrickStyleProperties,
   sanitizeAndValidateBlock,
   themeToCssVariables,
   themeToShadcnVariables,
@@ -558,5 +563,198 @@ describe('@brick/spec per-component colors & Google API runtime engine', () => {
     expect(({} as any).polluted).toBeUndefined();
     expect(({} as any).hacked).toBeUndefined();
     expect(res.props.headline).toBe('safe');
+  });
+
+  it('auto-detects and normalizes enterprise code/msg/data, RuoYi rows, WeChat errcode, REST, JSend, JSON:API, GraphQL, and Custom adapters', () => {
+    // 1. Domestic enterprise `{ code: 0, msg: "ok", data: { ..., list: [...] } }`
+    const ent = parseApiResponse({
+      code: 0,
+      msg: 'ok',
+      data: {
+        hero: { headline: '会员内购 5 折起' },
+        stock: 28,
+        list: [{ id: 'sku-1', name: '精品豆', price: '¥128' }],
+      },
+    });
+    expect(ent.ok).toBe(true);
+    expect(ent.detectedProtocol).toBe('enterprise-code');
+    expect(getValueByPath(ent.data, 'hero.headline')).toBe('会员内购 5 折起');
+    expect(getValueByPath(ent.data, 'fields.hero.headline')).toBe('会员内购 5 折起');
+    expect(getValueByPath(ent.data, 'data.hero.headline')).toBe('会员内购 5 折起');
+    expect(ent.data?.items).toHaveLength(1);
+    expect(getValueByPath(ent.data, 'items[0].price')).toBe('¥128');
+
+    // 2. RuoYi / Spring flat pagination `{ code: 200, msg: "查询成功", rows: [...], total: 42 }`
+    const ruoyi = parseApiResponse({
+      code: 200,
+      msg: '查询成功',
+      rows: [{ id: 1, title: '满减券' }],
+      total: 42,
+    });
+    expect(ruoyi.ok).toBe(true);
+    expect(ruoyi.detectedProtocol).toBe('enterprise-code');
+    expect(ruoyi.data?.items).toHaveLength(1);
+    expect(getValueByPath(ruoyi.data, 'total')).toBe(42);
+
+    // 3. Enterprise / WeChat error envelopes
+    const wxErr = parseApiResponse({ errcode: 40013, errmsg: 'invalid appid' });
+    expect(wxErr.ok).toBe(false);
+    expect(wxErr.detectedProtocol).toBe('enterprise-code');
+    expect(wxErr.error?.code).toBe(40013);
+    expect(wxErr.error?.message).toBe('invalid appid');
+
+    // 4. Plain REST object with promo `code` string must NOT be misclassified as enterprise error
+    const restCoupon = parseApiResponse({ code: 'SUMMER88', title: '夏日神券', discount: '¥88' });
+    expect(restCoupon.ok).toBe(true);
+    expect(restCoupon.detectedProtocol).toBe('rest-plain');
+    expect(getValueByPath(restCoupon.data, 'code')).toBe('SUMMER88');
+
+    // 5. Top-level REST array & RFC 9457 Problem Details
+    const restArr = parseApiResponse([
+      { id: 'a1', name: 'Item A' },
+      { id: 'a2', name: 'Item B' },
+    ]);
+    expect(restArr.ok).toBe(true);
+    expect(restArr.detectedProtocol).toBe('rest-plain');
+    expect(restArr.data?.items).toHaveLength(2);
+
+    const rfcErr = parseApiResponse({
+      type: 'https://example.com/problems/sold-out',
+      title: 'Sold Out',
+      status: 409,
+      detail: '库存已售罄',
+    });
+    expect(rfcErr.ok).toBe(false);
+    expect(rfcErr.error?.code).toBe(409);
+    expect(rfcErr.error?.message).toBe('库存已售罄');
+
+    // 6. JSend (`success` & `fail`)
+    const jsendOk = parseApiResponse({ status: 'success', data: { headline: 'JSend Promo' } });
+    expect(jsendOk.ok).toBe(true);
+    expect(jsendOk.detectedProtocol).toBe('jsend');
+    expect(getValueByPath(jsendOk.data, 'headline')).toBe('JSend Promo');
+
+    const jsendFail = parseApiResponse({ status: 'fail', data: { phone: '手机号格式错误' } });
+    expect(jsendFail.ok).toBe(false);
+    expect(jsendFail.detectedProtocol).toBe('jsend');
+
+    // 7. JSON:API (`data[].attributes` + `included` + `meta`)
+    const jsonApi = parseApiResponse({
+      jsonapi: { version: '1.1' },
+      meta: { headline: 'JSON:API 专场' },
+      included: [{ type: 'brands', id: 'b1', attributes: { brandName: 'KŌHĪ' } }],
+      data: [
+        {
+          type: 'products',
+          id: 'p1',
+          attributes: { name: '瑰夏冷萃', price: '¥119' },
+          relationships: { brand: { data: { type: 'brands', id: 'b1' } } },
+        },
+      ],
+    });
+    expect(jsonApi.ok).toBe(true);
+    expect(jsonApi.detectedProtocol).toBe('json-api');
+    expect(getValueByPath(jsonApi.data, 'headline')).toBe('JSON:API 专场');
+    expect(getValueByPath(jsonApi.data, 'items[0].name')).toBe('瑰夏冷萃');
+    expect(getValueByPath(jsonApi.data, 'items[0].brand.brandName')).toBe('KŌHĪ');
+
+    // 8. GraphQL (`data.campaign` + Relay `edges.node`)
+    const gql = parseApiResponse({
+      data: {
+        campaign: {
+          headline: 'GraphQL 闪购',
+          products: { edges: [{ node: { name: '挂耳礼盒', price: '¥148' } }] },
+        },
+      },
+    });
+    expect(gql.ok).toBe(true);
+    expect(gql.detectedProtocol).toBe('graphql');
+    expect(getValueByPath(gql.data, 'headline')).toBe('GraphQL 闪购');
+    expect(getValueByPath(gql.data, 'items[0].name')).toBe('挂耳礼盒');
+
+    // 9. Custom Path Adapter (`Header.RetCode === "0000"`, `Body.CampaignInfo`, `Body.SkuRecords`)
+    const customOk = parseApiResponse(
+      {
+        Header: { RetCode: '0000', RetMsg: '交易成功' },
+        Body: {
+          CampaignInfo: { headline: '私有网关活动' },
+          SkuRecords: [{ name: '定制礼盒', price: '¥299' }],
+        },
+      },
+      {
+        protocol: 'custom',
+        customAdapter: {
+          dataPath: 'Body.CampaignInfo',
+          itemsPath: 'Body.SkuRecords',
+          codePath: 'Header.RetCode',
+          successValues: '0000',
+          messagePath: 'Header.RetMsg',
+        },
+      },
+    );
+    expect(customOk.ok).toBe(true);
+    expect(customOk.detectedProtocol).toBe('custom');
+    expect(getValueByPath(customOk.data, 'headline')).toBe('私有网关活动');
+    expect(customOk.data?.items).toHaveLength(1);
+    expect(getValueByPath(customOk.data, 'items[0].price')).toBe('¥299');
+
+    const customErr = parseApiResponse(
+      {
+        Header: { RetCode: 'E501', RetMsg: '签名已过期' },
+        Body: null,
+      },
+      {
+        protocol: 'custom',
+        customAdapter: {
+          dataPath: 'Body.CampaignInfo',
+          codePath: 'Header.RetCode',
+          successValues: '0000',
+          messagePath: 'Header.RetMsg',
+        },
+      },
+    );
+    expect(customErr.ok).toBe(false);
+    expect(customErr.error?.message).toBe('签名已过期');
+  });
+
+  it('resolves high-freedom BrickStyleConfig, bridges Arco/Antd/Semi theme tokens, and sanitizes customCss', () => {
+    const resolved = resolveBrickStyleProperties({
+      maxWidth: 'lg',
+      blockAlign: 'center',
+      paddingTop: 24,
+      paddingBottom: 24,
+      paddingLeft: 20,
+      paddingRight: 20,
+      marginTop: 12,
+      bgGradient: 'linear-gradient(135deg, #EFF6FF 0%, #F5F3FF 100%)',
+      accentColor: '#E11D48',
+      borderRadius: 18,
+      borderWidth: 1,
+      borderStyle: 'solid',
+      borderColor: '#CBD5E1',
+      shadow: 'md',
+      opacity: 95,
+      customCss: 'backdrop-filter: blur(10px); --arco-steps-icon: 28px; background: url(javascript:alert(1));',
+    });
+
+    expect(resolved.hasCustomBackground).toBe(true);
+    expect(resolved.style.maxWidth).toBe('896px');
+    expect(resolved.style.marginLeft).toBe('auto');
+    expect(resolved.style.paddingTop).toBe('24px');
+    expect(resolved.style.borderRadius).toBe('18px');
+    expect(resolved.style['--primary-6']).toBe('225, 29, 72');
+    expect(resolved.style.backdropFilter).toBe('blur(10px)');
+    expect(resolved.style['--arco-steps-icon']).toBe('28px');
+    // Malicious `url(javascript:...)` declaration is stripped
+    expect(resolved.style.background).toBeUndefined();
+
+    const bridge = buildExternalThemeBridgeVars('#0071E3');
+    expect(bridge['--primary-6']).toBe('0, 113, 227');
+    expect(bridge['--ant-color-primary']).toBe('#0071E3');
+
+    const safeCss = parseSafeInlineCss('gap: 16px; behavior: url(xss.htc); letter-spacing: 0.04em;');
+    expect(safeCss.gap).toBe('16px');
+    expect(safeCss.letterSpacing).toBe('0.04em');
+    expect(safeCss.behavior).toBeUndefined();
   });
 });

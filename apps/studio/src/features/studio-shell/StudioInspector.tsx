@@ -16,23 +16,53 @@ import {
 import {
   createDefaultBrickApiBinding,
   generateSafeThemeFromSeed,
+  hasActiveStyleConfig,
   matchesBlockTarget,
   pageDocumentToPuckData,
   puckDataToPageDocument,
   THEME_PRESETS,
   type BrandThemeTokens,
   type BrickApiBinding,
+  type BrickStyleConfig,
   type PuckCompatibleData,
   type ThemePresetId,
 } from '@brick/spec';
 import { extractBrandSeedColor, readFileAsOptimizedDataUrl } from '../brand/colorExtractor.js';
 import { useStudioContext } from '../canvas/StudioContext.js';
+import { BlockStyleEditor } from './BlockStyleEditor.js';
 import { FieldApiBinder } from './FieldApiBinder.js';
 
 const usePuckInspector = createUsePuck();
 
 const APPLE_ACCENT_SWATCHES = ['#0071E3', '#1D1D1F', '#1B7F3A', '#D70015', '#5856D6', '#C96A00'];
-const STYLE_FIELD_KEYS = new Set(['buttonBgColor', 'buttonTextColor', 'numberColor', 'visibility']);
+const COMPONENT_APPEARANCE_KEYS = new Set([
+  'direction',
+  'type',
+  'size',
+  'variant',
+  'shape',
+  'labelPlacement',
+  'lineless',
+  'bordered',
+  'ghost',
+  'columns',
+  'ratio',
+  'gapPx',
+  'mediaPosition',
+  'surfaceVariant',
+  'align',
+  'justify',
+  'vertical',
+  'className',
+]);
+const STYLE_FIELD_KEYS = new Set([
+  'buttonBgColor',
+  'buttonTextColor',
+  'numberColor',
+  'visibility',
+  'styleConfig',
+  ...COMPONENT_APPEARANCE_KEYS,
+]);
 const SECONDARY_CONTENT_KEYS = new Set([
   'ctaUrl',
   'secondaryCtaText',
@@ -212,9 +242,17 @@ export const StudioInspector: React.FC<{
     );
     const primaryContentEntries = allContentEntries.filter(([key]) => !SECONDARY_CONTENT_KEYS.has(key));
     const secondaryContentEntries = allContentEntries.filter(([key]) => SECONDARY_CONTENT_KEYS.has(key));
+    const appearanceEntries = entries.filter(
+      ([key]) => COMPONENT_APPEARANCE_KEYS.has(key) && key !== 'className',
+    );
+    const classNameEntry = entries.find(([key]) => key === 'className');
     const colorEntries = entries.filter(
       ([key]) => key === 'buttonBgColor' || key === 'buttonTextColor' || key === 'numberColor',
     );
+    const currentStyleConfig = ((selectedItem.props as any)?.styleConfig ?? undefined) as
+      | Partial<BrickStyleConfig>
+      | undefined;
+    const styleCustomized = hasActiveStyleConfig(currentStyleConfig);
     const apiBindingNode = fields?.apiBinding ?? null;
 
     const renderBindableEntry = (key: string, node: React.ReactNode) => {
@@ -331,6 +369,9 @@ export const StudioInspector: React.FC<{
                     }`}
                   >
                     <span>{tab.label}</span>
+                    {tab.id === 'style' && styleCustomized && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#0071e3]" />
+                    )}
                     {tab.id === 'data' && componentBinding.enabled && (
                       <span className="inline-flex items-center gap-0.5 rounded-full bg-[#34c759]/15 px-1 text-[9.5px] font-semibold tabular-nums text-[#1b7f3a]">
                         {tab.badge && tab.badge > 0 ? tab.badge : '开'}
@@ -375,9 +416,35 @@ export const StudioInspector: React.FC<{
           </div>
         ) : activeTab === 'style' ? (
           <div>
-            {/* Compact Apple Segmented Control for Multi-Device Visibility */}
-            <div className="border-b border-black/[0.06] px-4 py-3">
-              <div className="mb-2 text-[12px] font-semibold text-[#3a3a3c]">显示设备</div>
+            {/* 1. Component-Specific Visual / Layout Props (e.g. Steps direction/type/size/labelPlacement) */}
+            {appearanceEntries.length > 0 && (
+              <div className="border-b border-black/[0.06] bg-white/55">
+                <div className="px-4 pt-3 pb-1 text-[11.5px] font-semibold text-[#3a3a3c]">
+                  组件形态与排版
+                </div>
+                {appearanceEntries.map(([k, node]) => renderBindableEntry(k, node))}
+              </div>
+            )}
+
+            {/* 2. Universal High-Freedom Container Style Workbench */}
+            <BlockStyleEditor
+              value={currentStyleConfig}
+              onChange={(next) => updateSelectedProps({ styleConfig: next })}
+            />
+
+            {/* 3. Built-in Brick Button & Number Color Overrides */}
+            {colorEntries.length > 0 && (
+              <div className="border-t border-black/[0.06]">
+                <div className="px-4 pt-3 pb-1 text-[11.5px] font-semibold text-[#3a3a3c]">
+                  按钮与强调数字配色
+                </div>
+                {colorEntries.map(([k, node]) => renderBindableEntry(k, node))}
+              </div>
+            )}
+
+            {/* 4. Multi-Device Visibility & Optional ClassName */}
+            <div className="border-t border-black/[0.06] px-4 py-3">
+              <div className="mb-2 text-[11.5px] font-semibold text-[#3a3a3c]">显示设备</div>
               <div className="grid grid-cols-3 rounded-[9px] bg-black/[0.055] p-[2px]">
                 {[
                   { value: 'all', label: '全端' },
@@ -404,8 +471,11 @@ export const StudioInspector: React.FC<{
               </div>
             </div>
 
-            {/* Compact Single-Row Color Controls (expand swatches on click) */}
-            {colorEntries.map(([k, node]) => renderBindableEntry(k, node))}
+            {classNameEntry && (
+              <div className="border-t border-black/[0.06]">
+                {renderBindableEntry(classNameEntry[0], classNameEntry[1])}
+              </div>
+            )}
           </div>
         ) : (
           <div className="brick-plain-field px-3.5 py-3">

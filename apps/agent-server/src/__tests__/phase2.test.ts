@@ -137,4 +137,48 @@ describe('Phase 2 Pre-flight Audit, Site Assembler & Deploy Providers', () => {
     expect(ids).toEqual(['local', 'cloudflare-pages', 'vercel', 'netlify', 'oss']);
     expect(providers.find((p) => p.id === 'local')?.configured).toBe(true);
   });
+
+  it('passes pre-flight audit for non-Google enterprise/JSON:API/custom endpoints and blocks on enterprise business error', async () => {
+    const entDoc = createSampleValidPage();
+    entDoc.dataSource = {
+      ...createDefaultPageApiConfig(),
+      enabled: true,
+      endpoint: '/api/mock/enterprise-campaign?format=enterprise-code',
+      method: 'GET',
+      responseProtocol: 'auto',
+      fieldBindings: [
+        {
+          id: 'b-ent-1',
+          targetBlock: 'HeroPromo',
+          propPath: 'headline',
+          sourcePath: 'hero.headline',
+          fallback: '',
+        },
+      ],
+    };
+
+    const entReport = await runPreflightAudit({
+      document: entDoc,
+      provider: 'local',
+      skipNetworkProbe: true,
+    });
+    expect(entReport.canPublish).toBe(true);
+    expect(entReport.checks.some((c) => c.category === 'api' && c.status === 'passed')).toBe(true);
+
+    const errDoc = createSampleValidPage();
+    errDoc.dataSource = {
+      ...createDefaultPageApiConfig(),
+      enabled: true,
+      endpoint: '/api/mock/enterprise-campaign?format=enterprise-code&scenario=error',
+      method: 'GET',
+      responseProtocol: 'auto',
+    };
+    const errReport = await runPreflightAudit({
+      document: errDoc,
+      provider: 'local',
+      skipNetworkProbe: true,
+    });
+    expect(errReport.canPublish).toBe(false);
+    expect(errReport.checks.some((c) => c.category === 'api' && c.status === 'blocker')).toBe(true);
+  });
 });

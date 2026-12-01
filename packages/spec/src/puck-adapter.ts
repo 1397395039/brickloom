@@ -309,7 +309,7 @@ export function brickSchemaToPuckFields(
   // Collect bindable prop options for THIS specific component so the component API picker knows exact fields!
   const propOptions: Array<{ value: string; label: string; isArray?: boolean }> = [];
   for (const [k, s] of Object.entries(shape)) {
-    if (k === 'apiBinding' || k === 'visibility') continue;
+    if (k === 'apiBinding' || k === 'visibility' || k === 'styleConfig') continue;
     const inner = unwrapZod(s);
     const label = entry.fieldHints?.[k]?.label ?? humanizeKey(k);
     propOptions.push({
@@ -320,6 +320,9 @@ export function brickSchemaToPuckFields(
   }
 
   for (const [key, fieldSchema] of Object.entries(shape)) {
+    if (key === 'styleConfig') {
+      continue;
+    }
     if (key === 'apiBinding') {
       if (options?.apiBindingFieldRenderer) {
         fields[key] = {

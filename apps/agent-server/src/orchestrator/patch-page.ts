@@ -4,13 +4,16 @@ import { generateObject, streamText, tool } from 'ai';
 import { z } from 'zod';
 import { compileBrickComponent } from '@brick/compiler';
 import {
+  ApiResponseProtocolSchema,
   BrickApiBindingSchema,
   brickToJsonSchema,
   ComponentClickInteractionSchema,
   ComponentPropMappingSchema,
   createDefaultPageApiConfig,
+  CustomApiAdapterSchema,
   FieldBindingSchema,
   flattenGoogleApiFields,
+  getApiProtocolMeta,
   InteractionConditionSchema,
   InteractionRuleSchema,
   sanitizeAndValidateBlock,
@@ -94,8 +97,8 @@ export async function runPatchPageAgent(
     : '\n当前未锁定单个积木，你可以自由操作整页任意区块、全局主题、按钮/数字颜色、自定义组件及页面级 Google API 数据源。';
 
   const apiContext = activeDataSource.enabled
-    ? `\n当前页面 API 数据源已启用：${activeDataSource.method} ${activeDataSource.endpoint}（字段绑定 ${activeDataSource.fieldBindings.length} 条，本地规则 ${activeDataSource.localRules.length} 条，允许接口下发规则=${String(activeDataSource.allowRemoteRules)}）`
-    : '\n当前页面尚未开启 API 数据源（内置可体验的 Google 协议示例接口：/api/mock/google-campaign?scenario=flash-sale | vip-launch | sold-out）。';
+    ? `\n当前页面 API 数据源已启用：${activeDataSource.method} ${activeDataSource.endpoint}（协议=${activeDataSource.responseProtocol ?? 'auto'}，字段绑定 ${activeDataSource.fieldBindings.length} 条，本地规则 ${activeDataSource.localRules.length} 条，允许接口下发规则=${String(activeDataSource.allowRemoteRules)}）`
+    : '\n当前页面尚未开启 API 数据源（内置示例：企业规范 /api/mock/enterprise-campaign?format=enterprise-code，REST /api/mock/enterprise-campaign?format=rest-plain，JSON:API /api/mock/enterprise-campaign?format=json-api，Google 协议 /api/mock/google-campaign?scenario=flash-sale | vip-launch | sold-out）。';
 
   const currentTurnPrompt = `当前页面标题：${req.pageTitle}
 当前页面描述：${req.pageDescription || '未填写'}
@@ -139,13 +142,13 @@ ${
 - 全页或单块精准调整按钮颜色与数字颜色（batch_update_colors 或 update_block_props 中的 buttonBgColor / buttonTextColor / numberColor）；
 - 修改页面标题/分享摘要（update_page_meta）与品牌主题风格（update_brand_theme）；
 - 按内部 Brick 规范定制声明式自定义组件（design_and_insert_custom_brick），或编写并编译真实 React/TSX + Shadcn/Base UI 源码型互动组件（author_code_brick）；
-- 探测并配置页面级 Google JSON Style Guide API 数据源（inspect_google_api / configure_page_api），或将任意单个组件直接关联到页面主 API / 组件专属 Google 协议接口（bind_component_api，支持数组列表如 products/coupons/items 映射、显隐条件与点击交互）。
+- 探测并配置页面级多协议动态 API 数据源（inspect_google_api / configure_page_api，支持 auto 自动识别、国内企业 code/msg/data、Google JSON、原生 REST、JSend、JSON:API、GraphQL 与 custom 自定义路径映射），或将任意单个组件直接关联到页面主 API / 组件专属业务接口（bind_component_api，支持数组列表映射、显隐条件与点击交互）。
 
 执行规范：
 1. 若用户希望从头搭建/彻底重构整页，调用 rebuild_entire_page。
 2. 若用户要求修改全页所有按钮颜色或数字/价格颜色，优先调用 batch_update_colors（target="*"）。
-3. 若用户要求给【某个具体组件】关联 API 数据（例如给优惠券栏或商品橱窗绑定独立接口或关联页面主 API 的某些字段/列表），优先调用 bind_component_api 直接把 apiBinding 写入该组件属性！内建组件示例接口为 /api/mock/google-brick?brick=<组件名>。
-4. 若用户要求接入【全页级】API 数据，先调用 inspect_google_api 查看返回的 Google 规范字段与规则，再调用 configure_page_api 完成绑定并启用。
+3. 若用户要求给【某个具体组件】关联 API 数据，优先调用 bind_component_api 直接把 apiBinding 写入该组件属性！内建组件示例接口为 /api/mock/enterprise-campaign?format=enterprise-code&brick=<组件名> 或 /api/mock/google-brick?brick=<组件名>。
+4. 若用户要求接入【全页级】API 数据，先调用 inspect_google_api 查看返回的字段与列表结构（支持任意公司接口规范），再调用 configure_page_api 完成绑定并启用。
 5. 若用户需要简单版式定制组件，调用 design_and_insert_custom_brick；若明确需要复杂交互逻辑/弹窗/抽奖/标签切换等源码组件，调用 author_code_brick（支持自动编译诊断修复）。
 6. 图片字段严禁编造外部 http/https 链接，只允许用户提供的 asset:// 或内置 art:// 令牌。
 7. 工具执行完毕后，用 1-3 句清晰自然的中文向用户汇报已完成的整页改动。`,
@@ -545,39 +548,45 @@ ${
         },
       }),
       inspect_google_api: tool({
-        description: '实时探测并按 Google JSON Style Guide 校验页面 API 接口，查看返回的 fields / items / interactions 参数结构',
+        description:
+          '实时探测并解析任意协议规范的业务 API 接口（自动识别企业 code/msg/data、Google JSON、REST、JSend、JSON:API、GraphQL 或自定义映射），查看归一化后的 fields / items / interactions 参数结构',
         parameters: z.object({
           endpoint: z
             .string()
             .min(1)
-            .describe('接口 URL，如 /api/mock/google-campaign?scenario=flash-sale 或 https://...'),
+            .describe('接口 URL，如 /api/mock/enterprise-campaign?format=enterprise-code 或 https://...'),
           method: z.enum(['GET', 'POST']).default('GET'),
+          protocol: ApiResponseProtocolSchema.default('auto').describe('响应协议规范，默认 auto 自动识别'),
+          customAdapter: CustomApiAdapterSchema.optional().describe('protocol=custom 时的自定义路径配置'),
         }),
-        execute: async ({ endpoint, method }) => {
+        execute: async ({ endpoint, method, protocol, customAdapter }) => {
           const id = nextToolId();
           emit({
             type: 'tool_call',
             id,
             tool: 'inspect_google_api',
-            summary: `探测 Google 协议接口 ${endpoint}`,
+            summary: `探测业务 API 接口 ${endpoint}`,
             status: 'running',
           });
           try {
-            const res = await fetchAndValidateGoogleEndpoint({ endpoint, method });
+            const res = await fetchAndValidateGoogleEndpoint({ endpoint, method, protocol, customAdapter });
             if (res.parsed.ok && res.parsed.data) {
               const fields = flattenGoogleApiFields(res.parsed.data);
+              const protoLabel = getApiProtocolMeta(res.parsed.detectedProtocol).shortLabel;
               emit({
                 type: 'tool_call',
                 id,
                 tool: 'inspect_google_api',
-                summary: `Google API v${res.parsed.apiVersion} 校验通过（${fields.length} 字段，${res.parsed.data.interactions.length} 规则）`,
+                summary: `${protoLabel} 解析通过（${fields.length} 字段，${res.parsed.data.items.length} 条列表）`,
                 status: 'done',
               });
               return {
                 ok: true,
+                detectedProtocol: res.parsed.detectedProtocol,
                 protocolValid: res.parsed.protocolValid,
                 apiVersion: res.parsed.apiVersion,
                 fields: fields.slice(0, 30),
+                itemsCount: res.parsed.data.items.length,
                 interactions: res.parsed.data.interactions,
               };
             }
@@ -602,11 +611,14 @@ ${
         },
       }),
       configure_page_api: tool({
-        description: '配置并立即应用整个页面的 Google 规范 API 数据源、字段映射绑定（fieldBindings）与交互规则（localRules / allowRemoteRules）',
+        description:
+          '配置并立即应用整个页面的动态 API 数据源（支持 auto / enterprise-code / google-json / rest-plain / jsend / json-api / graphql / custom）、字段映射绑定与交互规则',
         parameters: z.object({
           enabled: z.boolean().default(true),
-          endpoint: z.string().optional().describe('API 地址，如 /api/mock/google-campaign?scenario=vip-launch'),
+          endpoint: z.string().optional().describe('API 地址，如 /api/mock/enterprise-campaign?format=enterprise-code'),
           method: z.enum(['GET', 'POST']).optional(),
+          responseProtocol: ApiResponseProtocolSchema.optional().describe('协议规范，默认 auto 自动识别'),
+          customAdapter: CustomApiAdapterSchema.optional().describe('私有协议自定义路径配置'),
           refreshIntervalSec: z.number().int().min(0).max(3600).optional(),
           allowRemoteRules: z.boolean().optional(),
           fieldBindings: z.array(FieldBindingSchema).optional().describe('覆盖或新增的字段映射列表'),
@@ -620,13 +632,15 @@ ${
             id,
             tool: 'configure_page_api',
             summary: params.enabled
-              ? `配置页面 Google API：${params.endpoint || activeDataSource.endpoint}`
+              ? `配置页面动态 API：${params.endpoint || activeDataSource.endpoint}`
               : '关闭页面 API 动态驱动',
             status: 'running',
           });
 
           const nextEndpoint = params.endpoint ?? activeDataSource.endpoint;
           const nextMethod = params.method ?? activeDataSource.method;
+          const nextProtocol = params.responseProtocol ?? activeDataSource.responseProtocol ?? 'auto';
+          const nextAdapter = params.customAdapter ?? activeDataSource.customAdapter;
           let latestResponse: GoogleApiResponse | null = activeDataSource.fallbackResponse ?? null;
 
           if (params.enabled && nextEndpoint.trim()) {
@@ -634,9 +648,11 @@ ${
               const fetched = await fetchAndValidateGoogleEndpoint({
                 endpoint: nextEndpoint,
                 method: nextMethod,
+                protocol: nextProtocol,
+                customAdapter: nextAdapter,
               });
               if (fetched.parsed.ok && fetched.parsed.data) {
-                latestResponse = fetched.raw as GoogleApiResponse;
+                latestResponse = fetched.parsed.normalizedResponse ?? (fetched.raw as GoogleApiResponse);
               }
             } catch {
               // Keep existing fallback if live fetch fails
@@ -648,6 +664,8 @@ ${
             enabled: params.enabled,
             endpoint: nextEndpoint,
             method: nextMethod,
+            responseProtocol: nextProtocol,
+            customAdapter: nextAdapter,
             refreshIntervalSec: params.refreshIntervalSec ?? activeDataSource.refreshIntervalSec,
             allowRemoteRules: params.allowRemoteRules ?? activeDataSource.allowRemoteRules,
             fieldBindings: params.fieldBindings
@@ -672,7 +690,7 @@ ${
             id,
             tool: 'configure_page_api',
             summary: params.enabled
-              ? `已启用并绑定 Google API（${activeDataSource.fieldBindings.length} 映射，${(latestResponse?.data?.interactions?.length ?? 0) + activeDataSource.localRules.length} 规则）`
+              ? `已启用并绑定动态 API（${activeDataSource.fieldBindings.length} 映射，${(latestResponse?.data?.interactions?.length ?? 0) + activeDataSource.localRules.length} 规则）`
               : '已停用页面 API 数据驱动',
             status: 'done',
           });
@@ -680,6 +698,7 @@ ${
             ok: true,
             enabled: activeDataSource.enabled,
             endpoint: activeDataSource.endpoint,
+            responseProtocol: activeDataSource.responseProtocol,
             bindingsCount: activeDataSource.fieldBindings.length,
             remoteRulesCount: latestResponse?.data?.interactions?.length ?? 0,
           };
@@ -687,17 +706,19 @@ ${
       }),
       bind_component_api: tool({
         description:
-          '将页面中某个具体组件（blockId）直接关联到页面主 API 或组件独立 Google 协议 API，支持属性/数组列表映射（如 coupons <- items, products <- items）、显隐条件和点击交互规则',
+          '将页面中某个具体组件（blockId）直接关联到页面主 API 或组件独立多协议 API，支持属性/数组列表映射（如 coupons <- items, products <- items）、显隐条件和点击交互规则',
         parameters: z.object({
           blockId: z.string().describe('目标积木 ID'),
           blockType: z.string().describe('目标积木类型名，如 CouponStrip / ProductShowcase / HeroPromo'),
           enabled: z.boolean().default(true),
-          sourceMode: z.enum(['page', 'custom']).default('custom').describe('page=复用页面主API；custom=本组件独立Google API'),
+          sourceMode: z.enum(['page', 'custom']).default('custom').describe('page=复用页面主API；custom=本组件独立API'),
           endpoint: z
             .string()
             .optional()
-            .describe('sourceMode=custom 时的接口 URL，如 /api/mock/google-brick?brick=CouponStrip'),
+            .describe('sourceMode=custom 时的接口 URL，如 /api/mock/enterprise-campaign?format=enterprise-code&brick=CouponStrip'),
           method: z.enum(['GET', 'POST']).default('GET'),
+          responseProtocol: ApiResponseProtocolSchema.default('auto').describe('响应协议规范，默认 auto 自动识别'),
+          customAdapter: CustomApiAdapterSchema.optional(),
           propMappings: z
             .array(ComponentPropMappingSchema)
             .default([])
@@ -725,9 +746,14 @@ ${
 
           if (params.enabled && params.sourceMode === 'custom' && endpoint) {
             try {
-              const fetched = await fetchAndValidateGoogleEndpoint({ endpoint, method: params.method });
+              const fetched = await fetchAndValidateGoogleEndpoint({
+                endpoint,
+                method: params.method,
+                protocol: params.responseProtocol,
+                customAdapter: params.customAdapter,
+              });
               if (fetched.parsed.ok && fetched.parsed.data) {
-                fallbackResponse = fetched.raw as GoogleApiResponse;
+                fallbackResponse = fetched.parsed.normalizedResponse ?? (fetched.raw as GoogleApiResponse);
               }
             } catch {
               // Still attach binding even if offline
@@ -739,6 +765,8 @@ ${
             sourceMode: params.sourceMode,
             endpoint,
             method: params.method,
+            responseProtocol: params.responseProtocol,
+            customAdapter: params.customAdapter,
             allowRemoteRules: true,
             propMappings: params.propMappings,
             visibilityRule: params.visibilityRule,

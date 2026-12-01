@@ -1,9 +1,14 @@
 import React, { createContext, useContext, useMemo, useState } from 'react';
 import {
+  API_PROTOCOL_CATALOG,
   createDefaultBrickApiBinding,
-  parseGoogleApiResponse,
+  createDefaultCustomApiAdapter,
+  getApiProtocolMeta,
+  parseApiResponse,
+  type ApiResponseProtocol,
   type BrickApiBinding,
   type ComponentPropMapping,
+  type CustomApiAdapter,
   type GoogleApiData,
   type GoogleApiResponse,
   type PageApiConfig,
@@ -27,22 +32,33 @@ interface ApiBindingFieldProps {
   onChange: (next: BrickApiBinding) => void;
 }
 
-async function fetchComponentGoogleApi(endpoint: string, method: 'GET' | 'POST'): Promise<unknown> {
+async function fetchComponentApi(
+  endpoint: string,
+  method: 'GET' | 'POST',
+  protocol: ApiResponseProtocol,
+  customAdapter?: CustomApiAdapter,
+): Promise<{ httpStatus: number; json: unknown }> {
   const trimmed = endpoint.trim();
   if (trimmed.startsWith('/')) {
     const res = await fetch(trimmed, { method, headers: { Accept: 'application/json' } });
-    return await res.json();
+    return { httpStatus: res.status, json: await res.json() };
   }
   try {
     const direct = await fetch(trimmed, { method, headers: { Accept: 'application/json' } });
-    return await direct.json();
+    return { httpStatus: direct.status, json: await direct.json() };
   } catch {
     const proxy = await fetch('/api/proxy/google-api', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ endpoint: trimmed, method, headers: {} }),
+      body: JSON.stringify({
+        endpoint: trimmed,
+        method,
+        headers: {},
+        protocol,
+        customAdapter,
+      }),
     });
-    return await proxy.json();
+    return { httpStatus: proxy.status, json: await proxy.json() };
   }
 }
 
@@ -84,35 +100,51 @@ export const ApiBindingField: React.FC<ApiBindingFieldProps> = ({
     onChange({ ...binding, ...patch });
   };
 
-  const handleFetchCustom = async (overrideEndpoint?: string) => {
+  const updateCustomAdapter = (patch: Partial<CustomApiAdapter>) => {
+    const base = binding.customAdapter ?? createDefaultCustomApiAdapter();
+    update({ customAdapter: { ...base, ...patch } });
+  };
+
+  const handleFetchCustom = async (overrideEndpoint?: string, overrideProtocol?: ApiResponseProtocol) => {
     const ep = (overrideEndpoint ?? binding.endpoint).trim();
+    const proto = overrideProtocol ?? binding.responseProtocol ?? 'auto';
     if (!ep) return;
     setFetching(true);
     setFetchMsg(null);
     try {
-      const json = await fetchComponentGoogleApi(ep, binding.method);
-      const parsed = parseGoogleApiResponse(json);
+      const { httpStatus, json } = await fetchComponentApi(ep, binding.method, proto, binding.customAdapter);
+      const parsed = parseApiResponse(json, {
+        protocol: proto,
+        customAdapter: binding.customAdapter,
+        httpStatus,
+      });
       if (parsed.ok && parsed.data) {
-        const resp = json as GoogleApiResponse;
+        const resp: GoogleApiResponse = parsed.normalizedResponse ?? {
+          apiVersion: parsed.apiVersion,
+          context: parsed.detectedProtocol,
+          data: parsed.data,
+        };
         const autoMappings = buildAutoMappings(propOptions, parsed.data);
+        const protoLabel = getApiProtocolMeta(parsed.detectedProtocol).shortLabel;
         onChange({
           ...binding,
           enabled: true,
           sourceMode: 'custom',
           endpoint: ep,
+          responseProtocol: proto,
           fallbackResponse: resp,
           propMappings: binding.propMappings.length > 0 ? binding.propMappings : autoMappings,
         });
         setFetchMsg({
           ok: true,
-          text: `Google API v${parsed.apiVersion} 校验通过（${Object.keys(parsed.data.fields).length} 字段，${parsed.data.items.length} 条列表）`,
+          text: `${protoLabel} 校验通过（${Object.keys(parsed.data.fields).length} 字段，${parsed.data.items.length} 条列表）`,
         });
       } else {
         setFetchMsg({
           ok: false,
           text: parsed.error
-            ? `AIP-193 错误 [${parsed.error.code}]: ${parsed.error.message}`
-            : parsed.issues[0] || '返回不符合 Google 协议',
+            ? `接口错误 [${parsed.error.code}]: ${parsed.error.message}`
+            : parsed.issues[0] || '返回数据未能按所选协议解析',
         });
       }
     } catch (err: any) {
@@ -133,6 +165,8 @@ export const ApiBindingField: React.FC<ApiBindingFieldProps> = ({
 
   const pageApiConnected = Boolean(bridge.pageDataSource?.enabled && bridge.pageDataSource?.endpoint);
   const demoBrickEndpoint = `/api/mock/google-brick?brick=${encodeURIComponent(brickName)}`;
+  const demoEnterpriseEndpoint = `/api/mock/enterprise-campaign?format=enterprise-code&brick=${encodeURIComponent(brickName)}`;
+  const activeAdapter = binding.customAdapter ?? createDefaultCustomApiAdapter();
 
   return (
     <div
@@ -198,7 +232,7 @@ export const ApiBindingField: React.FC<ApiBindingFieldProps> = ({
 
       {!binding.enabled ? (
         <div style={{ fontSize: 11, color: '#6e6e73', lineHeight: 1.55 }}>
-          开启后可用接口动态控制 <strong style={{ color: '#1d1d1f' }}>{brickLabel}</strong> 的文案、颜色与交互；也可切到「内容」或「样式」页签，悬停任意配置项点击右上角链接图标直接绑定。
+          开启后可用任意规范接口动态控制 <strong style={{ color: '#1d1d1f' }}>{brickLabel}</strong> 的文案、颜色与交互；也可切到「内容」或「样式」页签，悬停任意配置项点击右上角链接图标直接绑定。
         </div>
       ) : (
         <>
@@ -253,7 +287,9 @@ export const ApiBindingField: React.FC<ApiBindingFieldProps> = ({
             >
               {pageApiConnected ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <div style={{ color: '#1b7f3a', fontWeight: 600 }}>已连接页面主 API</div>
+                  <div style={{ color: '#1b7f3a', fontWeight: 600 }}>
+                    已连接页面主 API（{getApiProtocolMeta(bridge.pageDataSource?.responseProtocol).shortLabel}）
+                  </div>
                   <div style={{ fontFamily: 'ui-monospace, monospace', fontSize: 10, color: '#6e6e73', wordBreak: 'break-all' }}>
                     {bridge.pageDataSource?.endpoint}
                   </div>
@@ -321,24 +357,162 @@ export const ApiBindingField: React.FC<ApiBindingFieldProps> = ({
                   {fetching ? '拉取中' : '拉取'}
                 </button>
               </div>
-              <button
-                type="button"
-                disabled={fetching}
-                onClick={() => void handleFetchCustom(demoBrickEndpoint)}
-                style={{
-                  border: '1px dashed rgba(0, 113, 227, 0.35)',
-                  borderRadius: 8,
-                  padding: '6px 9px',
-                  backgroundColor: 'rgba(0, 113, 227, 0.05)',
-                  color: '#0071e3',
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                }}
-              >
-                一键接入「{brickLabel}」Google 协议示例 API
-              </button>
+
+              {/* Protocol Selector */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <span style={{ fontSize: 10.5, color: '#6e6e73', fontWeight: 500 }}>响应协议规范:</span>
+                <select
+                  value={binding.responseProtocol ?? 'auto'}
+                  onChange={(e) => update({ responseProtocol: e.target.value as ApiResponseProtocol })}
+                  style={{
+                    width: '100%',
+                    height: 27,
+                    padding: '0 6px',
+                    borderRadius: 6,
+                    border: '1px solid rgba(0,0,0,0.12)',
+                    backgroundColor: '#ffffff',
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    color: '#1d1d1f',
+                  }}
+                >
+                  {API_PROTOCOL_CATALOG.map((meta) => (
+                    <option key={meta.id} value={meta.id}>
+                      {meta.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Custom Path Mapping Adapter */}
+              {binding.responseProtocol === 'custom' && (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 5,
+                    padding: 8,
+                    borderRadius: 8,
+                    backgroundColor: '#f5f5f7',
+                    border: '1px solid rgba(0,0,0,0.08)',
+                  }}
+                >
+                  <span style={{ fontSize: 10, fontWeight: 600, color: '#3a3a3c' }}>
+                    私有协议路径配置
+                  </span>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                    <input
+                      value={activeAdapter.dataPath}
+                      onChange={(e) => updateCustomAdapter({ dataPath: e.target.value })}
+                      placeholder="dataPath 如 result.body"
+                      style={{
+                        height: 24,
+                        padding: '0 6px',
+                        borderRadius: 5,
+                        border: '1px solid rgba(0,0,0,0.12)',
+                        backgroundColor: '#ffffff',
+                        fontSize: 10,
+                        fontFamily: 'ui-monospace, monospace',
+                      }}
+                    />
+                    <input
+                      value={activeAdapter.itemsPath}
+                      onChange={(e) => updateCustomAdapter({ itemsPath: e.target.value })}
+                      placeholder="itemsPath 如 records"
+                      style={{
+                        height: 24,
+                        padding: '0 6px',
+                        borderRadius: 5,
+                        border: '1px solid rgba(0,0,0,0.12)',
+                        backgroundColor: '#ffffff',
+                        fontSize: 10,
+                        fontFamily: 'ui-monospace, monospace',
+                      }}
+                    />
+                    <input
+                      value={activeAdapter.codePath}
+                      onChange={(e) => updateCustomAdapter({ codePath: e.target.value })}
+                      placeholder="codePath 如 header.code"
+                      style={{
+                        height: 24,
+                        padding: '0 6px',
+                        borderRadius: 5,
+                        border: '1px solid rgba(0,0,0,0.12)',
+                        backgroundColor: '#ffffff',
+                        fontSize: 10,
+                        fontFamily: 'ui-monospace, monospace',
+                      }}
+                    />
+                    <input
+                      value={activeAdapter.successValues}
+                      onChange={(e) => updateCustomAdapter({ successValues: e.target.value })}
+                      placeholder="成功码 如 0,200,OK"
+                      style={{
+                        height: 24,
+                        padding: '0 6px',
+                        borderRadius: 5,
+                        border: '1px solid rgba(0,0,0,0.12)',
+                        backgroundColor: '#ffffff',
+                        fontSize: 10,
+                        fontFamily: 'ui-monospace, monospace',
+                      }}
+                    />
+                  </div>
+                  <input
+                    value={activeAdapter.messagePath}
+                    onChange={(e) => updateCustomAdapter({ messagePath: e.target.value })}
+                    placeholder="错误消息路径 messagePath，如 header.msg（选填）"
+                    style={{
+                      height: 24,
+                      padding: '0 6px',
+                      borderRadius: 5,
+                      border: '1px solid rgba(0,0,0,0.12)',
+                      backgroundColor: '#ffffff',
+                      fontSize: 10,
+                      fontFamily: 'ui-monospace, monospace',
+                    }}
+                  />
+                </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                <button
+                  type="button"
+                  disabled={fetching}
+                  onClick={() => void handleFetchCustom(demoEnterpriseEndpoint, 'auto')}
+                  style={{
+                    border: '1px dashed rgba(0, 113, 227, 0.35)',
+                    borderRadius: 7,
+                    padding: '5px 7px',
+                    backgroundColor: 'rgba(0, 113, 227, 0.05)',
+                    color: '#0071e3',
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    textAlign: 'center',
+                  }}
+                >
+                  示例：企业 code/data
+                </button>
+                <button
+                  type="button"
+                  disabled={fetching}
+                  onClick={() => void handleFetchCustom(demoBrickEndpoint, 'auto')}
+                  style={{
+                    border: '1px dashed rgba(0, 0, 0, 0.16)',
+                    borderRadius: 7,
+                    padding: '5px 7px',
+                    backgroundColor: '#f5f5f7',
+                    color: '#3a3a3c',
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    textAlign: 'center',
+                  }}
+                >
+                  示例：Google JSON
+                </button>
+              </div>
 
               {/* Custom API Method & Polling Interval */}
               <div style={{ display: 'grid', gridTemplateColumns: '84px 1fr', gap: 5 }}>
@@ -396,7 +570,7 @@ export const ApiBindingField: React.FC<ApiBindingFieldProps> = ({
             </div>
           )}
 
-          {/* Streamlined Bound Fields Summary (Inline binding happens directly on each field above!) */}
+          {/* Streamlined Bound Fields Summary */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, borderTop: '1px solid rgba(0, 0, 0, 0.06)', paddingTop: 9 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <span style={{ fontSize: 11, fontWeight: 600, color: '#1d1d1f' }}>
@@ -698,24 +872,55 @@ function buildAutoMappings(
   const fields = data.fields ?? {};
   const fieldKeys = Object.keys(fields);
 
+  const findNestedMatch = (obj: Record<string, unknown>, targetKey: string, prefix: string): string | undefined => {
+    for (const [k, v] of Object.entries(obj)) {
+      const next = `${prefix}.${k}`;
+      if (k === targetKey || k.endsWith(`.${targetKey}`)) {
+        if (v === null || typeof v !== 'object') return next;
+      }
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        const sub = findNestedMatch(v as Record<string, unknown>, targetKey, next);
+        if (sub) return sub;
+      }
+    }
+    return undefined;
+  };
+
   const findFieldKey = (candidates: string[]): string | undefined => {
     for (const c of candidates) {
-      if (Object.prototype.hasOwnProperty.call(fields, c)) return `fields.${c}`;
-      const suffix = fieldKeys.find((k) => k === c || k.endsWith(`.${c}`));
+      if (Object.prototype.hasOwnProperty.call(fields, c) && typeof fields[c] !== 'object') {
+        return `fields.${c}`;
+      }
+      const suffix = fieldKeys.find((k) => (k === c || k.endsWith(`.${c}`)) && typeof fields[k] !== 'object');
       if (suffix) return `fields.${suffix}`;
+      const nested = findNestedMatch(fields, c, 'fields');
+      if (nested) return nested;
     }
     return undefined;
   };
 
   for (const opt of propOptions) {
-    if (opt.isArray && Array.isArray(data.items) && data.items.length > 0) {
-      mappings.push({
-        id: `auto-${opt.value}`,
-        propPath: opt.value,
-        sourcePath: 'items',
-        fallback: '',
-      });
-      continue;
+    if (opt.isArray) {
+      // Prefer exact named array on data (e.g. `products`, `coupons`, `tiers`), else `items`
+      const namedArr = (data as Record<string, unknown>)[opt.value];
+      if (Array.isArray(namedArr) && namedArr.length > 0) {
+        mappings.push({
+          id: `auto-${opt.value}`,
+          propPath: opt.value,
+          sourcePath: opt.value,
+          fallback: '',
+        });
+        continue;
+      }
+      if (Array.isArray(data.items) && data.items.length > 0) {
+        mappings.push({
+          id: `auto-${opt.value}`,
+          propPath: opt.value,
+          sourcePath: 'items',
+          fallback: '',
+        });
+        continue;
+      }
     }
 
     const match = findFieldKey([opt.value]);

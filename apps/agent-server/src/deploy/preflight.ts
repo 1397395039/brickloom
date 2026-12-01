@@ -1,12 +1,15 @@
 import {
   BUILTIN_ART_TOKENS,
   contrastRatio,
+  getApiProtocolMeta,
   getValueByPath,
   isCodeCustomBrick,
   resolveBrickColors,
   validatePageDocument,
   walkPageBlocks,
+  type ApiResponseProtocol,
   type BrickApiBinding,
+  type CustomApiAdapter,
   type DeployProviderId,
   type PageDocument,
   type PreflightCheckItem,
@@ -303,12 +306,14 @@ export async function runPreflightAudit(params: {
   }
 
   // -------------------------------------------------------------------------
-  // 3. Google API Protocol & Connectivity Checks
+  // 3. Multi-Protocol API Specification & Connectivity Checks
   // -------------------------------------------------------------------------
   const apiTargets: Array<{
     label: string;
     endpoint: string;
     method: 'GET' | 'POST';
+    protocol: ApiResponseProtocol;
+    customAdapter?: CustomApiAdapter;
     hasFallback: boolean;
     requiredPaths: string[];
     blockId?: string;
@@ -316,9 +321,11 @@ export async function runPreflightAudit(params: {
 
   if (doc.dataSource?.enabled && doc.dataSource.endpoint.trim()) {
     apiTargets.push({
-      label: '页面级 Google API',
+      label: '页面级数据 API',
       endpoint: doc.dataSource.endpoint.trim(),
       method: doc.dataSource.method,
+      protocol: doc.dataSource.responseProtocol ?? 'auto',
+      customAdapter: doc.dataSource.customAdapter,
       hasFallback: Boolean(doc.dataSource.fallbackResponse?.data),
       requiredPaths: doc.dataSource.fieldBindings.map((b) => b.sourcePath),
     });
@@ -331,6 +338,8 @@ export async function runPreflightAudit(params: {
         label: `组件级 API (${block.type})`,
         endpoint: binding.endpoint.trim(),
         method: binding.method,
+        protocol: binding.responseProtocol ?? 'auto',
+        customAdapter: binding.customAdapter,
         hasFallback: Boolean(binding.fallbackResponse?.data),
         requiredPaths: binding.propMappings.map((m) => m.sourcePath),
         blockId: block.id,
@@ -344,7 +353,7 @@ export async function runPreflightAudit(params: {
       category: 'api',
       title: '动态 API 协议配置',
       status: 'passed',
-      detail: '当前为纯静态渲染活动页（未启用动态 Google API 数据源），零外部接口故障风险。',
+      detail: '当前为纯静态渲染活动页（未启用外部动态 API 数据源），零外部接口故障风险。',
     });
   } else {
     for (let i = 0; i < apiTargets.length; i++) {
@@ -369,7 +378,7 @@ export async function runPreflightAudit(params: {
           title: `${target.label} 协议配置`,
           status: target.hasFallback ? 'passed' : 'warning',
           detail: target.hasFallback
-            ? '已配置 fallbackResponse 兜底快照。'
+            ? `已配置 fallbackResponse 兜底快照（协议：${getApiProtocolMeta(target.protocol).shortLabel}）。`
             : '建议先在 API 工作台拉取一次接口以缓存 fallbackResponse 兜底数据。',
           blockId: target.blockId,
         });
@@ -380,6 +389,8 @@ export async function runPreflightAudit(params: {
         const res = await fetchAndValidateGoogleEndpoint({
           endpoint: target.endpoint,
           method: target.method,
+          protocol: target.protocol,
+          customAdapter: target.customAdapter,
         });
         if (!res.parsed.ok || !res.parsed.data) {
           checks.push({
@@ -387,11 +398,12 @@ export async function runPreflightAudit(params: {
             category: 'api',
             title: `${target.label} 协议校验失败`,
             status: target.hasFallback ? 'warning' : 'blocker',
-            detail: `接口 ${target.endpoint} 未返回有效 Google API data（HTTP ${res.status}）：${res.parsed.error?.message || res.parsed.issues.join('；')}`,
+            detail: `接口 ${target.endpoint} 未返回有效业务数据（HTTP ${res.status}）：${res.parsed.error?.message || res.parsed.issues.join('；')}`,
             blockId: target.blockId,
-            fixHint: '请确认接口遵循 Google JSON Style Guide（顶层 apiVersion + data）或配置兜底快照。',
+            fixHint: '请检查所选 API 协议规范（可切为「智能自动识别」或「自定义映射」）或先拉取生成兜底快照。',
           });
         } else {
+          const protoMeta = getApiProtocolMeta(res.parsed.detectedProtocol);
           const missingPaths = target.requiredPaths.filter(
             (p) => getValueByPath(res.parsed.data, p) === undefined,
           );
@@ -401,7 +413,7 @@ export async function runPreflightAudit(params: {
               category: 'api',
               title: `${target.label} 字段映射缺失`,
               status: 'warning',
-              detail: `接口返回正常，但以下绑定路径未取到值：${missingPaths.join(', ')}`,
+              detail: `接口返回正常（${protoMeta.shortLabel}），但以下绑定路径未取到值：${missingPaths.join(', ')}`,
               blockId: target.blockId,
             });
           } else {
@@ -410,7 +422,7 @@ export async function runPreflightAudit(params: {
               category: 'api',
               title: `${target.label} 连通性与协议通过`,
               status: 'passed',
-              detail: `Google API v${res.parsed.apiVersion} 实时校验通过（${Object.keys(res.parsed.data.fields).length} 字段，${res.parsed.data.items.length} 条列表）。`,
+              detail: `${protoMeta.shortLabel} 实时校验通过（${Object.keys(res.parsed.data.fields).length} 字段，${res.parsed.data.items.length} 条列表）。`,
               blockId: target.blockId,
             });
           }
