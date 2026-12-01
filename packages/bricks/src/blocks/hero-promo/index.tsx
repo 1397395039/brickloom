@@ -2,6 +2,7 @@ import React from 'react';
 import { motion } from 'motion/react';
 import { resolveBrickColors, visibilityClassName } from '@brick/spec';
 import { ArtVisual } from '../../art/ArtVisual.js';
+import { BrickLink } from '../../runtime/NavigationContext.js';
 import { useBrandTheme } from '../../theme/BrandThemeProvider.js';
 import type { HeroPromoProps } from './schema.js';
 
@@ -99,7 +100,7 @@ export const HeroPromo: React.FC<HeroPromoProps> = ({
                   </p>
                 )}
                 <div className="mt-7 flex flex-wrap items-center gap-3">
-                  <a
+                  <BrickLink
                     href={ctaUrl || '#products'}
                     className="inline-flex items-center justify-center px-6 py-3 text-sm font-semibold transition-opacity hover:opacity-90 sm:text-base"
                     style={{
@@ -109,9 +110,9 @@ export const HeroPromo: React.FC<HeroPromoProps> = ({
                     }}
                   >
                     {ctaText}
-                  </a>
+                  </BrickLink>
                   {secondaryCtaText && (
-                    <a
+                    <BrickLink
                       href={secondaryCtaUrl || '#coupons'}
                       className="inline-flex items-center justify-center px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-white/20 sm:text-base"
                       style={{
@@ -121,7 +122,7 @@ export const HeroPromo: React.FC<HeroPromoProps> = ({
                       }}
                     >
                       {secondaryCtaText}
-                    </a>
+                    </BrickLink>
                   )}
                 </div>
               </div>
@@ -170,13 +171,13 @@ export const HeroPromo: React.FC<HeroPromoProps> = ({
             </span>
           </div>
 
-          <a
+          <BrickLink
             href={secondaryCtaUrl || '#coupons'}
             className="hidden text-xs font-semibold transition-opacity hover:opacity-75 sm:inline-block"
             style={{ color: 'var(--brick-text-muted)' }}
           >
             {secondaryCtaText || '查看活动权益'}
-          </a>
+          </BrickLink>
         </div>
 
         {/* Asymmetric 12-column flagship split */}
@@ -207,7 +208,7 @@ export const HeroPromo: React.FC<HeroPromoProps> = ({
             )}
 
             <div className="mt-8 flex flex-wrap items-center gap-4">
-              <a
+              <BrickLink
                 href={ctaUrl || '#products'}
                 className="inline-flex items-center justify-center px-7 py-3.5 text-sm font-semibold tracking-tight transition-opacity duration-150 hover:opacity-90 sm:text-[15px]"
                 style={{
@@ -217,10 +218,10 @@ export const HeroPromo: React.FC<HeroPromoProps> = ({
                 }}
               >
                 {ctaText}
-              </a>
+              </BrickLink>
 
               {secondaryCtaText && (
-                <a
+                <BrickLink
                   href={secondaryCtaUrl || '#coupons'}
                   className="inline-flex items-center justify-center px-6 py-3.5 text-sm font-semibold transition-colors duration-150 sm:text-[15px]"
                   style={{
@@ -231,7 +232,7 @@ export const HeroPromo: React.FC<HeroPromoProps> = ({
                   }}
                 >
                   {secondaryCtaText}
-                </a>
+                </BrickLink>
               )}
             </div>
 

@@ -12,7 +12,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { PageDocument } from '@brick/spec';
+import type { PageDocument, SiteDocument } from '@brick/spec';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import {
   CAMPAIGN_TEMPLATES,
@@ -32,7 +32,7 @@ interface ProjectsModalProps {
   onDuplicateProject: (projectId: string) => void;
   onRenameProject: (projectId: string, nextName: string) => void;
   onDeleteProject: (projectId: string) => void;
-  onImportDocument: (doc: PageDocument) => void;
+  onImportDocument: (doc: PageDocument, site?: SiteDocument) => void;
   onResetCurrentCanvas: () => void;
 }
 
@@ -69,7 +69,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
       setImportError(res.error);
       return;
     }
-    onImportDocument(res.document);
+    onImportDocument(res.document, res.site);
     onClose();
   };
 

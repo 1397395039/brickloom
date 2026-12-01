@@ -5,10 +5,12 @@ import {
   isCodeCustomBrick,
   isExternalCustomBrick,
   type BrickDefinition,
+  type BrickLinkTarget,
   type BrandThemeTokens,
   type CustomBrickSpec,
   type GoogleApiResponse,
   type PageApiConfig,
+  type SitePageSummary,
   generateSafeThemeFromSeed,
 } from '@brick/spec';
 import { ArtVisual, AssetRegistryContext } from './art/ArtVisual.js';
@@ -24,6 +26,11 @@ import {
   StringListField,
   UrlInputField,
 } from './fields/RichFields.js';
+import {
+  BrickLink,
+  BrickNavigationProvider,
+  useBrickNavigation,
+} from './runtime/NavigationContext.js';
 import {
   RuntimeBrickWrapper,
   RuntimeDataProvider,
@@ -51,10 +58,13 @@ import { ProductShowcase } from './blocks/product-showcase/index.js';
 import { productShowcaseCatalogEntry } from './blocks/product-showcase/schema.js';
 import { SectionSplit } from './blocks/section-split/index.js';
 import { sectionSplitCatalogEntry } from './blocks/section-split/schema.js';
+import { SiteNavbar } from './blocks/site-navbar/index.js';
+import { siteNavbarCatalogEntry } from './blocks/site-navbar/schema.js';
 import { StickyBottomCta } from './blocks/sticky-bottom-cta/index.js';
 import { stickyBottomCtaCatalogEntry } from './blocks/sticky-bottom-cta/schema.js';
 
 export const BRICK_DEFINITIONS: readonly BrickDefinition<any, React.ComponentType<any>>[] = [
+  { ...siteNavbarCatalogEntry, component: SiteNavbar },
   { ...heroPromoCatalogEntry, component: HeroPromo },
   { ...countdownBarCatalogEntry, component: CountdownBar },
   { ...couponStripCatalogEntry, component: CouponStrip },
@@ -116,6 +126,9 @@ const AdaptiveThemeRoot: React.FC<{
   editMode?: boolean;
   sandboxRuntimeBase?: string;
   uploadedAssets?: ReadonlyArray<{ id: string; dataUrl: string }>;
+  sitePages?: readonly SitePageSummary[];
+  activePageId?: string;
+  onNavigate?: (target: BrickLinkTarget, rawHref: string) => void;
   children: React.ReactNode;
 }> = ({
   theme,
@@ -124,6 +137,9 @@ const AdaptiveThemeRoot: React.FC<{
   editMode = false,
   sandboxRuntimeBase,
   uploadedAssets,
+  sitePages,
+  activePageId,
+  onNavigate,
   children,
 }) => {
   const hostRef = React.useRef<HTMLDivElement | null>(null);
@@ -150,17 +166,29 @@ const AdaptiveThemeRoot: React.FC<{
     return new Map(list.map((a) => [a.id, a.dataUrl]));
   }, [uploadedAssets, bridge.uploadedAssets]);
 
+  const navValue = React.useMemo(
+    () => ({
+      activePageId: activePageId ?? bridge.activePageId,
+      pages: sitePages ?? bridge.sitePages ?? [],
+      editMode,
+      navigate: onNavigate,
+    }),
+    [activePageId, bridge.activePageId, sitePages, bridge.sitePages, editMode, onNavigate],
+  );
+
   return (
     <div ref={hostRef} className="min-h-screen">
-      <AssetRegistryContext.Provider value={assetMap}>
-        <SandboxRuntimeConfigContext.Provider value={sandboxCtx}>
-          <BrandThemeProvider theme={theme} popupContainer={iframeBody}>
-            <RuntimeDataProvider config={dataSource} initialResponse={initialApiResponse} editMode={editMode}>
-              {children}
-            </RuntimeDataProvider>
-          </BrandThemeProvider>
-        </SandboxRuntimeConfigContext.Provider>
-      </AssetRegistryContext.Provider>
+      <BrickNavigationProvider value={navValue}>
+        <AssetRegistryContext.Provider value={assetMap}>
+          <SandboxRuntimeConfigContext.Provider value={sandboxCtx}>
+            <BrandThemeProvider theme={theme} popupContainer={iframeBody}>
+              <RuntimeDataProvider config={dataSource} initialResponse={initialApiResponse} editMode={editMode}>
+                {children}
+              </RuntimeDataProvider>
+            </BrandThemeProvider>
+          </SandboxRuntimeConfigContext.Provider>
+        </AssetRegistryContext.Provider>
+      </BrickNavigationProvider>
     </div>
   );
 };
@@ -230,6 +258,9 @@ const createApiBindingFieldRenderer = (meta: {
     editMode?: boolean;
     sandboxRuntimeBase?: string;
     uploadedAssets?: ReadonlyArray<{ id: string; dataUrl: string }>;
+    sitePages?: readonly SitePageSummary[];
+    activePageId?: string;
+    onNavigate?: (target: BrickLinkTarget, rawHref: string) => void;
   },
 ) {
   const components: Record<string, any> = {};
@@ -337,6 +368,7 @@ const createApiBindingFieldRenderer = (meta: {
       ? { custom: { title: '我的定制组件', components: customNames } }
       : {}),
     ...externalCategories,
+    navigation: { title: '导航与路由', components: ['SiteNavbar'] },
     hero: { title: '首屏视觉', components: ['HeroPromo'] },
     promotion: { title: '促销氛围', components: ['CountdownBar', 'CouponStrip'] },
     commerce: { title: '商品与套餐', components: ['ProductShowcase', 'PricingTiers'] },
@@ -368,6 +400,9 @@ const createApiBindingFieldRenderer = (meta: {
           editMode={runtimeOptions?.editMode}
           sandboxRuntimeBase={runtimeOptions?.sandboxRuntimeBase}
           uploadedAssets={runtimeOptions?.uploadedAssets}
+          sitePages={runtimeOptions?.sitePages}
+          activePageId={runtimeOptions?.activePageId}
+          onNavigate={runtimeOptions?.onNavigate}
         >
           {children}
         </AdaptiveThemeRoot>
@@ -394,9 +429,13 @@ export {
   RuntimeDataProvider,
   RuntimeBrickWrapper,
   useRuntimeData,
+  BrickLink,
+  BrickNavigationProvider,
+  useBrickNavigation,
   BrandThemeProvider,
   useBrandTheme,
   useBrandPortalContainer,
+  SiteNavbar,
   HeroPromo,
   CountdownBar,
   CouponStrip,

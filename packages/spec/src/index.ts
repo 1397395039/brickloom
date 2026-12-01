@@ -2,6 +2,7 @@ export * from './brick.js';
 export * from './theme.js';
 export * from './api-runtime.js';
 export * from './page.js';
+export * from './site.js';
 export * from './events.js';
 export * from './validator.js';
 export * from './puck-adapter.js';

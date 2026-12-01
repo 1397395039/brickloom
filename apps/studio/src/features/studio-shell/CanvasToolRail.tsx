@@ -2,7 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createUsePuck, Drawer, Puck } from '@puckeditor/core';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Check,
+  Copy,
   Database,
+  Files,
+  GitBranch,
+  Home,
   ImagePlus,
   Images,
   Layers,
@@ -10,6 +15,7 @@ import {
   ListTree,
   PackagePlus,
   Palette,
+  Pencil,
   Plus,
   Search,
   Trash2,
@@ -18,6 +24,7 @@ import {
 } from 'lucide-react';
 import { BRICK_CATALOG_MAP } from '@brick/bricks/catalog';
 import {
+  extractSiteRouteEdges,
   generateSafeThemeFromSeed,
   isExternalCustomBrick,
   pageDocumentToPuckData,
@@ -32,6 +39,7 @@ import {
 import { extractBrandSeedColor, readFileAsOptimizedDataUrl } from '../brand/colorExtractor.js';
 import { useCanvasStore, type CanvasRailPanel } from '../canvas/canvasStore.js';
 import { useStudioContext } from '../canvas/StudioContext.js';
+import type { SubPagePresetId } from '../projects/projectStore.js';
 import { StudioDrawerItem } from './StudioDrawerItem.js';
 import { BRICK_VISUAL_META } from './studioDictionary.js';
 
@@ -52,11 +60,19 @@ const FILTER_CHIPS: Array<{ id: QuickFilterId; label: string }> = [
 ];
 
 const PANEL_TITLES: Record<Exclude<CanvasRailPanel, null>, { title: string; subtitle: string }> = {
+  pages: { title: '多页面管理', subtitle: '管理站点页面、路由路径与跨页连线' },
   blocks: { title: '积木库', subtitle: '拖拽到画板或点击 + 快速插入' },
   outline: { title: '页面图层', subtitle: '点击定位区块，拖拽调整顺序' },
   theme: { title: '品牌与主题', subtitle: 'OKLCH 安全换肤与页面元数据' },
   assets: { title: '素材与外链', subtitle: '商品配图、外链图与转化链接' },
 };
+
+const SUBPAGE_PRESETS: Array<{ id: SubPagePresetId; label: string; desc: string }> = [
+  { id: 'blank', label: '空白子页', desc: '仅含导航栏' },
+  { id: 'detail', label: '商品详情', desc: '首屏+卖点+问答' },
+  { id: 'pricing', label: '套餐定价', desc: '方案+口碑+问答' },
+  { id: 'lead', label: '预约留资', desc: '表单+问答' },
+];
 
 /**
  * Floating Left 48px Tool Rail + Contextual Floating Drawer:
@@ -64,6 +80,14 @@ const PANEL_TITLES: Record<Exclude<CanvasRailPanel, null>, { title: string; subt
  */
 export const CanvasToolRail: React.FC = () => {
   const {
+    site,
+    activePageId,
+    onSelectPage,
+    onCreatePage,
+    onDuplicatePage,
+    onUpdatePageMeta,
+    onSetHomePage,
+    onDeletePage,
     brandTheme,
     onBrandThemeChange,
     uploadedAssets,
@@ -82,6 +106,8 @@ export const CanvasToolRail: React.FC = () => {
   const activeRailPanel = useCanvasStore((s) => s.activeRailPanel);
   const toggleRailPanel = useCanvasStore((s) => s.toggleRailPanel);
   const setActiveRailPanel = useCanvasStore((s) => s.setActiveRailPanel);
+  const showRouteEdges = useCanvasStore((s) => s.showRouteEdges);
+  const toggleRouteEdges = useCanvasStore((s) => s.toggleRouteEdges);
   const setCommandPaletteOpen = useCanvasStore((s) => s.setCommandPaletteOpen);
   const requestFocusBlock = useCanvasStore((s) => s.requestFocusBlock);
 
@@ -94,6 +120,15 @@ export const CanvasToolRail: React.FC = () => {
   const [activeFilter, setActiveFilter] = useState<QuickFilterId>('all');
   const [linkLabel, setLinkLabel] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
+  const [editingPageId, setEditingPageId] = useState<string | null>(null);
+  const [editingPageTitle, setEditingPageTitle] = useState('');
+  const [editingPageSlug, setEditingPageSlug] = useState('');
+
+  const routeEdges = useMemo(() => extractSiteRouteEdges(site), [site]);
+  const brokenRouteCount = useMemo(
+    () => routeEdges.filter((e) => e.broken).length,
+    [routeEdges],
+  );
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const assetInputRef = useRef<HTMLInputElement | null>(null);
@@ -278,6 +313,12 @@ export const CanvasToolRail: React.FC = () => {
     dotColor?: string;
   }> = [
     {
+      id: 'pages',
+      label: '多页面管理',
+      icon: <Files className="h-[17px] w-[17px]" strokeWidth={1.9} />,
+      badge: site.pages.length > 1 ? site.pages.length : undefined,
+    },
+    {
       id: 'blocks',
       label: '积木库',
       icon: <Plus className="h-[18px] w-[18px]" strokeWidth={2.2} />,
@@ -408,6 +449,213 @@ export const CanvasToolRail: React.FC = () => {
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
+
+            {/* Panel 0: Multi-Page Site & Route Management */}
+            {activeRailPanel === 'pages' && (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="shrink-0 space-y-2 border-b border-black/[0.06] px-3 py-2.5">
+                  <div className="text-[11px] font-semibold text-[#6e6e73]">快速新建页面</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {SUBPAGE_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onCreatePage(preset.id)}
+                        className="flex cursor-pointer flex-col items-start rounded-xl bg-white px-2.5 py-2 text-left shadow-xs ring-1 ring-black/[0.07] transition hover:ring-[#0071e3]/45 active:scale-[0.98]"
+                      >
+                        <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#1d1d1f]">
+                          <Plus className="h-3 w-3 text-[#0071e3]" />
+                          <span>{preset.label}</span>
+                        </span>
+                        <span className="mt-0.5 text-[10px] text-[#86868b]">{preset.desc}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 py-2.5">
+                  <div className="flex items-center justify-between px-0.5 text-[11px] font-medium text-[#86868b]">
+                    <span>全部页面 ({site.pages.length})</span>
+                    <span>点击画板或列表切换</span>
+                  </div>
+
+                  {site.pages.map((page) => {
+                    const isActive = page.id === activePageId;
+                    const isHome = page.id === site.homePageId || page.isHome;
+                    const isEditing = editingPageId === page.id;
+                    const outCount = routeEdges.filter((e) => e.sourcePageId === page.id).length;
+
+                    return (
+                      <div
+                        key={page.id}
+                        className={`rounded-xl bg-white p-2.5 transition ${
+                          isActive
+                            ? 'shadow-[0_4px_14px_-4px_rgba(0,113,227,0.22)] ring-[1.5px] ring-[#0071e3]'
+                            : 'shadow-xs ring-1 ring-black/[0.07] hover:ring-black/[0.16]'
+                        }`}
+                      >
+                        {isEditing ? (
+                          <div className="space-y-1.5">
+                            <input
+                              type="text"
+                              value={editingPageTitle}
+                              onChange={(e) => setEditingPageTitle(e.target.value)}
+                              placeholder="页面标题"
+                              className="w-full rounded-lg border border-black/[0.12] bg-[#f5f5f7]/60 px-2 py-1 text-[12px] font-medium text-[#1d1d1f] outline-none focus:border-[#0071e3] focus:bg-white"
+                            />
+                            {!isHome && (
+                              <input
+                                type="text"
+                                value={editingPageSlug}
+                                onChange={(e) => setEditingPageSlug(e.target.value)}
+                                placeholder="/pricing"
+                                className="w-full rounded-lg border border-black/[0.12] bg-[#f5f5f7]/60 px-2 py-1 font-mono text-[11px] text-[#3a3a3c] outline-none focus:border-[#0071e3] focus:bg-white"
+                              />
+                            )}
+                            <div className="flex items-center justify-end gap-1 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => setEditingPageId(null)}
+                                className="cursor-pointer rounded-md px-2 py-0.5 text-[11px] text-[#6e6e73] hover:bg-black/[0.05]"
+                              >
+                                取消
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onUpdatePageMeta(page.id, {
+                                    title: editingPageTitle,
+                                    ...(isHome ? {} : { slug: editingPageSlug }),
+                                  });
+                                  setEditingPageId(null);
+                                }}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#0071e3] px-2 py-0.5 text-[11px] font-semibold text-white"
+                              >
+                                <Check className="h-3 w-3" />
+                                <span>保存</span>
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => onSelectPage(page.id)}
+                              className="flex w-full cursor-pointer items-center justify-between gap-2 text-left"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  {isHome && (
+                                    <Home className="h-3 w-3 shrink-0 text-[#0071e3]" />
+                                  )}
+                                  <span
+                                    className={`truncate text-[12.5px] font-semibold ${
+                                      isActive ? 'text-[#0071e3]' : 'text-[#1d1d1f]'
+                                    }`}
+                                  >
+                                    {page.title}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-[#86868b]">
+                                  <span className="font-mono">{page.slug}</span>
+                                  <span>·</span>
+                                  <span>{page.document.blocks.length} 区块</span>
+                                  {outCount > 0 && (
+                                    <>
+                                      <span>·</span>
+                                      <span className="text-[#0071e3]">{outCount} 跳转</span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+
+                              {isActive && (
+                                <span className="shrink-0 rounded-full bg-[#0071e3]/10 px-2 py-0.5 text-[10px] font-semibold text-[#0071e3]">
+                                  当前
+                                </span>
+                              )}
+                            </button>
+
+                            <div className="mt-2 flex items-center justify-end gap-1 border-t border-black/[0.05] pt-1.5">
+                              <button
+                                type="button"
+                                title="修改标题与路由路径"
+                                onClick={() => {
+                                  setEditingPageId(page.id);
+                                  setEditingPageTitle(page.title);
+                                  setEditingPageSlug(page.slug);
+                                }}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-[#6e6e73] transition hover:bg-black/[0.05] hover:text-[#1d1d1f]"
+                              >
+                                <Pencil className="h-2.5 w-2.5" />
+                                <span>编辑</span>
+                              </button>
+                              {!isHome && (
+                                <button
+                                  type="button"
+                                  title="设为主页"
+                                  onClick={() => onSetHomePage(page.id)}
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-[#6e6e73] transition hover:bg-black/[0.05] hover:text-[#0071e3]"
+                                >
+                                  <Home className="h-2.5 w-2.5" />
+                                  <span>设主页</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                title="复制页面"
+                                onClick={() => onDuplicatePage(page.id)}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-[#6e6e73] transition hover:bg-black/[0.05] hover:text-[#1d1d1f]"
+                              >
+                                <Copy className="h-2.5 w-2.5" />
+                                <span>复制</span>
+                              </button>
+                              {site.pages.length > 1 && (
+                                <button
+                                  type="button"
+                                  title="删除页面"
+                                  onClick={() => onDeletePage(page.id)}
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-[#6e6e73] transition hover:bg-red-50 hover:text-red-600"
+                                >
+                                  <Trash2 className="h-2.5 w-2.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="shrink-0 space-y-1.5 border-t border-black/[0.07] bg-white/75 px-3 py-2.5">
+                  <button
+                    type="button"
+                    onClick={toggleRouteEdges}
+                    className="flex w-full cursor-pointer items-center justify-between rounded-xl bg-white px-2.5 py-2 text-[11.5px] font-semibold text-[#1d1d1f] shadow-xs ring-1 ring-black/[0.07] transition hover:ring-[#0071e3]/35"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <GitBranch className="h-3.5 w-3.5 text-[#0071e3]" />
+                      <span>画布路由连线 ({routeEdges.length})</span>
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        showRouteEdges
+                          ? 'bg-[#0071e3]/12 text-[#0071e3]'
+                          : 'bg-black/[0.05] text-[#86868b]'
+                      }`}
+                    >
+                      {showRouteEdges ? '已显示' : '已隐藏'}
+                    </span>
+                  </button>
+                  {brokenRouteCount > 0 && (
+                    <div className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[10.5px] font-medium text-amber-800 ring-1 ring-amber-200">
+                      检测到 {brokenRouteCount} 处按钮指向已删除页面，请在右侧属性栏重新绑定目标页
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Panel 1: Block Library with Native Puck Drag & Drop */}
             {activeRailPanel === 'blocks' && (

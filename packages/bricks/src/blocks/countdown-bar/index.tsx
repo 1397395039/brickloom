@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { resolveBrickColors, visibilityClassName } from '@brick/spec';
+import { BrickLink } from '../../runtime/NavigationContext.js';
 import { useBrandTheme } from '../../theme/BrandThemeProvider.js';
 import type { CountdownBarProps } from './schema.js';
 
@@ -119,7 +120,7 @@ export const CountdownBar: React.FC<CountdownBarProps> = ({
           )}
 
           {!time.expired && ctaText && (
-            <a
+            <BrickLink
               href={ctaUrl || '#products'}
               data-brick-cta="true"
               className={
@@ -134,7 +135,7 @@ export const CountdownBar: React.FC<CountdownBarProps> = ({
               }}
             >
               {ctaText}
-            </a>
+            </BrickLink>
           )}
         </div>
       </div>

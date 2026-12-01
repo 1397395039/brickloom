@@ -54,6 +54,7 @@ export const STUDIO_DICTIONARY: Dictionary = {
 };
 
 export type BrickIconKey =
+  | 'navbar'
   | 'hero'
   | 'countdown'
   | 'coupon'
@@ -77,6 +78,13 @@ export interface BrickVisualMeta {
 }
 
 export const BRICK_VISUAL_META: Record<string, BrickVisualMeta> = {
+  SiteNavbar: {
+    iconKey: 'navbar',
+    summary: '顶部多页路由导航栏、品牌标识与行动按钮',
+    tintBg: 'rgba(0, 113, 227, 0.12)',
+    tintColor: '#0071E3',
+    filterGroup: 'layout',
+  },
   HeroPromo: {
     iconKey: 'hero',
     summary: '品牌主视觉、核心标题与双转化按钮',

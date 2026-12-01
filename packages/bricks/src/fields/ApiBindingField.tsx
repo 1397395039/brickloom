@@ -12,6 +12,7 @@ import {
   type GoogleApiData,
   type GoogleApiResponse,
   type PageApiConfig,
+  type SitePageSummary,
   type UploadedAsset,
 } from '@brick/spec';
 
@@ -19,6 +20,8 @@ export interface StudioApiBridgeValue {
   pageDataSource?: PageApiConfig;
   pageApiResponse?: GoogleApiResponse | null;
   uploadedAssets?: UploadedAsset[];
+  sitePages?: readonly SitePageSummary[];
+  activePageId?: string;
   onOpenPageApiModal?: () => void;
 }
 

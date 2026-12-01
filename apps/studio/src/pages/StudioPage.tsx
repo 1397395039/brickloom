@@ -5,27 +5,37 @@ import { buildPuckConfig, StudioApiBridgeContext } from '@brick/bricks';
 import {
   createDefaultPageApiConfig,
   createEmptyPageDocument,
+  createSitePageId,
+  ensureUniquePageSlug,
+  getSiteHomePage,
+  migratePageToSiteDocument,
   pageDocumentToPuckData,
   puckDataToPageDocument,
   reconcileBrickVersions,
+  resolveSitePageBySlug,
+  toSitePageSummaries,
   walkPageBlocks,
   type BrandThemeTokens,
+  type BrickLinkTarget,
   type CustomBrickSpec,
   type GoogleApiResponse,
   type MerchantLink,
   type PageApiConfig,
   type PageDocument,
   type PuckCompatibleData,
+  type SiteDocument,
+  type SitePage,
   type UploadedAsset,
 } from '@brick/spec';
 import { BottomAiDock } from '../features/agent-chat/BottomAiDock.js';
 import { hydrateDocumentBlobsFromIndexedDb } from '../features/canvas/assetDb.js';
-import { useCanvasStore } from '../features/canvas/canvasStore.js';
+import { useCanvasStore, VIEWPORT_PRESET_WIDTH } from '../features/canvas/canvasStore.js';
 import { InfiniteCanvasWorkspace } from '../features/canvas/InfiniteCanvasWorkspace.js';
 import {
   loadCachedCustomBricks,
   saveCachedCustomBricks,
   savePageDocument,
+  saveSiteDocument,
 } from '../features/canvas/storage.js';
 import { StudioContext } from '../features/canvas/StudioContext.js';
 import { deleteProjectCamera } from '../features/canvas/workspacePrefs.js';
@@ -37,12 +47,15 @@ import { ProjectsModal } from '../features/projects/ProjectsModal.js';
 import {
   createDefaultCanvasLayout,
   createProjectRecord,
+  createSitePageFromPreset,
+  getProjectSite,
   loadStudioProjects,
   persistProjectsToStorage,
   saveProjectState,
   updateProjectListInMemory,
   type ProjectCanvasLayout,
   type StudioProjectRecord,
+  type SubPagePresetId,
 } from '../features/projects/projectStore.js';
 import { PublishModal } from '../features/publish/PublishModal.js';
 import { CanvasActionBar } from '../features/studio-shell/CanvasActionBar.js';
@@ -67,9 +80,14 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       initialProjectBundle.projects[0]!,
     [initialProjectBundle],
   );
-  const initialDoc = initialProject.document;
+  const initialSite = useMemo(() => getProjectSite(initialProject), [initialProject]);
+  const initialHomePage = useMemo(() => getSiteHomePage(initialSite), [initialSite]);
+  const initialDoc = initialHomePage.document;
   const [projects, setProjects] = useState<StudioProjectRecord[]>(initialProjectBundle.projects);
   const [activeProjectId, setActiveProjectId] = useState<string>(initialProjectBundle.activeId);
+  const [site, setSite] = useState<SiteDocument>(initialSite);
+  const [activePageId, setActivePageId] = useState<string>(initialHomePage.id);
+  const [canvasNavHistory, setCanvasNavHistory] = useState<string[]>([]);
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
 
   const [currentDoc, setCurrentDoc] = useState<PageDocument>(initialDoc);
@@ -112,6 +130,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
 
   const currentDocRef = useRef(currentDoc);
   const activeProjectIdRef = useRef(activeProjectId);
+  const siteRef = useRef(site);
+  const activePageIdRef = useRef(activePageId);
+  const canvasPreviewModeRef = useRef(canvasPreviewMode);
+  const restoreInteractiveOnMountRef = useRef(false);
   const puckDispatchRef = useRef<((action: any) => void) | null>(null);
   useEffect(() => {
     currentDocRef.current = currentDoc;
@@ -119,9 +141,22 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   useEffect(() => {
     activeProjectIdRef.current = activeProjectId;
   }, [activeProjectId]);
+  useEffect(() => {
+    siteRef.current = site;
+  }, [site]);
+  useEffect(() => {
+    activePageIdRef.current = activePageId;
+  }, [activePageId]);
+  useEffect(() => {
+    canvasPreviewModeRef.current = canvasPreviewMode;
+  }, [canvasPreviewMode]);
 
   const registerPuckDispatch = useCallback((fn: ((action: any) => void) | null) => {
     puckDispatchRef.current = fn;
+    if (fn && restoreInteractiveOnMountRef.current) {
+      restoreInteractiveOnMountRef.current = false;
+      fn({ type: 'setUi', ui: { previewMode: 'interactive' }, recordHistory: false });
+    }
   }, []);
 
   const projectsRef = useRef(projects);
@@ -130,7 +165,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   }, [projects]);
 
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingDocToPersistRef = useRef<PageDocument | null>(null);
+  const pendingDocToPersistRef = useRef<{ doc: PageDocument; site: SiteDocument } | null>(null);
   const layoutPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingLayoutToPersistRef = useRef<{
     projectId: string;
@@ -159,23 +194,29 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     }
   }, []);
 
-  const flushPersistNow = useCallback((doc: PageDocument) => {
+  const flushPersistNow = useCallback((doc: PageDocument, overrideSite?: SiteDocument) => {
     if (persistTimerRef.current) {
       clearTimeout(persistTimerRef.current);
       persistTimerRef.current = null;
     }
     pendingDocToPersistRef.current = null;
+    const nextSite = overrideSite ?? siteRef.current;
     const res = savePageDocument(doc);
+    const siteRes = saveSiteDocument(nextSite);
     const updatedProjects = updateProjectListInMemory(
       projectsRef.current,
       activeProjectIdRef.current,
       doc,
+      undefined,
+      nextSite,
     );
     projectsRef.current = updatedProjects;
     setProjects(updatedProjects);
     const projRes = persistProjectsToStorage(updatedProjects, activeProjectIdRef.current);
     if (!res.ok) {
       setSaveError(res.message);
+    } else if (!siteRes.ok) {
+      setSaveError(siteRes.message);
     } else if (!projRes.ok && projRes.message) {
       setSaveError(projRes.message);
     } else {
@@ -185,15 +226,17 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   }, []);
 
   const persistDoc = useCallback(
-    (doc: PageDocument) => {
-      pendingDocToPersistRef.current = doc;
+    (doc: PageDocument, overrideSite?: SiteDocument) => {
+      const targetSite = overrideSite ?? siteRef.current;
+      pendingDocToPersistRef.current = { doc, site: targetSite };
       if (persistTimerRef.current) {
         clearTimeout(persistTimerRef.current);
       }
       persistTimerRef.current = setTimeout(() => {
         persistTimerRef.current = null;
         if (pendingDocToPersistRef.current) {
-          flushPersistNow(pendingDocToPersistRef.current);
+          const { doc: d, site: s } = pendingDocToPersistRef.current;
+          flushPersistNow(d, s);
         }
       }, 260);
     },
@@ -264,7 +307,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   useEffect(() => {
     const onBeforeUnload = () => {
       if (pendingDocToPersistRef.current) {
-        flushPersistNow(pendingDocToPersistRef.current);
+        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
       }
       flushLayoutNow();
     };
@@ -272,14 +315,14 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
       if (pendingDocToPersistRef.current) {
-        flushPersistNow(pendingDocToPersistRef.current);
+        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
       }
       flushLayoutNow();
     };
   }, [flushLayoutNow, flushPersistNow]);
 
   const loadDocumentIntoStudio = useCallback(
-    (doc: PageDocument, options?: { remountCanvas?: boolean }) => {
+    (doc: PageDocument, options?: { remountCanvas?: boolean; preserveInteractive?: boolean }) => {
       setBrandTheme(doc.theme);
       setUploadedAssets(doc.assets ?? []);
       setMerchantLinks(doc.links ?? []);
@@ -292,6 +335,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       if (!options?.remountCanvas && puckDispatchRef.current) {
         puckDispatchRef.current({ type: 'setData', data: nextPuckData });
       } else {
+        restoreInteractiveOnMountRef.current = Boolean(options?.preserveInteractive);
         setPuckDataForMount(nextPuckData);
         setPuckVersionKey((k) => k + 1);
       }
@@ -299,7 +343,291 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     [],
   );
 
-  // Hydrate any IndexedDB-offloaded image blobs on startup
+  const patchActivePageInSite = useCallback(
+    (updater: (page: SitePage, prevSite: SiteDocument) => SitePage, sitePatch?: Partial<SiteDocument>): SiteDocument => {
+      const prevSite = siteRef.current;
+      const targetId = activePageIdRef.current;
+      const nextSite: SiteDocument = {
+        ...prevSite,
+        ...sitePatch,
+        pages: prevSite.pages.map((p) => (p.id === targetId ? updater(p, prevSite) : p)),
+      };
+      siteRef.current = nextSite;
+      setSite(nextSite);
+      return nextSite;
+    },
+    [],
+  );
+
+  const activePage = useMemo(
+    () => site.pages.find((p) => p.id === activePageId) ?? getSiteHomePage(site),
+    [activePageId, site],
+  );
+
+  const sitePages = useMemo(() => toSitePageSummaries(site), [site]);
+
+  const handleSelectPage = useCallback(
+    (targetPageId: string, options?: { pushHistory?: boolean; preserveInteractive?: boolean }) => {
+      if (pendingDocToPersistRef.current) {
+        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
+      }
+      if (targetPageId === activePageIdRef.current) return;
+      const target = siteRef.current.pages.find((p) => p.id === targetPageId);
+      if (!target) return;
+      if (options?.pushHistory) {
+        const prevId = activePageIdRef.current;
+        setCanvasNavHistory((h) => [...h.slice(-19), prevId]);
+      } else {
+        setCanvasNavHistory([]);
+      }
+      activePageIdRef.current = target.id;
+      setActivePageId(target.id);
+      loadDocumentIntoStudio(target.document, {
+        remountCanvas: true,
+        preserveInteractive: options?.preserveInteractive,
+      });
+    },
+    [flushPersistNow, loadDocumentIntoStudio],
+  );
+
+  const handleCanvasGoBack = useCallback(() => {
+    setCanvasNavHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const nextHistory = prev.slice(0, -1);
+      const backPageId = prev[prev.length - 1]!;
+      const target = siteRef.current.pages.find((p) => p.id === backPageId);
+      if (target) {
+        activePageIdRef.current = target.id;
+        setActivePageId(target.id);
+        loadDocumentIntoStudio(target.document, {
+          remountCanvas: true,
+          preserveInteractive: canvasPreviewModeRef.current === 'interactive',
+        });
+      }
+      return nextHistory;
+    });
+  }, [loadDocumentIntoStudio]);
+
+  const handleNavigateLink = useCallback(
+    (target: BrickLinkTarget) => {
+      if (target.kind === 'back') {
+        handleCanvasGoBack();
+        return;
+      }
+      if (target.kind === 'page') {
+        handleSelectPage(target.pageId, {
+          pushHistory: true,
+          preserveInteractive: canvasPreviewModeRef.current === 'interactive',
+        });
+        return;
+      }
+      if (target.kind === 'path') {
+        const matched = resolveSitePageBySlug(siteRef.current, target.path);
+        if (matched) {
+          handleSelectPage(matched.id, {
+            pushHistory: true,
+            preserveInteractive: canvasPreviewModeRef.current === 'interactive',
+          });
+        }
+      }
+    },
+    [handleCanvasGoBack, handleSelectPage],
+  );
+
+  const handleCreatePage = useCallback(
+    (preset: SubPagePresetId = 'blank') => {
+      if (pendingDocToPersistRef.current) {
+        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
+      }
+      const presetW = VIEWPORT_PRESET_WIDTH[useCanvasStore.getState().viewportPreset];
+      const newPage = createSitePageFromPreset(siteRef.current, preset, presetW);
+      const nextSite: SiteDocument = {
+        ...siteRef.current,
+        pages: [...siteRef.current.pages, newPage],
+      };
+      siteRef.current = nextSite;
+      setSite(nextSite);
+      activePageIdRef.current = newPage.id;
+      setActivePageId(newPage.id);
+      setCanvasNavHistory([]);
+      loadDocumentIntoStudio(newPage.document, { remountCanvas: true });
+      flushPersistNow(newPage.document, nextSite);
+      window.setTimeout(() => useCanvasStore.getState().requestFitView(), 60);
+    },
+    [flushPersistNow, loadDocumentIntoStudio],
+  );
+
+  const handleDuplicatePage = useCallback(
+    (pageId: string) => {
+      if (pendingDocToPersistRef.current) {
+        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
+      }
+      const source = siteRef.current.pages.find((p) => p.id === pageId);
+      if (!source) return;
+      const presetW = VIEWPORT_PRESET_WIDTH[useCanvasStore.getState().viewportPreset];
+      const existingSlugs = siteRef.current.pages.map((p) => p.slug);
+      const copyTitle = `${source.title} 副本`;
+      const copySlug = ensureUniquePageSlug(`${source.slug === '/' ? '/home' : source.slug}-copy`, existingSlugs, false);
+      const copyDoc: PageDocument = structuredClone(source.document);
+      copyDoc.title = copyTitle;
+      const srcPos = source.canvasPosition ?? { x: 0, y: 0 };
+      const copyPage: SitePage = {
+        id: createSitePageId(),
+        slug: copySlug,
+        title: copyTitle,
+        isHome: false,
+        document: copyDoc,
+        canvasPosition: { x: Math.round(srcPos.x + presetW + 120), y: Math.round(srcPos.y) },
+      };
+      const nextSite: SiteDocument = {
+        ...siteRef.current,
+        pages: [...siteRef.current.pages, copyPage],
+      };
+      siteRef.current = nextSite;
+      setSite(nextSite);
+      activePageIdRef.current = copyPage.id;
+      setActivePageId(copyPage.id);
+      loadDocumentIntoStudio(copyPage.document, { remountCanvas: true });
+      flushPersistNow(copyPage.document, nextSite);
+    },
+    [flushPersistNow, loadDocumentIntoStudio],
+  );
+
+  const handleUpdatePageMeta = useCallback(
+    (pageId: string, patch: { title?: string; slug?: string }) => {
+      const prevSite = siteRef.current;
+      const otherSlugs = prevSite.pages.filter((p) => p.id !== pageId).map((p) => p.slug);
+      const nextSite: SiteDocument = {
+        ...prevSite,
+        pages: prevSite.pages.map((p) => {
+          if (p.id !== pageId) return p;
+          const isHome = p.id === prevSite.homePageId || p.isHome;
+          const nextTitle = patch.title !== undefined ? patch.title.trim() || p.title : p.title;
+          const nextSlug =
+            patch.slug !== undefined && !isHome
+              ? ensureUniquePageSlug(patch.slug, otherSlugs, false)
+              : p.slug;
+          return {
+            ...p,
+            title: nextTitle,
+            slug: nextSlug,
+            document: { ...p.document, title: nextTitle },
+          };
+        }),
+      };
+      siteRef.current = nextSite;
+      setSite(nextSite);
+      const updatedActive =
+        nextSite.pages.find((p) => p.id === activePageIdRef.current) ?? getSiteHomePage(nextSite);
+      if (pageId === activePageIdRef.current) {
+        currentDocRef.current = updatedActive.document;
+        setCurrentDoc(updatedActive.document);
+        if (puckDispatchRef.current) {
+          puckDispatchRef.current({
+            type: 'setData',
+            data: pageDocumentToPuckData(updatedActive.document),
+          });
+        }
+      }
+      flushPersistNow(updatedActive.document, nextSite);
+    },
+    [flushPersistNow],
+  );
+
+  const handleSetHomePage = useCallback(
+    (pageId: string) => {
+      const prevSite = siteRef.current;
+      if (prevSite.homePageId === pageId) return;
+      const takenSlugs = new Set<string>(['/']);
+      const nextPages = prevSite.pages.map((p) => {
+        if (p.id === pageId) {
+          return { ...p, isHome: true, slug: '/' };
+        }
+        const slug =
+          p.slug === '/'
+            ? ensureUniquePageSlug('/page', takenSlugs, false)
+            : ensureUniquePageSlug(p.slug, takenSlugs, false);
+        takenSlugs.add(slug);
+        return { ...p, isHome: false, slug };
+      });
+      const nextSite: SiteDocument = {
+        ...prevSite,
+        homePageId: pageId,
+        pages: nextPages,
+      };
+      siteRef.current = nextSite;
+      setSite(nextSite);
+      flushPersistNow(currentDocRef.current, nextSite);
+    },
+    [flushPersistNow],
+  );
+
+  const handleDeletePage = useCallback(
+    (pageId: string) => {
+      const prevSite = siteRef.current;
+      if (prevSite.pages.length <= 1) return;
+      const remaining = prevSite.pages.filter((p) => p.id !== pageId);
+      const nextHomeId =
+        prevSite.homePageId === pageId ? remaining[0]!.id : prevSite.homePageId;
+      const nextPages = remaining.map((p) =>
+        p.id === nextHomeId ? { ...p, isHome: true, slug: '/' } : p,
+      );
+      const nextSite: SiteDocument = {
+        ...prevSite,
+        homePageId: nextHomeId,
+        pages: nextPages,
+      };
+      siteRef.current = nextSite;
+      setSite(nextSite);
+
+      if (activePageIdRef.current === pageId) {
+        const fallbackPage = nextPages.find((p) => p.id === nextHomeId) ?? nextPages[0]!;
+        activePageIdRef.current = fallbackPage.id;
+        setActivePageId(fallbackPage.id);
+        setCanvasNavHistory([]);
+        loadDocumentIntoStudio(fallbackPage.document, { remountCanvas: true });
+        flushPersistNow(fallbackPage.document, nextSite);
+      } else {
+        flushPersistNow(currentDocRef.current, nextSite);
+      }
+    },
+    [flushPersistNow, loadDocumentIntoStudio],
+  );
+
+  const handleUpdatePagePositions = useCallback(
+    (positionsMap: Record<string, { x: number; y: number }>) => {
+      const prevSite = siteRef.current;
+      let changed = false;
+      const nextPages = prevSite.pages.map((p) => {
+        const nextPos = positionsMap[p.id];
+        if (!nextPos) return p;
+        if (p.canvasPosition?.x === nextPos.x && p.canvasPosition?.y === nextPos.y) return p;
+        changed = true;
+        return { ...p, canvasPosition: { x: nextPos.x, y: nextPos.y } };
+      });
+      if (!changed) return;
+      const nextSite: SiteDocument = { ...prevSite, pages: nextPages };
+      siteRef.current = nextSite;
+      setSite(nextSite);
+      persistDoc(currentDocRef.current, nextSite);
+    },
+    [persistDoc],
+  );
+
+  const dispatchBrickNavigate = useCallback((target: BrickLinkTarget) => {
+    window.dispatchEvent(new CustomEvent<BrickLinkTarget>('brick:canvas-navigate', { detail: target }));
+  }, []);
+
+  useEffect(() => {
+    const onCanvasNavigate = (e: Event) => {
+      const target = (e as CustomEvent<BrickLinkTarget>).detail;
+      if (target) {
+        handleNavigateLink(target);
+      }
+    };
+    window.addEventListener('brick:canvas-navigate', onCanvasNavigate);
+    return () => window.removeEventListener('brick:canvas-navigate', onCanvasNavigate);
+  }, [handleNavigateLink]);
   useEffect(() => {
     let active = true;
     void hydrateDocumentBlobsFromIndexedDb(initialDoc).then((hydrated) => {
@@ -337,8 +665,20 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         dataSource: pageDataSource,
         initialApiResponse: liveApiResponse,
         editMode: canvasPreviewMode === 'edit',
+        sitePages,
+        activePageId,
+        onNavigate: dispatchBrickNavigate,
       }),
-    [brandTheme, customBricks, pageDataSource, liveApiResponse, canvasPreviewMode],
+    [
+      brandTheme,
+      customBricks,
+      pageDataSource,
+      liveApiResponse,
+      canvasPreviewMode,
+      sitePages,
+      activePageId,
+      dispatchBrickNavigate,
+    ],
   );
 
   const handlePuckChange = (nextData: any) => {
@@ -357,17 +697,32 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     const synced: PageDocument = { ...baseSynced, brickVersions: reconciledVersions };
     currentDocRef.current = synced;
     setCurrentDoc(synced);
-    persistDoc(synced);
+    const nextSite = patchActivePageInSite((p) => ({
+      ...p,
+      title: synced.title || p.title,
+      document: synced,
+    }));
+    persistDoc(synced, nextSite);
   };
 
   const handleBrandThemeChange = useCallback(
     (nextTheme: BrandThemeTokens) => {
       setBrandTheme(nextTheme);
-      setCurrentDoc((prev) => {
-        const updated = { ...prev, theme: nextTheme };
-        persistDoc(updated);
-        return updated;
-      });
+      const updatedDoc = { ...currentDocRef.current, theme: nextTheme };
+      currentDocRef.current = updatedDoc;
+      setCurrentDoc(updatedDoc);
+      const prevSite = siteRef.current;
+      const nextSite: SiteDocument = {
+        ...prevSite,
+        sharedTheme: nextTheme,
+        pages: prevSite.pages.map((p) => ({
+          ...p,
+          document: { ...p.document, theme: nextTheme },
+        })),
+      };
+      siteRef.current = nextSite;
+      setSite(nextSite);
+      persistDoc(updatedDoc, nextSite);
     },
     [persistDoc],
   );
@@ -375,11 +730,21 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   const handleAssetsChange = useCallback(
     (nextAssets: UploadedAsset[]) => {
       setUploadedAssets(nextAssets);
-      setCurrentDoc((prev) => {
-        const updated = { ...prev, assets: nextAssets };
-        persistDoc(updated);
-        return updated;
-      });
+      const updatedDoc = { ...currentDocRef.current, assets: nextAssets };
+      currentDocRef.current = updatedDoc;
+      setCurrentDoc(updatedDoc);
+      const prevSite = siteRef.current;
+      const nextSite: SiteDocument = {
+        ...prevSite,
+        sharedAssets: nextAssets,
+        pages: prevSite.pages.map((p) => ({
+          ...p,
+          document: { ...p.document, assets: nextAssets },
+        })),
+      };
+      siteRef.current = nextSite;
+      setSite(nextSite);
+      persistDoc(updatedDoc, nextSite);
     },
     [persistDoc],
   );
@@ -387,13 +752,13 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   const handleLinksChange = useCallback(
     (nextLinks: MerchantLink[]) => {
       setMerchantLinks(nextLinks);
-      setCurrentDoc((prev) => {
-        const updated = { ...prev, links: nextLinks };
-        persistDoc(updated);
-        return updated;
-      });
+      const updatedDoc = { ...currentDocRef.current, links: nextLinks };
+      currentDocRef.current = updatedDoc;
+      setCurrentDoc(updatedDoc);
+      const nextSite = patchActivePageInSite((p) => ({ ...p, document: updatedDoc }));
+      persistDoc(updatedDoc, nextSite);
     },
-    [persistDoc],
+    [patchActivePageInSite, persistDoc],
   );
 
   const handleCustomBricksChange = useCallback((nextItems: CustomBrickSpec[]) => {
@@ -435,7 +800,8 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       };
       currentDocRef.current = updated;
       setCurrentDoc(updated);
-      persistDoc(updated);
+      const nextSite = patchActivePageInSite((p) => ({ ...p, document: updated }));
+      persistDoc(updated, nextSite);
       const nextPuckData = pageDocumentToPuckData(updated);
       if (puckDispatchRef.current) {
         puckDispatchRef.current({ type: 'setData', data: nextPuckData });
@@ -444,7 +810,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         setPuckVersionKey((k) => k + 1);
       }
     },
-    [persistDoc],
+    [patchActivePageInSite, persistDoc],
   );
 
   const handleSaveApiConfig = useCallback(
@@ -456,9 +822,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       const updated = { ...currentDocRef.current, dataSource: nextConfig };
       currentDocRef.current = updated;
       setCurrentDoc(updated);
-      flushPersistNow(updated);
+      const nextSite = patchActivePageInSite((p) => ({ ...p, document: updated }));
+      flushPersistNow(updated, nextSite);
     },
-    [flushPersistNow],
+    [flushPersistNow, patchActivePageInSite],
   );
 
   const openWorkbench = useCallback(() => {
@@ -507,27 +874,35 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
 
   const handleRestorePublishedDoc = useCallback(
     (doc: PageDocument) => {
+      const nextSite = patchActivePageInSite((p) => ({ ...p, document: doc }));
       loadDocumentIntoStudio(doc, { remountCanvas: false });
-      persistDoc(doc);
+      persistDoc(doc, nextSite);
     },
-    [loadDocumentIntoStudio, persistDoc],
+    [loadDocumentIntoStudio, patchActivePageInSite, persistDoc],
   );
 
   const handleSwitchProject = useCallback(
     (projectId: string) => {
       if (pendingDocToPersistRef.current) {
-        flushPersistNow(pendingDocToPersistRef.current);
+        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
       }
       flushLayoutNow();
       const target = projectsRef.current.find((p) => p.id === projectId);
       if (!target) return;
+      const targetSite = getProjectSite(target);
+      const targetHome = getSiteHomePage(targetSite);
       activeProjectIdRef.current = projectId;
       setActiveProjectId(projectId);
+      siteRef.current = targetSite;
+      setSite(targetSite);
+      activePageIdRef.current = targetHome.id;
+      setActivePageId(targetHome.id);
+      setCanvasNavHistory([]);
       useCanvasStore.getState().hydrateProjectCanvasState(projectId, target.canvasLayout);
-      saveProjectState(projectsRef.current, projectId, target.document);
-      loadDocumentIntoStudio(target.document, { remountCanvas: true });
-      void hydrateDocumentBlobsFromIndexedDb(target.document).then((hydrated) => {
-        if (hydrated !== target.document && activeProjectIdRef.current === projectId) {
+      saveProjectState(projectsRef.current, projectId, targetHome.document, undefined, targetSite);
+      loadDocumentIntoStudio(targetHome.document, { remountCanvas: true });
+      void hydrateDocumentBlobsFromIndexedDb(targetHome.document).then((hydrated) => {
+        if (hydrated !== targetHome.document && activeProjectIdRef.current === projectId) {
           loadDocumentIntoStudio(hydrated, { remountCanvas: true });
         }
       });
@@ -538,17 +913,26 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   const handleCreateProjectFromTemplate = useCallback(
     (templateId: string) => {
       if (pendingDocToPersistRef.current) {
-        flushPersistNow(pendingDocToPersistRef.current);
+        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
       }
       flushLayoutNow();
       const created = createProjectRecord(templateId);
       created.canvasLayout = createDefaultCanvasLayout();
+      const createdSite = getProjectSite(created);
+      const createdHome = getSiteHomePage(createdSite);
       const nextList = [created, ...projectsRef.current];
       activeProjectIdRef.current = created.id;
       setActiveProjectId(created.id);
+      siteRef.current = createdSite;
+      setSite(createdSite);
+      activePageIdRef.current = createdHome.id;
+      setActivePageId(createdHome.id);
+      setCanvasNavHistory([]);
       useCanvasStore.getState().hydrateProjectCanvasState(created.id, created.canvasLayout);
-      setProjects(saveProjectState(nextList, created.id, created.document, created.canvasLayout));
-      loadDocumentIntoStudio(created.document, { remountCanvas: true });
+      setProjects(
+        saveProjectState(nextList, created.id, createdHome.document, created.canvasLayout, createdSite),
+      );
+      loadDocumentIntoStudio(createdHome.document, { remountCanvas: true });
     },
     [flushLayoutNow, flushPersistNow, loadDocumentIntoStudio],
   );
@@ -559,15 +943,18 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       const source = projectsRef.current.find((p) => p.id === projectId);
       if (!source) return;
       const now = new Date().toISOString();
-      const copyDoc: PageDocument = structuredClone(source.document);
-      copyDoc.title = `${source.name} (副本)`;
+      const copySite = structuredClone(getProjectSite(source));
+      copySite.name = `${source.name} (副本)`;
+      const copyDoc = getSiteHomePage(copySite).document;
+      copyDoc.title = copySite.name;
       const copy: StudioProjectRecord = {
         id: `proj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
-        name: copyDoc.title,
+        name: copySite.name,
         templateId: source.templateId,
         createdAt: now,
         updatedAt: now,
         document: copyDoc,
+        site: copySite,
         ...(source.canvasLayout ? { canvasLayout: structuredClone(source.canvasLayout) } : {}),
       };
       const nextList = [copy, ...projectsRef.current];
@@ -578,23 +965,27 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
 
   const handleRenameProject = useCallback(
     (projectId: string, nextName: string) => {
-      const nextList = projectsRef.current.map((p) =>
-        p.id === projectId
-          ? {
-              ...p,
-              name: nextName,
-              updatedAt: new Date().toISOString(),
-              document: { ...p.document, title: nextName },
-            }
-          : p,
-      );
+      const nextList = projectsRef.current.map((p) => {
+        if (p.id !== projectId) return p;
+        const baseSite = getProjectSite(p);
+        const nextSite: SiteDocument = { ...baseSite, name: nextName };
+        return {
+          ...p,
+          name: nextName,
+          updatedAt: new Date().toISOString(),
+          document: { ...p.document, title: nextName },
+          site: nextSite,
+        };
+      });
       setProjects(saveProjectState(nextList, activeProjectIdRef.current));
       if (projectId === activeProjectIdRef.current) {
-        const updated = { ...currentDocRef.current, title: nextName };
-        loadDocumentIntoStudio(updated, { remountCanvas: false });
+        const nextSite: SiteDocument = { ...siteRef.current, name: nextName };
+        siteRef.current = nextSite;
+        setSite(nextSite);
+        saveSiteDocument(nextSite);
       }
     },
-    [loadDocumentIntoStudio],
+    [],
   );
 
   const handleDeleteProject = useCallback(
@@ -607,44 +998,60 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       const nextList = projectsRef.current.filter((p) => p.id !== projectId);
       let nextActive = activeProjectIdRef.current;
       let nextDoc: PageDocument | undefined;
+      let nextSiteToSave: SiteDocument | undefined;
       if (projectId === nextActive) {
         const nextProject = nextList[0]!;
         nextActive = nextProject.id;
-        nextDoc = nextProject.document;
+        nextSiteToSave = getProjectSite(nextProject);
+        const nextHome = getSiteHomePage(nextSiteToSave);
+        nextDoc = nextHome.document;
         activeProjectIdRef.current = nextActive;
         setActiveProjectId(nextActive);
+        siteRef.current = nextSiteToSave;
+        setSite(nextSiteToSave);
+        activePageIdRef.current = nextHome.id;
+        setActivePageId(nextHome.id);
+        setCanvasNavHistory([]);
         useCanvasStore
           .getState()
           .hydrateProjectCanvasState(nextActive, nextProject.canvasLayout);
         loadDocumentIntoStudio(nextDoc, { remountCanvas: true });
       }
-      setProjects(saveProjectState(nextList, nextActive, nextDoc));
+      setProjects(saveProjectState(nextList, nextActive, nextDoc, undefined, nextSiteToSave));
     },
     [loadDocumentIntoStudio],
   );
 
   const handleImportProjectDocument = useCallback(
-    (doc: PageDocument) => {
+    (doc: PageDocument, importedSite?: SiteDocument) => {
       if (pendingDocToPersistRef.current) {
-        flushPersistNow(pendingDocToPersistRef.current);
+        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
       }
       flushLayoutNow();
       const now = new Date().toISOString();
       const defaultLayout = createDefaultCanvasLayout();
+      const nextSite = importedSite ?? migratePageToSiteDocument(doc, { name: doc.title || '导入活动页' });
+      const home = getSiteHomePage(nextSite);
       const created: StudioProjectRecord = {
         id: `proj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
-        name: doc.title || '导入活动页',
+        name: nextSite.name || home.document.title || '导入活动页',
         createdAt: now,
         updatedAt: now,
-        document: doc,
+        document: home.document,
+        site: nextSite,
         canvasLayout: defaultLayout,
       };
       const nextList = [created, ...projectsRef.current];
       activeProjectIdRef.current = created.id;
       setActiveProjectId(created.id);
+      siteRef.current = nextSite;
+      setSite(nextSite);
+      activePageIdRef.current = home.id;
+      setActivePageId(home.id);
+      setCanvasNavHistory([]);
       useCanvasStore.getState().hydrateProjectCanvasState(created.id, defaultLayout);
-      setProjects(saveProjectState(nextList, created.id, doc, defaultLayout));
-      loadDocumentIntoStudio(doc, { remountCanvas: true });
+      setProjects(saveProjectState(nextList, created.id, home.document, defaultLayout, nextSite));
+      loadDocumentIntoStudio(home.document, { remountCanvas: true });
     },
     [flushLayoutNow, flushPersistNow, loadDocumentIntoStudio],
   );
@@ -659,9 +1066,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       blocks: [],
       zones: {},
     });
+    const nextSite = patchActivePageInSite((p) => ({ ...p, document: emptyDoc }));
     loadDocumentIntoStudio(emptyDoc, { remountCanvas: false });
-    persistDoc(emptyDoc);
-  }, [loadDocumentIntoStudio, persistDoc]);
+    persistDoc(emptyDoc, nextSite);
+  }, [loadDocumentIntoStudio, patchActivePageInSite, persistDoc]);
 
   const componentBoundCount = useMemo(() => {
     let count = 0;
@@ -673,6 +1081,20 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
 
   const studioCtx = useMemo(
     () => ({
+      site,
+      activePageId,
+      activePage,
+      sitePages,
+      onSelectPage: (pageId: string) => handleSelectPage(pageId),
+      onCreatePage: handleCreatePage,
+      onDuplicatePage: handleDuplicatePage,
+      onUpdatePageMeta: handleUpdatePageMeta,
+      onSetHomePage: handleSetHomePage,
+      onDeletePage: handleDeletePage,
+      onUpdatePagePositions: handleUpdatePagePositions,
+      onNavigateLink: handleNavigateLink,
+      canGoBackInCanvas: canvasNavHistory.length > 0,
+      onCanvasGoBack: handleCanvasGoBack,
       currentDoc,
       brandTheme,
       onBrandThemeChange: handleBrandThemeChange,
@@ -709,6 +1131,20 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       onAskAiForSelection: handleAskAiForSelection,
     }),
     [
+      site,
+      activePageId,
+      activePage,
+      sitePages,
+      handleSelectPage,
+      handleCreatePage,
+      handleDuplicatePage,
+      handleUpdatePageMeta,
+      handleSetHomePage,
+      handleDeletePage,
+      handleUpdatePagePositions,
+      handleNavigateLink,
+      canvasNavHistory.length,
+      handleCanvasGoBack,
       currentDoc,
       brandTheme,
       handleBrandThemeChange,
@@ -747,9 +1183,11 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       pageDataSource,
       pageApiResponse: liveApiResponse,
       uploadedAssets,
+      sitePages,
+      activePageId,
       onOpenPageApiModal: openApiConfig,
     }),
-    [pageDataSource, liveApiResponse, uploadedAssets, openApiConfig],
+    [pageDataSource, liveApiResponse, uploadedAssets, sitePages, activePageId, openApiConfig],
   );
 
   const puckOverrides = useMemo(

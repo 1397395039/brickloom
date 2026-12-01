@@ -1,6 +1,7 @@
 import React from 'react';
 import { Check } from 'lucide-react';
 import { resolveBrickColors, visibilityClassName } from '@brick/spec';
+import { BrickLink } from '../../runtime/NavigationContext.js';
 import type { PricingTiersProps } from './schema.js';
 
 export const PricingTiers: React.FC<PricingTiersProps> = ({
@@ -127,7 +128,7 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                   </ul>
                 </div>
 
-                <a
+                <BrickLink
                   href={tier.ctaUrl || '#lead-form'}
                   className="mt-8 inline-flex w-full items-center justify-center px-5 py-3 text-sm font-semibold transition-opacity hover:opacity-90"
                   style={{
@@ -146,7 +147,7 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                   }}
                 >
                   {tier.ctaText}
-                </a>
+                </BrickLink>
               </div>
             );
           })}

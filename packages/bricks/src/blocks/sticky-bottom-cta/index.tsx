@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Copy, MessageCircle } from 'lucide-react';
 import { resolveBrickColors, visibilityClassName } from '@brick/spec';
+import { BrickLink } from '../../runtime/NavigationContext.js';
 import {
   Button,
   Dialog,
@@ -87,7 +88,7 @@ export const StickyBottomCta: React.FC<StickyBottomCtaProps> = ({
             </Button>
           )}
 
-          <a
+          <BrickLink
             href={ctaUrl || '#lead-form'}
             className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap px-5 text-xs font-bold transition-opacity hover:opacity-90 sm:px-6 sm:text-sm"
             style={{
@@ -97,7 +98,7 @@ export const StickyBottomCta: React.FC<StickyBottomCtaProps> = ({
             }}
           >
             {ctaText}
-          </a>
+          </BrickLink>
         </div>
       </div>
 

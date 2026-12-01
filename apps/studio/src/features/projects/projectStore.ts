@@ -1,12 +1,26 @@
 import { BRICK_CATALOG_MAP } from '@brick/bricks/catalog';
 import {
+  buildPageLinkUrl,
   createEmptyPageDocument,
+  createEmptySitePage,
+  ensureUniquePageSlug,
   generateSafeThemeFromSeed,
+  getSiteHomePage,
+  migratePageToSiteDocument,
+  normalizeSiteDocument,
+  PAGE_BACK_LINK,
   PageDocumentSchema,
   type PageDocument,
+  type SiteDocument,
+  type SitePage,
   type ThemePresetId,
 } from '@brick/spec';
-import { createStarterCampaignDocument, loadSavedPageDocument, savePageDocument } from '../canvas/storage.js';
+import {
+  createStarterCampaignDocument,
+  loadSavedPageDocument,
+  savePageDocument,
+  saveSiteDocument,
+} from '../canvas/storage.js';
 
 const PROJECTS_LIST_KEY = 'brick_studio_projects_v1';
 const ACTIVE_PROJECT_KEY = 'brick_studio_active_project_v1';
@@ -31,7 +45,125 @@ export interface StudioProjectRecord {
   createdAt: string;
   updatedAt: string;
   document: PageDocument;
+  site?: SiteDocument;
   canvasLayout?: ProjectCanvasLayout;
+}
+
+export function getProjectSite(project: Pick<StudioProjectRecord, 'name' | 'document' | 'site'>): SiteDocument {
+  if (project.site) {
+    try {
+      return normalizeSiteDocument(project.site);
+    } catch {
+      // Fall through to migrating single-page document
+    }
+  }
+  return migratePageToSiteDocument(project.document, { name: project.name });
+}
+
+export type SubPagePresetId = 'blank' | 'detail' | 'pricing' | 'lead';
+
+export function createSitePageFromPreset(
+  site: SiteDocument,
+  preset: SubPagePresetId,
+  artboardWidth = 1280,
+): SitePage {
+  const existingSlugs = site.pages.map((p) => p.slug);
+  const homePage = getSiteHomePage(site);
+  const homeUrl = buildPageLinkUrl(homePage.id);
+
+  // Place new page neatly to the right of the rightmost existing artboard
+  let maxRightX = 0;
+  let baseY = 0;
+  site.pages.forEach((p, idx) => {
+    const pos = p.canvasPosition ?? { x: idx * (artboardWidth + 120), y: 0 };
+    if (idx === 0) baseY = pos.y;
+    maxRightX = Math.max(maxRightX, pos.x + artboardWidth);
+  });
+  const canvasPosition = { x: Math.round(maxRightX + 120), y: Math.round(baseY) };
+
+  const makeNavBlock = (currentTitle: string) =>
+    makeBlock('SiteNavbar', 0, {
+      brandText: site.sharedTheme.brandName,
+      links: [
+        { label: homePage.title.slice(0, 8) || '首页', linkUrl: homeUrl },
+        { label: currentTitle, linkUrl: '#hero' },
+      ],
+      ctaText: '返回首页',
+      ctaUrl: PAGE_BACK_LINK,
+    });
+
+  if (preset === 'detail') {
+    const title = '商品详情';
+    const slug = ensureUniquePageSlug('/detail', existingSlugs, false);
+    const doc = createEmptyPageDocument({
+      title: `${site.sharedTheme.brandName} · ${title}`,
+      theme: site.sharedTheme,
+      assets: site.sharedAssets,
+      blocks: [
+        makeNavBlock(title),
+        makeBlock('HeroPromo', 1, {
+          headline: '星级旗舰单品深度拆解，一眼看懂核心工艺',
+          subheadline: '严选原料与实验室级品控标准，支持 7 天无忧退换与顺丰直发',
+          ctaText: '返回活动主会场',
+          ctaUrl: homeUrl,
+          secondaryCtaText: '返回上一页',
+          secondaryCtaUrl: PAGE_BACK_LINK,
+        }),
+        makeBlock('FeatureBento', 2, { title: '核心工艺与参数对比', subtitle: '用真实细节说话' }),
+        makeBlock('FaqAccordion', 3),
+      ],
+    });
+    return createEmptySitePage({ title, slug, isHome: false, document: doc, canvasPosition });
+  }
+
+  if (preset === 'pricing') {
+    const title = '套餐定价';
+    const slug = ensureUniquePageSlug('/pricing', existingSlugs, false);
+    const doc = createEmptyPageDocument({
+      title: `${site.sharedTheme.brandName} · ${title}`,
+      theme: site.sharedTheme,
+      assets: site.sharedAssets,
+      blocks: [
+        makeNavBlock(title),
+        makeBlock('PricingTiers', 1, {
+          title: '选择适合你的版本方案',
+          subtitle: '支持企业采购发票与专属客服顾问',
+        }),
+        makeBlock('MarqueeReviews', 2, { title: '老客户真实口碑' }),
+        makeBlock('FaqAccordion', 3),
+      ],
+    });
+    return createEmptySitePage({ title, slug, isHome: false, document: doc, canvasPosition });
+  }
+
+  if (preset === 'lead') {
+    const title = '预约咨询';
+    const slug = ensureUniquePageSlug('/contact', existingSlugs, false);
+    const doc = createEmptyPageDocument({
+      title: `${site.sharedTheme.brandName} · ${title}`,
+      theme: site.sharedTheme,
+      assets: site.sharedAssets,
+      blocks: [
+        makeNavBlock(title),
+        makeBlock('LeadForm', 1, {
+          title: '预约专属顾问与限时体验资格',
+          submitText: '提交预约信息',
+        }),
+        makeBlock('FaqAccordion', 2),
+      ],
+    });
+    return createEmptySitePage({ title, slug, isHome: false, document: doc, canvasPosition });
+  }
+
+  const title = `页面 ${site.pages.length + 1}`;
+  const slug = ensureUniquePageSlug(`/page-${site.pages.length + 1}`, existingSlugs, false);
+  const doc = createEmptyPageDocument({
+    title,
+    theme: site.sharedTheme,
+    assets: site.sharedAssets,
+    blocks: [makeNavBlock(title)],
+  });
+  return createEmptySitePage({ title, slug, isHome: false, document: doc, canvasPosition });
 }
 
 export function createDefaultCanvasLayout(): ProjectCanvasLayout {
@@ -241,7 +373,19 @@ export function loadStudioProjects(): { projects: StudioProjectRecord[]; activeI
           .filter((p: any) => p && typeof p.id === 'string' && p.document && Array.isArray(p.document.blocks))
           .map((p: any) => {
             const layout = sanitizeCanvasLayout(p.canvasLayout);
-            return layout ? { ...p, canvasLayout: layout } : { ...p, canvasLayout: undefined };
+            let site: SiteDocument | undefined;
+            if (p.site) {
+              try {
+                site = normalizeSiteDocument(p.site);
+              } catch {
+                site = migratePageToSiteDocument(p.document, { name: p.name });
+              }
+            }
+            return {
+              ...p,
+              ...(site ? { site } : {}),
+              canvasLayout: layout,
+            };
           }) as StudioProjectRecord[];
         if (projects.length > 0) {
           const savedActive = window.localStorage.getItem(ACTIVE_PROJECT_KEY);
@@ -273,21 +417,24 @@ export function updateProjectListInMemory(
   activeId: string,
   updatedDoc?: PageDocument,
   updatedLayout?: ProjectCanvasLayout,
+  updatedSite?: SiteDocument,
 ): StudioProjectRecord[] {
-  if (!updatedDoc && !updatedLayout) return projects;
+  if (!updatedDoc && !updatedLayout && !updatedSite) return projects;
   const now = new Date().toISOString();
   const safeLayout = updatedLayout ? sanitizeCanvasLayout(updatedLayout) : undefined;
   return projects.map((p) => {
     if (p.id !== activeId) return p;
+    const nextDoc = updatedDoc ?? (updatedSite ? getSiteHomePage(updatedSite).document : undefined);
     return {
       ...p,
-      ...(updatedDoc
+      ...(nextDoc
         ? {
-            name: updatedDoc.title || p.name,
+            name: updatedSite?.name || nextDoc.title || p.name,
             updatedAt: now,
-            document: updatedDoc,
+            document: nextDoc,
           }
         : {}),
+      ...(updatedSite ? { site: updatedSite, updatedAt: now } : {}),
       ...(safeLayout ? { canvasLayout: safeLayout } : {}),
     };
   });
@@ -298,11 +445,15 @@ export function saveProjectState(
   activeId: string,
   updatedDoc?: PageDocument,
   updatedLayout?: ProjectCanvasLayout,
+  updatedSite?: SiteDocument,
 ): StudioProjectRecord[] {
-  const next = updateProjectListInMemory(projects, activeId, updatedDoc, updatedLayout);
+  const next = updateProjectListInMemory(projects, activeId, updatedDoc, updatedLayout, updatedSite);
   persistProjectsRaw(next, activeId);
   if (updatedDoc) {
     savePageDocument(updatedDoc);
+  }
+  if (updatedSite) {
+    saveSiteDocument(updatedSite);
   }
   return next;
 }
@@ -314,6 +465,7 @@ export function createProjectRecord(templateId: string, customName?: string): St
     doc.title = customName.trim();
   }
   const now = new Date().toISOString();
+  const site = migratePageToSiteDocument(doc, { name: doc.title || tpl.name });
   return {
     id: `proj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
     name: doc.title || tpl.name,
@@ -321,20 +473,28 @@ export function createProjectRecord(templateId: string, customName?: string): St
     createdAt: now,
     updatedAt: now,
     document: doc,
+    site,
   };
 }
 
-export function parseImportedPageJson(rawText: string): { ok: true; document: PageDocument } | { ok: false; error: string } {
+export function parseImportedPageJson(
+  rawText: string,
+): { ok: true; document: PageDocument; site: SiteDocument } | { ok: false; error: string } {
   try {
     const parsed = JSON.parse(rawText);
+    if (parsed && typeof parsed === 'object' && parsed.version === '2.0') {
+      const site = normalizeSiteDocument(parsed);
+      return { ok: true, document: getSiteHomePage(site).document, site };
+    }
     const checked = PageDocumentSchema.safeParse(parsed);
     if (!checked.success) {
       return {
         ok: false,
-        error: `JSON 不符合 PageDocument 协议：${checked.error.issues[0]?.message || '结构错误'}`,
+        error: `JSON 不符合 PageDocument / SiteDocument 协议：${checked.error.issues[0]?.message || '结构错误'}`,
       };
     }
-    return { ok: true, document: checked.data };
+    const site = migratePageToSiteDocument(checked.data);
+    return { ok: true, document: checked.data, site };
   } catch (err: any) {
     return { ok: false, error: `JSON 解析失败：${err?.message || '格式无效'}` };
   }

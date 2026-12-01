@@ -3,13 +3,17 @@ import {
   createDefaultPageApiConfig,
   createEmptyPageDocument,
   generateSafeThemeFromSeed,
+  migratePageToSiteDocument,
+  normalizeSiteDocument,
   PageApiConfigSchema,
   type CustomBrickSpec,
   type PageDocument,
+  type SiteDocument,
 } from '@brick/spec';
 import { offloadDocumentBlobsToIndexedDb } from './assetDb.js';
 
 const STORAGE_KEY = 'brick_studio_current_page_v2';
+const SITE_STORAGE_KEY = 'brick_studio_current_site_v2';
 const CUSTOM_BRICKS_CACHE_KEY = 'brick_studio_custom_bricks_v1';
 
 export type SaveDocumentResult =
@@ -139,5 +143,42 @@ export function saveCachedCustomBricks(items: CustomBrickSpec[]) {
     window.localStorage.setItem(CUSTOM_BRICKS_CACHE_KEY, JSON.stringify(items));
   } catch {
     // Ignore storage error
+  }
+}
+
+export function loadSavedSiteDocument(): SiteDocument {
+  try {
+    const raw = window.localStorage.getItem(SITE_STORAGE_KEY);
+    if (raw) {
+      return normalizeSiteDocument(JSON.parse(raw));
+    }
+  } catch {
+    // Fallback to migrating single-page draft
+  }
+  return migratePageToSiteDocument(loadSavedPageDocument());
+}
+
+export function saveSiteDocument(site: SiteDocument): SaveDocumentResult {
+  try {
+    window.localStorage.setItem(SITE_STORAGE_KEY, JSON.stringify(site));
+    return { ok: true };
+  } catch (err: any) {
+    const isQuota =
+      err?.name === 'QuotaExceededError' ||
+      err?.code === 22 ||
+      err?.code === 1014 ||
+      /quota/i.test(String(err?.message || ''));
+    if (isQuota) {
+      return {
+        ok: false,
+        reason: 'quota',
+        message: '多页面站点本地存储空间已满，请减少大图或及时导出/发布页面',
+      };
+    }
+    return {
+      ok: false,
+      reason: 'unknown',
+      message: err?.message || '多页面站点保存失败',
+    };
   }
 }

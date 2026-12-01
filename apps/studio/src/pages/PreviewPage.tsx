@@ -1,12 +1,20 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Render } from '@puckeditor/core';
-import { ArrowLeft, FileDown, Monitor, Smartphone } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, FileDown, Files, Monitor, Smartphone } from 'lucide-react';
 import { buildPuckConfig } from '@brick/bricks';
-import { pageDocumentToPuckData, type CustomBrickSpec } from '@brick/spec';
+import {
+  getSiteHomePage,
+  pageDocumentToPuckData,
+  resolveSitePageBySlug,
+  toSitePageSummaries,
+  type BrickLinkTarget,
+  type CustomBrickSpec,
+  type SiteDocument,
+} from '@brick/spec';
 import { hydrateDocumentBlobsFromIndexedDb } from '../features/canvas/assetDb.js';
 import {
   loadCachedCustomBricks,
-  loadSavedPageDocument,
+  loadSavedSiteDocument,
   saveCachedCustomBricks,
 } from '../features/canvas/storage.js';
 import { downloadStandaloneHtml } from '../features/exporter/exporters.js';
@@ -15,22 +23,68 @@ interface PreviewPageProps {
   onBackToStudio: () => void;
 }
 
+function extractPreviewSubPath(hash: string): string {
+  const withoutQuery = hash.split('?')[0] ?? '';
+  if (!withoutQuery.startsWith('#/preview')) return '/';
+  const sub = withoutQuery.slice('#/preview'.length);
+  return sub.startsWith('/') ? sub : '/';
+}
+
 export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
   const isEmbedded = useMemo(() => window.location.hash.includes('embed=1'), []);
-  const [doc, setDoc] = useState(() => loadSavedPageDocument());
+  const [site, setSite] = useState<SiteDocument>(() => loadSavedSiteDocument());
   const [customBricks, setCustomBricks] = useState<CustomBrickSpec[]>(() => loadCachedCustomBricks());
+  const [activePageId, setActivePageId] = useState<string>(() => {
+    const initialSite = loadSavedSiteDocument();
+    const subPath = extractPreviewSubPath(window.location.hash);
+    return (resolveSitePageBySlug(initialSite, subPath) ?? getSiteHomePage(initialSite)).id;
+  });
+  const [routeHistory, setRouteHistory] = useState<string[]>([]);
+  const [device, setDevice] = useState<'responsive' | 'h5'>('responsive');
+
+  const activePage = useMemo(
+    () => site.pages.find((p) => p.id === activePageId) ?? getSiteHomePage(site),
+    [activePageId, site],
+  );
+  const doc = activePage.document;
+
+  const scrollPreviewToTop = useCallback(() => {
+    const h5El = document.getElementById('brick-preview-h5-scroll');
+    if (h5El) {
+      h5El.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  // Sync hash changes (#/preview/slug) when user clicks browser back/forward
+  useEffect(() => {
+    const onHash = () => {
+      if (!window.location.hash.startsWith('#/preview')) return;
+      const subPath = extractPreviewSubPath(window.location.hash);
+      const matched = resolveSitePageBySlug(site, subPath) ?? getSiteHomePage(site);
+      setActivePageId(matched.id);
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [site]);
 
   useEffect(() => {
     let active = true;
     void hydrateDocumentBlobsFromIndexedDb(doc).then((hydrated) => {
       if (active && hydrated !== doc) {
-        setDoc(hydrated);
+        setSite((prev) => ({
+          ...prev,
+          pages: prev.pages.map((p) =>
+            p.id === activePage.id ? { ...p, document: hydrated } : p,
+          ),
+        }));
       }
     });
     return () => {
       active = false;
     };
-  }, [doc]);
+  }, [activePage.id, doc]);
 
   useEffect(() => {
     let active = true;
@@ -48,17 +102,79 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
     };
   }, []);
 
+  const sitePages = useMemo(() => toSitePageSummaries(site), [site]);
+
+  const navigateToPageId = useCallback(
+    (nextPageId: string, pushHistory = true) => {
+      if (nextPageId === activePage.id) {
+        scrollPreviewToTop();
+        return;
+      }
+      const dest = site.pages.find((p) => p.id === nextPageId);
+      if (!dest) return;
+      if (pushHistory) {
+        setRouteHistory((h) => [...h.slice(-19), activePage.id]);
+      }
+      setActivePageId(dest.id);
+      if (!isEmbedded) {
+        const nextHash = dest.slug === '/' ? '#/preview' : `#/preview${dest.slug}`;
+        if (window.location.hash !== nextHash) {
+          window.history.replaceState(null, '', nextHash);
+        }
+      }
+      scrollPreviewToTop();
+    },
+    [activePage.id, isEmbedded, scrollPreviewToTop, site.pages],
+  );
+
+  const handleGoBack = useCallback(() => {
+    setRouteHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const targetId = prev[prev.length - 1]!;
+      const dest = site.pages.find((p) => p.id === targetId);
+      if (dest) {
+        setActivePageId(dest.id);
+        if (!isEmbedded) {
+          const nextHash = dest.slug === '/' ? '#/preview' : `#/preview${dest.slug}`;
+          window.history.replaceState(null, '', nextHash);
+        }
+        scrollPreviewToTop();
+      }
+      return prev.slice(0, -1);
+    });
+  }, [isEmbedded, scrollPreviewToTop, site.pages]);
+
+  const handleNavigate = useCallback(
+    (target: BrickLinkTarget) => {
+      if (target.kind === 'back') {
+        handleGoBack();
+        return;
+      }
+      if (target.kind === 'page') {
+        navigateToPageId(target.pageId, true);
+        return;
+      }
+      if (target.kind === 'path') {
+        const matched = resolveSitePageBySlug(site, target.path);
+        if (matched) navigateToPageId(matched.id, true);
+      }
+    },
+    [handleGoBack, navigateToPageId, site],
+  );
+
   const config = useMemo(
     () =>
       buildPuckConfig(doc.theme, customBricks, {
         dataSource: doc.dataSource,
         editMode: false,
         uploadedAssets: doc.assets,
+        sitePages,
+        activePageId: activePage.id,
+        onNavigate: handleNavigate,
       }),
-    [doc.assets, doc.theme, customBricks, doc.dataSource],
+    [activePage.id, customBricks, doc.assets, doc.dataSource, doc.theme, handleNavigate, sitePages],
   );
   const puckData = useMemo(() => pageDocumentToPuckData(doc), [doc]);
-  const [device, setDevice] = useState<'responsive' | 'h5'>('responsive');
 
   if (isEmbedded) {
     return (
@@ -79,10 +195,10 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
     >
       {/* Apple macOS Frosted Preview Toolbar */}
       <div
-        className="sticky top-0 z-50 flex h-[52px] items-center justify-between border-b border-black/[0.08] bg-white/85 px-4 backdrop-blur-xl"
+        className="sticky top-0 z-50 flex h-[52px] items-center justify-between gap-3 border-b border-black/[0.08] bg-white/85 px-4 backdrop-blur-xl"
         style={{ WebkitBackdropFilter: 'saturate(180%) blur(20px)' }}
       >
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             onClick={onBackToStudio}
@@ -91,10 +207,46 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
             <ArrowLeft className="h-3.5 w-3.5 text-[#6e6e73]" />
             <span>返回工作台</span>
           </button>
+
           <span className="hidden h-4 w-px bg-black/[0.08] sm:inline-block" />
-          <span className="hidden truncate text-[12.5px] font-medium text-[#6e6e73] sm:inline">
-            {doc.title}
-          </span>
+
+          {site.pages.length > 1 ? (
+            <div className="flex min-w-0 items-center gap-1.5">
+              {routeHistory.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleGoBack}
+                  title="返回上一页"
+                  className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-black/[0.05] text-[#1d1d1f] transition hover:bg-black/[0.09]"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <div className="inline-flex items-center gap-1.5 rounded-lg bg-black/[0.045] px-2 py-1">
+                <Files className="h-3.5 w-3.5 shrink-0 text-[#0071e3]" />
+                <select
+                  aria-label="切换预览页面"
+                  value={activePage.id}
+                  onChange={(e) => navigateToPageId(e.target.value, true)}
+                  className="max-w-[180px] cursor-pointer bg-transparent text-[12px] font-semibold text-[#1d1d1f] outline-none"
+                >
+                  {site.pages.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.isHome ? '★ ' : ''}
+                      {p.title} ({p.slug})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <span className="hidden font-mono text-[11px] text-[#86868b] md:inline">
+                #{activePage.slug}
+              </span>
+            </div>
+          ) : (
+            <span className="hidden truncate text-[12.5px] font-medium text-[#6e6e73] sm:inline">
+              {doc.title}
+            </span>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
@@ -140,7 +292,10 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
         <div className="flex justify-center py-8">
           <div className="relative w-[410px] overflow-hidden rounded-[48px] border-[10px] border-[#1d1d1f] bg-white shadow-[0_32px_80px_-18px_rgba(0,0,0,0.28),0_0_0_1px_rgba(255,255,255,0.12)_inset]">
             <div className="pointer-events-none mx-auto mt-2.5 mb-1.5 h-[22px] w-[96px] rounded-full bg-[#1d1d1f]" />
-            <div className="@container h-[78vh] w-[390px] overflow-y-auto overflow-x-hidden">
+            <div
+              id="brick-preview-h5-scroll"
+              className="@container h-[78vh] w-[390px] overflow-y-auto overflow-x-hidden"
+            >
               <Render config={config as any} data={puckData as any} />
             </div>
           </div>

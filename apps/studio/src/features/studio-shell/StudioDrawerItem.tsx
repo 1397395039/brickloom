@@ -4,6 +4,7 @@ import {
   Clock,
   Code2,
   Columns2,
+  Compass,
   CreditCard,
   GripVertical,
   HelpCircle,
@@ -26,6 +27,8 @@ const usePuckDrawerItem = createUsePuck();
 
 function renderBrickIcon(key: BrickIconKey, className = 'h-3.5 w-3.5') {
   switch (key) {
+    case 'navbar':
+      return <Compass className={className} strokeWidth={1.9} />;
     case 'hero':
       return <Sparkles className={className} strokeWidth={1.9} />;
     case 'countdown':
@@ -106,9 +109,11 @@ export const StudioDrawerItem: React.FC<{ children?: React.ReactNode; name: stri
     e.stopPropagation();
     const last = content[content.length - 1];
     const targetIndex =
-      last?.type === 'StickyBottomCta' && name !== 'StickyBottomCta'
-        ? Math.max(0, content.length - 1)
-        : content.length;
+      name === 'SiteNavbar'
+        ? 0
+        : last?.type === 'StickyBottomCta' && name !== 'StickyBottomCta'
+          ? Math.max(0, content.length - 1)
+          : content.length;
     dispatch({
       type: 'insert',
       componentType: name,

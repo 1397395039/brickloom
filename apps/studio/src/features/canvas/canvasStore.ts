@@ -10,7 +10,7 @@ import {
   VIEWPORT_PRESET_WIDTH,
 } from './workspacePrefs.js';
 
-export type CanvasRailPanel = 'blocks' | 'outline' | 'theme' | 'assets' | null;
+export type CanvasRailPanel = 'pages' | 'blocks' | 'outline' | 'theme' | 'assets' | null;
 export type CanvasViewportPreset = ProjectViewportPreset;
 export type CanvasToolMode = 'select' | 'hand';
 export type AiDockExpandedView = 'none' | 'history' | 'workflow' | 'templates';
@@ -30,6 +30,7 @@ interface StudioCanvasState {
   isCanvasPanning: boolean;
   zoomPercent: number;
   showMiniMap: boolean;
+  showRouteEdges: boolean;
   activeRailPanel: CanvasRailPanel;
   inspectorPinned: boolean;
   commandPaletteOpen: boolean;
@@ -53,6 +54,8 @@ interface StudioCanvasState {
   setZoomPercent: (percent: number) => void;
   setShowMiniMap: (show: boolean) => void;
   toggleMiniMap: () => void;
+  setShowRouteEdges: (show: boolean) => void;
+  toggleRouteEdges: () => void;
   setActiveRailPanel: (panel: CanvasRailPanel) => void;
   toggleRailPanel: (panel: Exclude<CanvasRailPanel, null>) => void;
   setInspectorPinned: (pinned: boolean) => void;
@@ -81,6 +84,7 @@ export const useCanvasStore = create<StudioCanvasState>((set) => ({
   isCanvasPanning: false,
   zoomPercent: 78,
   showMiniMap: initialWorkspacePrefs.showMiniMap,
+  showRouteEdges: true,
   activeRailPanel: null,
   inspectorPinned: initialWorkspacePrefs.inspectorPinned,
   commandPaletteOpen: false,
@@ -126,6 +130,8 @@ export const useCanvasStore = create<StudioCanvasState>((set) => ({
       updateWorkspaceUiPrefs({ showMiniMap: next });
       return { showMiniMap: next };
     }),
+  setShowRouteEdges: (showRouteEdges) => set({ showRouteEdges }),
+  toggleRouteEdges: () => set((s) => ({ showRouteEdges: !s.showRouteEdges })),
   setActiveRailPanel: (activeRailPanel) => set({ activeRailPanel }),
   toggleRailPanel: (panel) =>
     set((s) => ({ activeRailPanel: s.activeRailPanel === panel ? null : panel })),

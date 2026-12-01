@@ -3,10 +3,12 @@ import { createUsePuck } from '@puckeditor/core';
 import {
   Background,
   BackgroundVariant,
+  MarkerType,
   MiniMap,
   ReactFlow,
   useReactFlow,
   type Edge,
+  type EdgeTypes,
   type Node,
   type NodeTypes,
   type OnNodesChange,
@@ -14,6 +16,7 @@ import {
 } from '@xyflow/react';
 import {
   ChevronDown,
+  GitBranch,
   Hand,
   LayoutGrid,
   Map as MapIcon,
@@ -22,8 +25,10 @@ import {
   MousePointer2,
   Plus,
 } from 'lucide-react';
+import { extractSiteRouteEdges } from '@brick/spec';
 import { useCanvasStore, VIEWPORT_PRESET_WIDTH } from './canvasStore.js';
 import type { ProjectArtboardPositions } from '../projects/projectStore.js';
+import { useStudioContext } from './StudioContext.js';
 import {
   CANVAS_MAX_ZOOM,
   CANVAS_MIN_ZOOM,
@@ -38,22 +43,33 @@ import {
 } from './workspacePrefs.js';
 import { PrimaryArtboardNode } from './PrimaryArtboardNode.js';
 import { CompanionArtboardNode } from './CompanionArtboardNode.js';
+import { InactivePageArtboardNode } from './InactivePageArtboardNode.js';
+import { RouteFlowEdge } from './RouteFlowEdge.js';
 
 const usePuckWorkspace = createUsePuck();
 
-const PRIMARY_NODE_ID = 'primary-artboard';
 const COMPANION_NODE_ID = 'companion-artboard';
+const PAGE_ARTBOARD_GAP = ARTBOARD_GAP + 36;
 
 const NODE_TYPES: NodeTypes = {
   primaryArtboard: PrimaryArtboardNode,
+  inactivePageArtboard: InactivePageArtboardNode,
   companionArtboard: CompanionArtboardNode,
+};
+
+const EDGE_TYPES: EdgeTypes = {
+  routeFlow: RouteFlowEdge,
 };
 
 const EMPTY_NODE_DATA: Record<string, unknown> = {};
 const EMPTY_EDGES: Edge[] = [];
 const PRO_OPTIONS = { hideAttribution: true };
 const DEFAULT_VIEWPORT: Viewport = { x: 100, y: 78, zoom: 0.78 };
-const miniMapNodeColor = (n: Node) => (n.id === PRIMARY_NODE_ID ? '#0071e3' : '#34c759');
+const miniMapNodeColor = (n: Node) => {
+  if (n.type === 'primaryArtboard') return '#0071e3';
+  if (n.type === 'companionArtboard') return '#34c759';
+  return '#64748b';
+};
 
 /**
  * Infinite Canvas Workspace powered by @xyflow/react (React Flow v13):
@@ -66,6 +82,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
   const reactFlow = useReactFlow();
   const dispatch = usePuckWorkspace((s) => s.dispatch);
   const selectedItem = usePuckWorkspace((s) => s.selectedItem);
+  const { site, activePageId, onUpdatePagePositions } = useStudioContext();
 
   const activeProjectId = useCanvasStore((s) => s.activeProjectId);
   const viewportPreset = useCanvasStore((s) => s.viewportPreset);
@@ -83,6 +100,8 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
   const setZoomPercent = useCanvasStore((s) => s.setZoomPercent);
   const showMiniMap = useCanvasStore((s) => s.showMiniMap);
   const toggleMiniMap = useCanvasStore((s) => s.toggleMiniMap);
+  const showRouteEdges = useCanvasStore((s) => s.showRouteEdges);
+  const toggleRouteEdges = useCanvasStore((s) => s.toggleRouteEdges);
   const activeRailPanel = useCanvasStore((s) => s.activeRailPanel);
   const inspectorPinned = useCanvasStore((s) => s.inspectorPinned);
   const fitViewSeq = useCanvasStore((s) => s.fitViewSeq);
@@ -233,61 +252,133 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
   }, [middlePanRequest]);
 
   // Retain React Flow's measured dimensions across controlled `nodes` rebuilds
-  // (drag/preset/dual toggles) so `adoptUserNodes` never clears `handleBounds`
+  // (drag/preset/dual/page toggles) so `adoptUserNodes` never clears `handleBounds`
   // and snaps `.react-flow__node` back to `initialHeight` mid-ResizeObserver frame.
-  const [measuredById, setMeasuredById] = useState<{
-    primary?: { width?: number; height?: number };
-    companion?: { width?: number; height?: number };
-  }>({});
+  const [measuredById, setMeasuredById] = useState<
+    Record<string, { width?: number; height?: number }>
+  >({});
 
-  const measuredPrimary = measuredById.primary;
-  const measuredCompanion = measuredById.companion;
+  const pageLayoutPositions = useMemo(() => {
+    const map: Record<string, { x: number; y: number }> = {};
+    const isSingle = site.pages.length === 1;
+    site.pages.forEach((page, idx) => {
+      if (isSingle) {
+        map[page.id] = page.canvasPosition ?? positions.primary;
+      } else {
+        map[page.id] = page.canvasPosition ?? {
+          x: idx * (primaryWidth + PAGE_ARTBOARD_GAP),
+          y: 0,
+        };
+      }
+    });
+    return map;
+  }, [positions.primary, primaryWidth, site.pages]);
 
-  const primaryNode = useMemo<Node>(
-    () => ({
-      id: PRIMARY_NODE_ID,
-      type: 'primaryArtboard',
-      position: positions.primary,
-      initialWidth: primaryWidth,
-      initialHeight: 916,
-      measured: measuredPrimary,
-      dragHandle: '.brick-artboard-drag-handle',
-      selectable: false,
-      data: EMPTY_NODE_DATA,
-    }),
-    [measuredPrimary, positions.primary, primaryWidth],
-  );
+  const activePagePos = pageLayoutPositions[activePageId] ?? positions.primary;
+
+  const pageNodes = useMemo<Node[]>(() => {
+    return site.pages.map((page, idx) => {
+      const isActive = page.id === activePageId;
+      const pos = pageLayoutPositions[page.id] ?? {
+        x: idx * (primaryWidth + PAGE_ARTBOARD_GAP),
+        y: 0,
+      };
+      return {
+        id: page.id,
+        type: isActive ? 'primaryArtboard' : 'inactivePageArtboard',
+        position: pos,
+        initialWidth: primaryWidth,
+        initialHeight: isActive ? 916 : 860,
+        measured: measuredById[page.id],
+        dragHandle: '.brick-artboard-drag-handle',
+        selectable: false,
+        data: isActive ? EMPTY_NODE_DATA : { page },
+      };
+    });
+  }, [activePageId, measuredById, pageLayoutPositions, primaryWidth, site.pages]);
 
   const companionNode = useMemo<Node | null>(() => {
     if (!dualArtboard) return null;
-    const companionPos = positions.companion ?? {
-      x: positions.primary.x + primaryWidth + ARTBOARD_GAP,
-      y: positions.primary.y,
-    };
+    const defaultCompanionPos =
+      site.pages.length > 1
+        ? { x: activePagePos.x, y: activePagePos.y - 960 }
+        : { x: activePagePos.x + primaryWidth + ARTBOARD_GAP, y: activePagePos.y };
+    const companionPos = positions.companion ?? defaultCompanionPos;
     return {
       id: COMPANION_NODE_ID,
       type: 'companionArtboard',
       position: companionPos,
       initialWidth: companionWidth,
       initialHeight: 896,
-      measured: measuredCompanion,
+      measured: measuredById[COMPANION_NODE_ID],
       dragHandle: '.brick-artboard-drag-handle',
       selectable: false,
       data: EMPTY_NODE_DATA,
     };
   }, [
+    activePagePos.x,
+    activePagePos.y,
     companionWidth,
     dualArtboard,
-    measuredCompanion,
+    measuredById,
     positions.companion,
-    positions.primary,
     primaryWidth,
+    site.pages.length,
   ]);
 
   const nodes = useMemo<Node[]>(
-    () => (companionNode ? [primaryNode, companionNode] : [primaryNode]),
-    [companionNode, primaryNode],
+    () => (companionNode ? [...pageNodes, companionNode] : pageNodes),
+    [companionNode, pageNodes],
   );
+
+  const routeEdges = useMemo<Edge[]>(() => {
+    if (!showRouteEdges || site.pages.length <= 1) return EMPTY_EDGES;
+    const rawEdges = extractSiteRouteEdges(site);
+    const validIds = new Set(site.pages.map((p) => p.id));
+    const grouped = new Map<
+      string,
+      { sourcePageId: string; targetPageId: string; labels: string[]; broken: boolean }
+    >();
+
+    for (const item of rawEdges) {
+      if (!validIds.has(item.sourcePageId) || !validIds.has(item.targetPageId)) continue;
+      const key = `${item.sourcePageId}->${item.targetPageId}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        if (!existing.labels.includes(item.label)) {
+          existing.labels.push(item.label);
+        }
+      } else {
+        grouped.set(key, {
+          sourcePageId: item.sourcePageId,
+          targetPageId: item.targetPageId,
+          labels: [item.label],
+          broken: item.broken,
+        });
+      }
+    }
+
+    return Array.from(grouped.entries()).map(([key, grp]) => ({
+      id: `flow:${key}`,
+      type: 'routeFlow',
+      source: grp.sourcePageId,
+      target: grp.targetPageId,
+      sourceHandle: 'route-out',
+      targetHandle: 'route-in',
+      animated: false,
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        color: grp.broken ? '#f59e0b' : '#0071e3',
+        width: 16,
+        height: 16,
+      },
+      data: {
+        label: grp.labels[0] ?? '跳转',
+        count: grp.labels.length,
+        broken: grp.broken,
+      },
+    }));
+  }, [showRouteEdges, site]);
 
   const nodesRef = useRef(nodes);
   useEffect(() => {
@@ -296,56 +387,73 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
 
   const onNodesChange: OnNodesChange = useCallback(
     (changes) => {
-      let nextMeasuredPrimary: { width?: number; height?: number } | undefined;
-      let nextMeasuredCompanion: { width?: number; height?: number } | undefined;
+      const dimUpdates: Record<string, { width?: number; height?: number }> = {};
+      let hasDimUpdates = false;
 
       for (const ch of changes) {
         if (ch.type === 'dimensions' && ch.dimensions) {
-          if (ch.id === PRIMARY_NODE_ID) {
-            nextMeasuredPrimary = { ...ch.dimensions };
-          } else if (ch.id === COMPANION_NODE_ID) {
-            nextMeasuredCompanion = { ...ch.dimensions };
-          }
+          dimUpdates[ch.id] = { ...ch.dimensions };
+          hasDimUpdates = true;
         }
       }
 
-      if (nextMeasuredPrimary || nextMeasuredCompanion) {
+      if (hasDimUpdates) {
         setMeasuredById((prev) => {
-          const pSame =
-            !nextMeasuredPrimary ||
-            (prev.primary?.width === nextMeasuredPrimary.width &&
-              prev.primary?.height === nextMeasuredPrimary.height);
-          const cSame =
-            !nextMeasuredCompanion ||
-            (prev.companion?.width === nextMeasuredCompanion.width &&
-              prev.companion?.height === nextMeasuredCompanion.height);
-          if (pSame && cSame) return prev;
-          return {
-            primary: nextMeasuredPrimary ?? prev.primary,
-            companion: nextMeasuredCompanion ?? prev.companion,
-          };
+          let changed = false;
+          for (const [id, dims] of Object.entries(dimUpdates)) {
+            if (prev[id]?.width !== dims.width || prev[id]?.height !== dims.height) {
+              changed = true;
+              break;
+            }
+          }
+          if (!changed) return prev;
+          return { ...prev, ...dimUpdates };
         });
       }
 
       const updated = changes.applyTo(nodesRef.current);
-      const nextPrimary = updated.find((n) => n.id === PRIMARY_NODE_ID)?.position;
+      const movedPages: Record<string, { x: number; y: number }> = {};
+      let anyPageMoved = false;
+
+      for (const node of updated) {
+        if (node.id === COMPANION_NODE_ID) continue;
+        const prevNode = nodesRef.current.find((n) => n.id === node.id);
+        if (
+          prevNode &&
+          (prevNode.position.x !== node.position.x || prevNode.position.y !== node.position.y)
+        ) {
+          movedPages[node.id] = {
+            x: Math.round(node.position.x * 100) / 100,
+            y: Math.round(node.position.y * 100) / 100,
+          };
+          anyPageMoved = true;
+        }
+      }
+
+      if (anyPageMoved) {
+        onUpdatePagePositions(movedPages);
+      }
+
+      const nextActivePos = movedPages[activePageId];
       const nextCompanion = updated.find((n) => n.id === COMPANION_NODE_ID)?.position;
       const prev = useCanvasStore.getState().artboardPositions;
       const pChanged =
-        nextPrimary &&
-        (nextPrimary.x !== prev.primary.x || nextPrimary.y !== prev.primary.y);
+        Boolean(nextActivePos) &&
+        (nextActivePos!.x !== prev.primary.x || nextActivePos!.y !== prev.primary.y);
       const cChanged =
-        nextCompanion &&
+        Boolean(nextCompanion) &&
         (!prev.companion ||
-          nextCompanion.x !== prev.companion.x ||
-          nextCompanion.y !== prev.companion.y);
-      if (!pChanged && !cChanged) return;
-      setPositions({
-        primary: nextPrimary ?? prev.primary,
-        companion: nextCompanion ?? prev.companion,
-      });
+          nextCompanion!.x !== prev.companion.x ||
+          nextCompanion!.y !== prev.companion.y);
+
+      if (pChanged || cChanged) {
+        setPositions({
+          primary: nextActivePos ?? prev.primary,
+          companion: nextCompanion ?? prev.companion,
+        });
+      }
     },
-    [setPositions],
+    [activePageId, onUpdatePagePositions, setPositions],
   );
 
   // Sync Puck's viewport width metadata so AI Agent knows activeViewport ('h5' | 'tablet' | 'pc')
@@ -372,14 +480,29 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
       if (rect.width === 0 || rect.height === 0) return;
 
       const pos = overridePositions ?? positions;
-      const compPos =
-        pos.companion ?? { x: pos.primary.x + primaryWidth + ARTBOARD_GAP, y: pos.primary.y };
+      const pageBoxes = site.pages.map((p, idx) => {
+        const pt =
+          overridePositions && p.id === activePageId
+            ? overridePositions.primary
+            : pageLayoutPositions[p.id] ?? { x: idx * (primaryWidth + PAGE_ARTBOARD_GAP), y: 0 };
+        return { minX: pt.x, maxX: pt.x + primaryWidth, minY: pt.y };
+      });
 
-      const minX = dualArtboard ? Math.min(pos.primary.x, compPos.x) : pos.primary.x;
-      const maxX = dualArtboard
-        ? Math.max(pos.primary.x + primaryWidth, compPos.x + companionWidth)
-        : pos.primary.x + primaryWidth;
-      const minY = dualArtboard ? Math.min(pos.primary.y, compPos.y) : pos.primary.y;
+      if (dualArtboard) {
+        const compPos = pos.companion ?? {
+          x: activePagePos.x + primaryWidth + ARTBOARD_GAP,
+          y: activePagePos.y,
+        };
+        pageBoxes.push({
+          minX: compPos.x,
+          maxX: compPos.x + companionWidth,
+          minY: compPos.y,
+        });
+      }
+
+      const minX = Math.min(...pageBoxes.map((b) => b.minX));
+      const maxX = Math.max(...pageBoxes.map((b) => b.maxX));
+      const minY = Math.min(...pageBoxes.map((b) => b.minY));
 
       const contentSpanX = Math.max(320, maxX - minX);
       const leftPad = activeRailPanel ? 364 : 84;
@@ -387,7 +510,8 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
       const topPad = 76;
       const availWidth = Math.max(320, rect.width - leftPad - rightPad);
 
-      const maxPreferred = viewportPreset === 'h5' && !dualArtboard ? 1 : 0.86;
+      const maxPreferred =
+        viewportPreset === 'h5' && !dualArtboard && site.pages.length === 1 ? 1 : 0.86;
       const nextZoom = clampCanvasZoom(Math.min(maxPreferred, availWidth / contentSpanX));
       const visualSpan = contentSpanX * nextZoom;
       const nextX = Math.round(leftPad + (availWidth - visualSpan) / 2 - minX * nextZoom);
@@ -405,15 +529,20 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
       setZoomPercent(Math.round(nextZoom * 100));
     },
     [
+      activePageId,
+      activePagePos.x,
+      activePagePos.y,
       activeRailPanel,
       companionWidth,
       dualArtboard,
       inspectorPinned,
+      pageLayoutPositions,
       positions,
       primaryWidth,
       scheduleCameraSave,
       selectedItem,
       setZoomPercent,
+      site.pages,
       viewportPreset,
     ],
   );
@@ -488,13 +617,18 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
   useEffect(() => {
     if (resetLayoutSeq === 0) return;
     const fresh: ProjectArtboardPositions = { primary: { x: 0, y: 0 }, companion: null };
+    const tidyPages: Record<string, { x: number; y: number }> = {};
+    site.pages.forEach((p, idx) => {
+      tidyPages[p.id] = { x: idx * (primaryWidth + PAGE_ARTBOARD_GAP), y: 0 };
+    });
     const timer = window.setTimeout(() => {
       hasManualCameraRef.current = false;
       setPositions(fresh);
+      onUpdatePagePositions(tidyPages);
       fitCameraRef.current(true, fresh);
     }, 16);
     return () => window.clearTimeout(timer);
-  }, [resetLayoutSeq, setPositions]);
+  }, [onUpdatePagePositions, primaryWidth, resetLayoutSeq, setPositions, site.pages]);
 
   // Refit before manual interaction, or clamp camera bounds on significant viewport resize
   useEffect(() => {
@@ -583,7 +717,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
     const blockEl = doc.querySelector(`[data-brick-id="${escaped}"]`) as HTMLElement | null;
     if (!blockEl) return;
 
-    const primaryArtboard = rfRef.current.getNode(PRIMARY_NODE_ID);
+    const primaryArtboard = rfRef.current.getNode(activePageId);
     const originX = primaryArtboard?.position.x ?? 0;
     const originY = primaryArtboard?.position.y ?? 0;
     const blockRect = blockEl.getBoundingClientRect();
@@ -595,7 +729,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
       zoom: vp.zoom,
       duration: 280,
     });
-  }, [focusBlockRequest, primaryWidth]);
+  }, [activePageId, focusBlockRequest, primaryWidth]);
 
   // Global host window keyboard shortcuts for infinite canvas navigation
   useEffect(() => {
@@ -706,8 +840,9 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
     >
       <ReactFlow
         nodes={nodes}
-        edges={EMPTY_EDGES}
+        edges={routeEdges}
         nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
         onNodesChange={onNodesChange}
         onPaneClick={handlePaneClick}
         onMove={handleViewportMove}
@@ -805,6 +940,31 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
                 <LayoutGrid className="h-3.5 w-3.5 text-[#6e6e73]" />
                 <span>重置画板排布</span>
               </button>
+
+              {site.pages.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleRouteEdges();
+                    setZoomMenuOpen(false);
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-[#1d1d1f] transition hover:bg-black/[0.05]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <GitBranch className="h-3.5 w-3.5 text-[#6e6e73]" />
+                    <span>路由连线</span>
+                  </span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                      showRouteEdges
+                        ? 'bg-[#0071e3]/12 text-[#0071e3]'
+                        : 'bg-black/[0.05] text-[#86868b]'
+                    }`}
+                  >
+                    {showRouteEdges ? '开' : '关'}
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"

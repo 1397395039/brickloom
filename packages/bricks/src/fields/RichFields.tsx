@@ -1,5 +1,10 @@
 import React, { useContext, useState } from 'react';
-import { BUILTIN_ART_TOKENS } from '@brick/spec';
+import {
+  buildPageLinkUrl,
+  BUILTIN_ART_TOKENS,
+  PAGE_BACK_LINK,
+  parseBrickLinkTarget,
+} from '@brick/spec';
 import { resolveVisualSrc } from '../art/ArtVisual.js';
 import { StudioApiBridgeContext } from './ApiBindingField.js';
 
@@ -255,44 +260,110 @@ export const DateTimePickerField: React.FC<{
   );
 };
 
+const COMMON_ANCHORS: Array<{ label: string; value: string }> = [
+  { label: '首屏顶部', value: '#hero' },
+  { label: '商品展示', value: '#products' },
+  { label: '优惠券区', value: '#coupons' },
+  { label: '套餐价格', value: '#pricing' },
+  { label: '留资表单', value: '#lead-form' },
+  { label: '常见问题', value: '#faq' },
+];
+
 export const UrlInputField: React.FC<{
   label: string;
   kind: 'url' | 'webhook';
   value: string;
   onChange: (next: string) => void;
 }> = ({ label, kind, value, onChange }) => {
+  const bridge = useContext(StudioApiBridgeContext);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const sitePages = bridge.sitePages ?? [];
+  const activePageId = bridge.activePageId;
+
   const trimmed = (value || '').trim();
-  const status = !trimmed
-    ? null
-    : trimmed.startsWith('#')
-      ? { ok: true, text: '页内锚点' }
-      : /^https?:\/\//i.test(trimmed)
-        ? { ok: true, text: kind === 'webhook' ? 'Webhook URL' : '外部链接' }
-        : trimmed.startsWith('/')
-          ? { ok: true, text: '站内路径' }
-          : { ok: false, text: '建议以 https:// 或 # 开头' };
+  const parsed = parseBrickLinkTarget(trimmed);
+
+  let status: { ok: boolean; text: string; tone?: 'green' | 'blue' | 'amber' } | null = null;
+  if (trimmed) {
+    if (kind === 'webhook') {
+      status = /^https?:\/\//i.test(trimmed)
+        ? { ok: true, text: 'Webhook URL', tone: 'green' }
+        : { ok: false, text: '需以 https:// 开头', tone: 'amber' };
+    } else if (parsed.kind === 'page') {
+      const targetPage = sitePages.find((p) => p.id === parsed.pageId);
+      status = targetPage
+        ? { ok: true, text: `跳至：${targetPage.title}`, tone: 'blue' }
+        : { ok: false, text: '目标页面不存在', tone: 'amber' };
+    } else if (parsed.kind === 'back') {
+      status = { ok: true, text: '返回上一页', tone: 'blue' };
+    } else if (parsed.kind === 'anchor') {
+      status = { ok: true, text: '页内锚点', tone: 'green' };
+    } else if (parsed.kind === 'path') {
+      const matched = sitePages.find((p) => p.slug === parsed.path);
+      status = matched
+        ? { ok: true, text: `站内：${matched.title}`, tone: 'blue' }
+        : { ok: true, text: '站内路径', tone: 'green' };
+    } else if (/^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed) || /^tel:/i.test(trimmed)) {
+      status = { ok: true, text: '外部链接', tone: 'green' };
+    } else {
+      status = { ok: false, text: '建议选站内页、#锚点或 https://', tone: 'amber' };
+    }
+  }
+
+  const badgeColor =
+    status?.tone === 'blue' ? '#0071e3' : status?.tone === 'amber' ? '#b45309' : '#15803d';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
         <span style={{ fontSize: 12, fontWeight: 600, color: '#1d1d1f' }}>{label}</span>
-        {status && (
-          <span
-            style={{
-              fontSize: 10,
-              fontWeight: 600,
-              color: status.ok ? '#15803d' : '#b45309',
-            }}
-          >
-            {status.text}
-          </span>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {status && (
+            <span
+              style={{
+                fontSize: 10,
+                fontWeight: 600,
+                color: badgeColor,
+                maxWidth: 112,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+              title={status.text}
+            >
+              {status.text}
+            </span>
+          )}
+          {kind === 'url' && (
+            <button
+              type="button"
+              onClick={() => setPickerOpen((v) => !v)}
+              style={{
+                border: '1px solid rgba(0, 113, 227, 0.25)',
+                borderRadius: 6,
+                padding: '2px 7px',
+                backgroundColor: pickerOpen ? '#0071e3' : 'rgba(0, 113, 227, 0.08)',
+                color: pickerOpen ? '#ffffff' : '#0071e3',
+                fontSize: 10.5,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              {pickerOpen ? '收起' : '选目标'}
+            </button>
+          )}
+        </div>
       </div>
+
       <input
         type="text"
         value={value || ''}
         onChange={(e) => onChange(e.target.value)}
-        placeholder={kind === 'webhook' ? 'https://open.feishu.cn/open-apis/bot/v2/hook/...' : '#lead-form 或 https://...'}
+        placeholder={
+          kind === 'webhook'
+            ? 'https://open.feishu.cn/open-apis/bot/v2/hook/...'
+            : 'page://...、#lead-form 或 https://...'
+        }
         style={{
           height: 30,
           padding: '0 8px',
@@ -303,6 +374,140 @@ export const UrlInputField: React.FC<{
           fontFamily: 'ui-monospace, monospace',
         }}
       />
+
+      {kind === 'url' && pickerOpen && (
+        <div
+          style={{
+            borderRadius: 10,
+            border: '1px solid rgba(0,0,0,0.08)',
+            backgroundColor: '#f5f5f7',
+            padding: 8,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          {sitePages.length > 0 && (
+            <div>
+              <div style={{ fontSize: 10.5, fontWeight: 600, color: '#6e6e73', marginBottom: 4 }}>
+                站内页面路由 ({sitePages.length})
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {sitePages.map((page) => {
+                  const targetUrl = buildPageLinkUrl(page.id);
+                  const isSelected = trimmed === targetUrl;
+                  const isCurrent = page.id === activePageId;
+                  return (
+                    <button
+                      key={page.id}
+                      type="button"
+                      onClick={() => {
+                        onChange(targetUrl);
+                        setPickerOpen(false);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 6,
+                        padding: '5px 8px',
+                        borderRadius: 7,
+                        border: isSelected
+                          ? '1.5px solid #0071e3'
+                          : '1px solid rgba(0,0,0,0.08)',
+                        backgroundColor: isSelected ? 'rgba(0, 113, 227, 0.08)' : '#ffffff',
+                        color: '#1d1d1f',
+                        fontSize: 11,
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontWeight: isSelected ? 600 : 500,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {page.isHome ? '★ ' : ''}
+                        {page.title}
+                        {isCurrent ? ' (当前页)' : ''}
+                      </span>
+                      <span
+                        style={{
+                          fontFamily: 'ui-monospace, monospace',
+                          fontSize: 10,
+                          color: '#6e6e73',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {page.slug}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div>
+            <div style={{ fontSize: 10.5, fontWeight: 600, color: '#6e6e73', marginBottom: 4 }}>
+              快捷动作与页内锚点
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(PAGE_BACK_LINK);
+                  setPickerOpen(false);
+                }}
+                style={{
+                  border:
+                    trimmed === PAGE_BACK_LINK
+                      ? '1px solid #0071e3'
+                      : '1px solid rgba(0,0,0,0.1)',
+                  borderRadius: 6,
+                  padding: '3px 7px',
+                  backgroundColor:
+                    trimmed === PAGE_BACK_LINK ? 'rgba(0, 113, 227, 0.1)' : '#ffffff',
+                  color: trimmed === PAGE_BACK_LINK ? '#0071e3' : '#1d1d1f',
+                  fontSize: 10.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                ← 返回上一页
+              </button>
+              {COMMON_ANCHORS.map((item) => {
+                const selected = trimmed === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    onClick={() => {
+                      onChange(item.value);
+                      setPickerOpen(false);
+                    }}
+                    style={{
+                      border: selected ? '1px solid #0071e3' : '1px solid rgba(0,0,0,0.1)',
+                      borderRadius: 6,
+                      padding: '3px 7px',
+                      backgroundColor: selected ? 'rgba(0, 113, 227, 0.1)' : '#ffffff',
+                      color: selected ? '#0071e3' : '#3a3a3c',
+                      fontSize: 10.5,
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

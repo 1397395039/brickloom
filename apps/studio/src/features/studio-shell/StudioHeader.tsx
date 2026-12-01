@@ -9,6 +9,7 @@ import {
   Database,
   Eye,
   FileDown,
+  Files,
   FolderOpen,
   Keyboard,
   Layers,
@@ -47,6 +48,8 @@ const VIEWPORT_ITEMS: Array<{
  */
 export const StudioHeader: React.FC = () => {
   const {
+    site,
+    activePage,
     brandTheme,
     customBricks,
     pageDataSource,
@@ -175,6 +178,19 @@ export const StudioHeader: React.FC = () => {
           <span className="hidden xl:inline">项目</span>
           <span className="rounded bg-black/[0.06] px-1 text-[10px] font-semibold tabular-nums text-[#3a3a3c]">
             {projectCount}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => toggleRailPanel('pages')}
+          title="管理多页面与页面路由跳转"
+          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 text-[11.5px] font-medium text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-[#0071e3]/35 hover:bg-[#0071e3]/[0.04] active:scale-[0.97]"
+        >
+          <Files className="h-3.5 w-3.5 text-[#0071e3]" />
+          <span className="max-w-[96px] truncate">{activePage.title}</span>
+          <span className="rounded bg-[#0071e3]/10 px-1 text-[10px] font-semibold tabular-nums text-[#0071e3]">
+            {site.pages.length}页
           </span>
         </button>
 

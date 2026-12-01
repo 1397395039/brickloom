@@ -1,6 +1,7 @@
 import React from 'react';
 import { resolveBrickColors, visibilityClassName } from '@brick/spec';
 import { ArtVisual } from '../../art/ArtVisual.js';
+import { BrickLink } from '../../runtime/NavigationContext.js';
 import type { ProductShowcaseProps } from './schema.js';
 
 function splitPrice(price: string): { prefix: string; amount: string } {
@@ -111,7 +112,7 @@ export const ProductShowcase: React.FC<ProductShowcaseProps> = ({
                       )}
                     </div>
 
-                    <a
+                    <BrickLink
                       href={item.buyUrl || '#lead-form'}
                       data-brick-cta="true"
                       className="inline-flex items-center justify-center px-4 py-2 text-xs font-semibold transition-opacity hover:opacity-85"
@@ -122,7 +123,7 @@ export const ProductShowcase: React.FC<ProductShowcaseProps> = ({
                       }}
                     >
                       {item.buyButtonText || buyButtonText || '立即选购'}
-                    </a>
+                    </BrickLink>
                   </div>
                 </div>
               </article>

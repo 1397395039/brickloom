@@ -9,6 +9,7 @@ import { marqueeReviewsCatalogEntry } from './blocks/marquee-reviews/schema.js';
 import { pricingTiersCatalogEntry } from './blocks/pricing-tiers/schema.js';
 import { productShowcaseCatalogEntry } from './blocks/product-showcase/schema.js';
 import { sectionSplitCatalogEntry } from './blocks/section-split/schema.js';
+import { siteNavbarCatalogEntry } from './blocks/site-navbar/schema.js';
 import { stickyBottomCtaCatalogEntry } from './blocks/sticky-bottom-cta/schema.js';
 
 /**
@@ -16,6 +17,7 @@ import { stickyBottomCtaCatalogEntry } from './blocks/sticky-bottom-cta/schema.j
  * Safe to import directly inside Node.js (agent-server & mcp-server).
  */
 export const BRICK_CATALOG: readonly BrickCatalogEntry[] = [
+  siteNavbarCatalogEntry,
   heroPromoCatalogEntry,
   countdownBarCatalogEntry,
   couponStripCatalogEntry,
@@ -99,4 +101,5 @@ export {
   faqAccordionCatalogEntry,
   stickyBottomCtaCatalogEntry,
   sectionSplitCatalogEntry,
+  siteNavbarCatalogEntry,
 };

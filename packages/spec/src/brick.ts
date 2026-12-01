@@ -3,6 +3,7 @@ import { BrickApiBindingSchema } from './api-runtime.js';
 import { pickReadableForeground } from './theme.js';
 
 export const BrickCategorySchema = z.enum([
+  'navigation',
   'hero',
   'promotion',
   'commerce',

@@ -1,15 +1,34 @@
 import { createContext, useContext } from 'react';
 import type {
   BrandThemeTokens,
+  BrickLinkTarget,
   CustomBrickSpec,
   GoogleApiResponse,
   MerchantLink,
   PageApiConfig,
   PageDocument,
+  SiteDocument,
+  SitePage,
+  SitePageSummary,
   UploadedAsset,
 } from '@brick/spec';
+import type { SubPagePresetId } from '../projects/projectStore.js';
 
 export interface StudioContextValue {
+  site: SiteDocument;
+  activePageId: string;
+  activePage: SitePage;
+  sitePages: SitePageSummary[];
+  onSelectPage: (pageId: string) => void;
+  onCreatePage: (preset?: SubPagePresetId) => void;
+  onDuplicatePage: (pageId: string) => void;
+  onUpdatePageMeta: (pageId: string, patch: { title?: string; slug?: string }) => void;
+  onSetHomePage: (pageId: string) => void;
+  onDeletePage: (pageId: string) => void;
+  onUpdatePagePositions: (positions: Record<string, { x: number; y: number }>) => void;
+  onNavigateLink: (target: BrickLinkTarget, rawHref: string) => void;
+  canGoBackInCanvas: boolean;
+  onCanvasGoBack: () => void;
   currentDoc: PageDocument;
   brandTheme: BrandThemeTokens;
   onBrandThemeChange: (next: BrandThemeTokens) => void;
