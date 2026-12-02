@@ -1,6 +1,6 @@
 {
   "name": "brickloom",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "description": "Schema-First AI & Visual Marketing Page Builder with sandboxed React/TSX bricks, dynamic npm UI library reflection, OKLCH theming, one-click deploy, and MCP server.",
   "keywords": [
     "page-builder",
@@ -36,13 +36,14 @@
     "pnpm": ">=9"
   },
   "scripts": {
+    "prepare": "node -e \"const fs=require('node:fs'),cp=require('node:child_process');if(fs.existsSync('.git')&&fs.existsSync('.githooks')){try{cp.execFileSync('git',['config','core.hooksPath','.githooks'],{stdio:'ignore'})}catch{}}\"",
     "dev": "concurrently -n server,studio -c cyan,magenta \"pnpm --filter @brick/agent-server dev\" \"pnpm --filter @brick/studio dev\"",
     "dev:server": "pnpm --filter @brick/agent-server dev",
     "dev:studio": "pnpm --filter @brick/studio dev",
     "build": "pnpm --filter @brick/spec build && pnpm --filter @brick/compiler build && pnpm --filter @brick/bricks build && pnpm --filter @brick/mcp-server build && pnpm --filter @brick/agent-server build && pnpm --filter @brick/studio build",
     "typecheck": "pnpm --filter @brick/spec typecheck && pnpm --filter @brick/compiler typecheck && pnpm --filter @brick/bricks typecheck && pnpm --filter @brick/mcp-server typecheck && pnpm --filter @brick/agent-server typecheck && pnpm --filter @brick/studio typecheck",
-    "lint": "oxlint -c .oxlintrc.json packages apps",
-    "lint:fix": "oxlint -c .oxlintrc.json --fix packages apps",
+    "lint": "oxlint -c .oxlintrc.json packages apps scripts",
+    "lint:fix": "oxlint -c .oxlintrc.json --fix packages apps scripts",
     "test": "vitest run",
     "mcp": "pnpm --filter @brick/mcp-server start"
   },
