@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+set -e
+ROOT_DIR="$(git rev-parse --show-toplevel)"
+exec node "$ROOT_DIR/scripts/gitflow/validate.mjs" check-pre-push

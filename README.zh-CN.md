@@ -203,15 +203,15 @@ pnpm mcp          # 启动构建后的 Brick MCP Server（stdio）
 
 ## 参与贡献
 
-欢迎提交 Issue、建议或 Pull Request！
+欢迎提交 Issue、建议或 Pull Request！本仓库采用**严格 Gitflow 分支规范**与 **Conventional Commits** 提交规范（本地 `.githooks/` 与 CI 双端强校验），完整说明请查看 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 
-1. Fork 本仓库并创建功能分支（`git checkout -b feat/my-feature`）
-2. 完成代码改动并补充必要的单元测试
+1. 基于最新 `develop` 切出规范分支（`git checkout develop && git checkout -b feature/my-feature` 或 `bugfix/my-fix`）
+2. 按 Conventional Commits 格式提交代码改动（如 `feat(studio): ...`、`fix(spec): ...`）并补充单元测试
 3. 本地运行质量门禁确认全部通过：
    ```bash
    pnpm lint && pnpm typecheck && pnpm test
    ```
-4. 提交 Pull Request 并说明改动背景与验证方式
+4. 提交 Pull Request 至 **`develop`** 分支（正式发版走 `release/<X.Y.Z>` → `main`，线上热修走 `hotfix/*` → `main` 与 `develop`）
 
 ---
 
