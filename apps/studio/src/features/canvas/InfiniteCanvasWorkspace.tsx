@@ -23,13 +23,14 @@ import {
   Hand,
   LayoutGrid,
   LayoutList,
+  Link2,
   Map as MapIcon,
   Maximize2,
   Minus,
   MousePointer2,
   Plus,
 } from 'lucide-react';
-import { extractSiteRouteEdges } from '@brick/spec';
+import { extractSiteRouteEdges, toSitePageSummaries } from '@brick/spec';
 import {
   computeArtboardTidyLayout,
   computeSnapAndAlignmentGuides,
@@ -57,7 +58,13 @@ import {
 import { PrimaryArtboardNode } from './PrimaryArtboardNode.js';
 import { CompanionArtboardNode } from './CompanionArtboardNode.js';
 import { InactivePageArtboardNode } from './InactivePageArtboardNode.js';
-import { RouteFlowEdge } from './RouteFlowEdge.js';
+import {
+  RouteFlowEdge,
+  type DisconnectRouteEdgeDetail,
+  type RouteFlowEdgeData,
+} from './RouteFlowEdge.js';
+import { RouteWiringOverlay, type RouteWireBindPayload } from './RouteWiringOverlay.js';
+import { computePreciseRouteEndpoints, useRouteAnchorStore } from './routeAnchors.js';
 
 const usePuckWorkspace = createUsePuck();
 
@@ -104,6 +111,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
     onSetHomePage,
     onDeletePage,
     onUpdatePagePositions,
+    onUpdateBlockLink,
   } = useStudioContext();
 
   const {
@@ -135,7 +143,10 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
   const showMiniMap = useCanvasStore((s) => s.showMiniMap);
   const toggleMiniMap = useCanvasStore((s) => s.toggleMiniMap);
   const showRouteEdges = useCanvasStore((s) => s.showRouteEdges);
+  const setShowRouteEdges = useCanvasStore((s) => s.setShowRouteEdges);
   const toggleRouteEdges = useCanvasStore((s) => s.toggleRouteEdges);
+  const wireMode = useCanvasStore((s) => s.wireMode);
+  const toggleWireMode = useCanvasStore((s) => s.toggleWireMode);
   const activeRailPanel = useCanvasStore((s) => s.activeRailPanel);
   const inspectorPinned = useCanvasStore((s) => s.inspectorPinned);
   const fitViewSeq = useCanvasStore((s) => s.fitViewSeq);
@@ -151,6 +162,13 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
   const copiedBlock = useCanvasStore((s) => s.copiedBlock);
   const showCanvasToast = useCanvasStore((s) => s.showCanvasToast);
   const closeTransientOverlays = useCanvasStore((s) => s.closeTransientOverlays);
+
+  const snapshotsByPageId = useRouteAnchorStore((s) => s.snapshotsByPageId);
+  const hoveredEdgeId = useRouteAnchorStore((s) => s.hoveredEdgeId);
+  const selectedEdgeId = useRouteAnchorStore((s) => s.selectedEdgeId);
+  const setSelectedEdgeId = useRouteAnchorStore((s) => s.setSelectedEdgeId);
+
+  const selectedBlockId = selectedItem?.props?.id ? String(selectedItem.props.id) : null;
 
   const [initialDefaultViewport] = useState<Viewport>(() => {
     const store = useCanvasStore.getState();
@@ -410,54 +428,184 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
     [companionNode, pageNodes],
   );
 
-  const routeEdges = useMemo<Edge[]>(() => {
-    if (!showRouteEdges || site.pages.length <= 1) return EMPTY_EDGES;
-    const rawEdges = extractSiteRouteEdges(site);
+  // Prune stale anchor snapshots when pages are removed
+  useEffect(() => {
     const validIds = new Set(site.pages.map((p) => p.id));
-    const grouped = new Map<
-      string,
-      { sourcePageId: string; targetPageId: string; labels: string[]; broken: boolean }
-    >();
+    const store = useRouteAnchorStore.getState();
+    for (const id of Object.keys(store.snapshotsByPageId)) {
+      if (!validIds.has(id)) {
+        store.removePageSnapshot(id);
+      }
+    }
+  }, [site.pages]);
 
-    for (const item of rawEdges) {
-      if (!validIds.has(item.sourcePageId) || !validIds.has(item.targetPageId)) continue;
-      const key = `${item.sourcePageId}->${item.targetPageId}`;
-      const existing = grouped.get(key);
-      if (existing) {
-        if (!existing.labels.includes(item.label)) {
-          existing.labels.push(item.label);
-        }
-      } else {
-        grouped.set(key, {
-          sourcePageId: item.sourcePageId,
-          targetPageId: item.targetPageId,
-          labels: [item.label],
-          broken: item.broken,
-        });
+  const routeEdges = useMemo<Edge[]>(() => {
+    if (!showRouteEdges) return EMPTY_EDGES;
+    const rawEdges = extractSiteRouteEdges(site);
+    if (rawEdges.length === 0) return EMPTY_EDGES;
+
+    const pageMap = new Map(site.pages.map((p) => [p.id, p]));
+    const blockLabelMap = new Map<string, string>();
+    for (const summary of toSitePageSummaries(site)) {
+      for (const blk of summary.blocks ?? []) {
+        blockLabelMap.set(`${summary.id}::${blk.id}`, blk.label);
+      }
+    }
+    for (const snap of Object.values(snapshotsByPageId)) {
+      for (const blk of snap.blocks) {
+        blockLabelMap.set(`${snap.pageId}::${blk.blockId}`, blk.label);
       }
     }
 
-    return Array.from(grouped.entries()).map(([key, grp]) => ({
-      id: `flow:${key}`,
-      type: 'routeFlow',
-      source: grp.sourcePageId,
-      target: grp.targetPageId,
-      sourceHandle: 'route-out',
-      targetHandle: 'route-in',
-      animated: false,
-      markerEnd: {
-        type: MarkerType.ArrowClosed,
-        color: grp.broken ? '#f59e0b' : '#0071e3',
-        width: 16,
-        height: 16,
-      },
-      data: {
-        label: grp.labels[0] ?? '跳转',
-        count: grp.labels.length,
-        broken: grp.broken,
-      },
-    }));
-  }, [showRouteEdges, site]);
+    const hasFocus = Boolean(hoveredEdgeId || selectedEdgeId || selectedBlockId);
+    const out: Edge<RouteFlowEdgeData>[] = [];
+
+    for (const item of rawEdges) {
+      const srcPage = pageMap.get(item.sourcePageId);
+      const tgtPage = pageMap.get(item.targetPageId);
+      if (!srcPage || !tgtPage) continue;
+
+      const sourcePagePos = pageLayoutPositions[item.sourcePageId] ?? { x: 0, y: 0 };
+      const targetPagePos = pageLayoutPositions[item.targetPageId] ?? { x: 0, y: 0 };
+      const endpoints = computePreciseRouteEndpoints({
+        edge: item,
+        sourcePagePos,
+        targetPagePos,
+        sourceWidth: primaryWidth,
+        targetWidth: primaryWidth,
+        sourceSnapshot: snapshotsByPageId[item.sourcePageId],
+        targetSnapshot: snapshotsByPageId[item.targetPageId],
+      });
+
+      const edgeId = item.id;
+      const isSelected = selectedEdgeId === edgeId;
+      const isHighlighted =
+        isSelected ||
+        hoveredEdgeId === edgeId ||
+        Boolean(selectedBlockId && item.sourcePageId === activePageId && item.blockId === selectedBlockId);
+      const isDimmed = hasFocus && !isHighlighted;
+      const isBroken = Boolean(item.broken || item.brokenBlock);
+      const strokeColor = isBroken ? '#f59e0b' : item.samePage ? '#5856d6' : '#0071e3';
+
+      let targetBadge: string;
+      if (item.brokenBlock) {
+        targetBadge = '目标模块已删';
+      } else if (item.targetBlockId) {
+        const blkLabel =
+          blockLabelMap.get(`${item.targetPageId}::${item.targetBlockId}`) ?? item.targetBlockId;
+        targetBadge = item.samePage ? `同页 · ${blkLabel}` : `${tgtPage.title} · ${blkLabel}`;
+      } else {
+        targetBadge = `整页 · ${tgtPage.title}`;
+      }
+
+      out.push({
+        id: edgeId,
+        type: 'routeFlow',
+        source: item.sourcePageId,
+        target: item.targetPageId,
+        sourceHandle: 'route-out',
+        targetHandle: 'route-in',
+        zIndex: isHighlighted ? 1002 : 1000,
+        animated: false,
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: strokeColor,
+          width: 14,
+          height: 14,
+        },
+        data: {
+          label: item.label || '跳转',
+          targetBadge,
+          sourcePageId: item.sourcePageId,
+          targetPageId: item.targetPageId,
+          targetBlockId: item.targetBlockId,
+          samePage: item.samePage,
+          blockId: item.blockId,
+          fieldPath: item.fieldPath,
+          rawUrl: item.rawUrl ?? '',
+          broken: item.broken,
+          brokenBlock: item.brokenBlock,
+          highlighted: isHighlighted,
+          selected: isSelected,
+          dimmed: isDimmed,
+          endpoints,
+        },
+      });
+    }
+
+    return out;
+  }, [
+    activePageId,
+    hoveredEdgeId,
+    pageLayoutPositions,
+    primaryWidth,
+    selectedBlockId,
+    selectedEdgeId,
+    showRouteEdges,
+    site,
+    snapshotsByPageId,
+  ]);
+
+  const routeEdgesRef = useRef(routeEdges);
+  useEffect(() => {
+    routeEdgesRef.current = routeEdges;
+  }, [routeEdges]);
+
+  const handleBindWireLink = useCallback(
+    (payload: RouteWireBindPayload) => {
+      if (payload.previousUrl === payload.nextUrl) return;
+      onUpdateBlockLink(payload.sourcePageId, payload.blockId, payload.fieldPath, payload.nextUrl);
+      setShowRouteEdges(true);
+      showCanvasToast(`已将「${payload.label}」连线至 ${payload.targetSummary}`, {
+        tone: 'success',
+        action: {
+          label: '撤销',
+          onAction: () => {
+            onUpdateBlockLink(
+              payload.sourcePageId,
+              payload.blockId,
+              payload.fieldPath,
+              payload.previousUrl,
+            );
+          },
+        },
+      });
+    },
+    [onUpdateBlockLink, setShowRouteEdges, showCanvasToast],
+  );
+
+  const disconnectRouteEdge = useCallback(
+    (detail: DisconnectRouteEdgeDetail) => {
+      onUpdateBlockLink(detail.sourcePageId, detail.blockId, detail.fieldPath, '');
+      setSelectedEdgeId(null);
+      showCanvasToast(`已断开「${detail.label}」路由连线`, {
+        tone: 'info',
+        action: {
+          label: '撤销',
+          onAction: () => {
+            onUpdateBlockLink(
+              detail.sourcePageId,
+              detail.blockId,
+              detail.fieldPath,
+              detail.previousUrl,
+            );
+          },
+        },
+      });
+    },
+    [onUpdateBlockLink, setSelectedEdgeId, showCanvasToast],
+  );
+
+  useEffect(() => {
+    const onDisconnect = (e: Event) => {
+      const detail = (e as CustomEvent<DisconnectRouteEdgeDetail>).detail;
+      if (detail) {
+        disconnectRouteEdge(detail);
+      }
+    };
+    window.addEventListener('brick:disconnect-route-edge', onDisconnect);
+    return () => window.removeEventListener('brick:disconnect-route-edge', onDisconnect);
+  }, [disconnectRouteEdge]);
 
   const nodesRef = useRef(nodes);
   useEffect(() => {
@@ -905,9 +1053,30 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
       if (e.key === 'Escape') {
         setContextMenu(null);
         store.setSelectedPageIds([]);
+        if (store.wireMode) store.setWireMode(false);
+        useRouteAnchorStore.getState().setSelectedEdgeId(null);
         store.closeTransientOverlays();
         dispatch({ type: 'setUi', ui: { itemSelector: null }, recordHistory: false });
         return;
+      }
+
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const activeEdgeId = useRouteAnchorStore.getState().selectedEdgeId;
+        if (activeEdgeId) {
+          const edge = routeEdgesRef.current.find((ed) => ed.id === activeEdgeId);
+          const data = edge?.data as RouteFlowEdgeData | undefined;
+          if (data) {
+            e.preventDefault();
+            disconnectRouteEdge({
+              sourcePageId: data.sourcePageId,
+              blockId: data.blockId,
+              fieldPath: data.fieldPath,
+              label: data.label,
+              previousUrl: data.rawUrl,
+            });
+            return;
+          }
+        }
       }
 
       if (handleKeyShortcut(e)) {
@@ -962,7 +1131,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [dispatch, handleKeyShortcut, setIsSpacePressed]);
+  }, [disconnectRouteEdge, dispatch, handleKeyShortcut, setIsSpacePressed]);
 
   const handleViewportMove = useCallback(
     (_event: unknown, viewport: Viewport) => {
@@ -1005,9 +1174,10 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
   const handlePaneClick = useCallback(() => {
     setContextMenu(null);
     setSelectedPageIds([]);
+    setSelectedEdgeId(null);
     dispatch({ type: 'setUi', ui: { itemSelector: null }, recordHistory: false });
     closeTransientOverlays();
-  }, [closeTransientOverlays, dispatch, setSelectedPageIds]);
+  }, [closeTransientOverlays, dispatch, setSelectedEdgeId, setSelectedPageIds]);
 
   const handlePaneContextMenu = useCallback((event: MouseEvent | React.MouseEvent) => {
     event.preventDefault();
@@ -1157,6 +1327,15 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
 
         <AlignmentGuidesOverlay guides={alignmentGuides} />
 
+        <RouteWiringOverlay
+          pages={site.pages}
+          activePageId={activePageId}
+          selectedBlockId={selectedBlockId}
+          pageLayoutPositions={pageLayoutPositions}
+          artboardWidth={primaryWidth}
+          onBindLink={handleBindWireLink}
+        />
+
         {showMiniMap && (
           <MiniMap
             position="bottom-left"
@@ -1248,30 +1427,51 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
                 </button>
               )}
 
-              {site.pages.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    toggleRouteEdges();
-                    setZoomMenuOpen(false);
-                  }}
-                  className="flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-[#1d1d1f] transition hover:bg-black/[0.05]"
+              <button
+                type="button"
+                onClick={() => {
+                  toggleRouteEdges();
+                  setZoomMenuOpen(false);
+                }}
+                className="flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-[#1d1d1f] transition hover:bg-black/[0.05]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <GitBranch className="h-3.5 w-3.5 text-[#6e6e73]" />
+                  <span>路由连线</span>
+                </span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                    showRouteEdges
+                      ? 'bg-[#0071e3]/12 text-[#0071e3]'
+                      : 'bg-black/[0.05] text-[#86868b]'
+                  }`}
                 >
-                  <span className="inline-flex items-center gap-2">
-                    <GitBranch className="h-3.5 w-3.5 text-[#6e6e73]" />
-                    <span>路由连线</span>
-                  </span>
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold ${
-                      showRouteEdges
-                        ? 'bg-[#0071e3]/12 text-[#0071e3]'
-                        : 'bg-black/[0.05] text-[#86868b]'
-                    }`}
-                  >
-                    {showRouteEdges ? '开' : '关'}
-                  </span>
-                </button>
-              )}
+                  {showRouteEdges ? '开' : '关'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  toggleWireMode();
+                  setZoomMenuOpen(false);
+                }}
+                className="flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-[#1d1d1f] transition hover:bg-black/[0.05]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Link2 className="h-3.5 w-3.5 text-[#6e6e73]" />
+                  <span>原型连线模式</span>
+                </span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                    wireMode
+                      ? 'bg-[#0071e3] text-white'
+                      : 'bg-black/[0.05] text-[#86868b]'
+                  }`}
+                >
+                  {wireMode ? '开' : '关'}
+                </span>
+              </button>
 
               <button
                 type="button"
@@ -1314,6 +1514,26 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
             ) : (
               <MousePointer2 className="h-3.5 w-3.5" strokeWidth={2} />
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleWireMode}
+            aria-pressed={wireMode}
+            aria-label={wireMode ? '退出原型连线模式' : '开启原型连线模式（显示全站按钮 + 拖拽锚点）'}
+            title={
+              wireMode
+                ? '原型连线模式已开启：从任意按钮蓝色 + 拖出连线（Esc 退出）'
+                : '开启原型连线模式：显示全部按钮 + 锚点，像 Figma 一样拖线绑定模块/整页'
+            }
+            className={`relative z-10 inline-flex h-7 cursor-pointer items-center gap-1 rounded-[10px] px-2 text-[11px] font-semibold transition ${
+              wireMode
+                ? 'bg-[#0071e3] text-white shadow-[0_2px_8px_rgba(0,113,227,0.35)]'
+                : 'liquid-glass-chip text-[#3a3a3c] hover:text-[#1d1d1f]'
+            }`}
+          >
+            <Link2 className="h-3.5 w-3.5" strokeWidth={2} />
+            <span>连线</span>
           </button>
 
           <button

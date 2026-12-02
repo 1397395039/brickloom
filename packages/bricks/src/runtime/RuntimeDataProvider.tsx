@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { BrickBlockIdProvider } from './NavigationContext.js';
 import {
   collectMatchedInteractionActions,
   createDefaultPageApiConfig,
@@ -648,7 +649,9 @@ export const RuntimeBrickWrapper: React.FC<RuntimeBrickWrapperProps> = ({
       data-brick-custom-bg={blockStyle.hasCustomBackground ? 'true' : undefined}
       style={blockStyle.style as React.CSSProperties}
     >
-      {children(resolved.props, componentData)}
+      <BrickBlockIdProvider blockId={blockId}>
+        {children(resolved.props, componentData)}
+      </BrickBlockIdProvider>
     </div>
   );
 };

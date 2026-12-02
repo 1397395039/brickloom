@@ -101,6 +101,7 @@ export const SiteNavbar: React.FC<SiteNavbarProps> = ({
               <BrickLink
                 key={`${item.label}-${idx}`}
                 href={item.linkUrl || '/'}
+                linkFieldPath={`links[${idx}].linkUrl`}
                 className="rounded-lg px-3 py-1.5 text-[13px] transition-colors"
                 style={{
                   color: active ? 'var(--brick-primary)' : 'var(--brick-text-muted)',
@@ -121,6 +122,7 @@ export const SiteNavbar: React.FC<SiteNavbarProps> = ({
           {ctaText && (
             <BrickLink
               href={ctaUrl || '#lead-form'}
+              linkFieldPath="ctaUrl"
               data-brick-cta="true"
               className="inline-flex h-8 items-center justify-center px-3.5 text-xs font-semibold transition-opacity hover:opacity-90 sm:h-9 sm:px-4 sm:text-[13px]"
               style={{
@@ -166,6 +168,7 @@ export const SiteNavbar: React.FC<SiteNavbarProps> = ({
               <BrickLink
                 key={`mobile-${item.label}-${idx}`}
                 href={item.linkUrl || '/'}
+                linkFieldPath={`links[${idx}].linkUrl`}
                 onClick={() => setMobileOpen(false)}
                 className="flex items-center justify-between rounded-lg px-3 py-2 text-sm"
                 style={{

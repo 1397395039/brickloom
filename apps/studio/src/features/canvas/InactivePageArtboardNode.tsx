@@ -4,6 +4,7 @@ import { Render } from '@puckeditor/core';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { Copy, GripHorizontal, Home, Lock, Pencil, Trash2, Unlock } from 'lucide-react';
 import { buildPuckConfig } from '@brick/bricks';
+import { BRICK_CATALOG_MAP } from '@brick/bricks/catalog';
 import {
   pageDocumentToPuckData,
   type CustomBrickSpec,
@@ -12,6 +13,11 @@ import {
 } from '@brick/spec';
 import { useCanvasStore, VIEWPORT_PRESET_WIDTH } from './canvasStore.js';
 import type { ContextMenuState } from './CanvasContextMenu.js';
+import {
+  DEFAULT_ARTBOARD_FRAME_OFFSET_Y,
+  measureIframeRouteAnchors,
+  useRouteAnchorStore,
+} from './routeAnchors.js';
 import { useStudioContext } from './StudioContext.js';
 
 export type InactivePageArtboardNodeData = {
@@ -88,6 +94,7 @@ const InactivePagePreviewFrame = React.memo<InactivePagePreviewFrameProps>(
     onMiddlePan,
   }) => {
     const iframeRef = useRef<HTMLIFrameElement | null>(null);
+    const frameRef = useRef<HTMLDivElement | null>(null);
     const [mountNode, setMountNode] = useState<HTMLElement | null>(null);
     const [height, setHeight] = useState<number>(820);
 
@@ -133,18 +140,60 @@ const InactivePagePreviewFrame = React.memo<InactivePagePreviewFrameProps>(
 
     useEffect(() => {
       if (!mountNode) return;
+      let anchorTimer = 0;
+
+      const measureAnchors = () => {
+        const doc = iframeRef.current?.contentDocument;
+        if (!doc || !doc.body) return;
+        const frameOffsetY = frameRef.current?.offsetTop ?? DEFAULT_ARTBOARD_FRAME_OFFSET_Y;
+        const measuredH = Math.max(680, Math.min(4800, Math.ceil(mountNode.scrollHeight || 820)));
+        const snap = measureIframeRouteAnchors({
+          pageId: page.id,
+          iframeDoc: doc,
+          frameOffsetY,
+          artboardWidth: width,
+          artboardHeight: measuredH,
+          resolveBlockLabel: (blockType) =>
+            BRICK_CATALOG_MAP.get(blockType)?.meta.label ??
+            customBricks.find((c) => c.name === blockType)?.label ??
+            blockType,
+        });
+        useRouteAnchorStore.getState().setPageSnapshot(snap);
+      };
+
+      const scheduleAnchorMeasure = () => {
+        if (anchorTimer) window.clearTimeout(anchorTimer);
+        anchorTimer = window.setTimeout(() => {
+          anchorTimer = 0;
+          measureAnchors();
+        }, 120);
+      };
+
       const measure = () => {
         const nextH = Math.max(680, Math.min(4800, Math.ceil(mountNode.scrollHeight || 820)));
         setHeight((prev) => (Math.abs(prev - nextH) > 8 ? nextH : prev));
+        scheduleAnchorMeasure();
       };
       measure();
       const ro = new ResizeObserver(measure);
       ro.observe(mountNode);
-      return () => ro.disconnect();
-    }, [mountNode, page.document.blocks]);
+      const mo = new MutationObserver(scheduleAnchorMeasure);
+      mo.observe(mountNode, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['href', 'data-brick-link-field', 'data-brick-id'],
+      });
+      return () => {
+        if (anchorTimer) window.clearTimeout(anchorTimer);
+        ro.disconnect();
+        mo.disconnect();
+      };
+    }, [customBricks, mountNode, page.document.blocks, page.id, width]);
 
     return (
       <div
+        ref={frameRef}
         role="button"
         tabIndex={0}
         onClick={(e) => {

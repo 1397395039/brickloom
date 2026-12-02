@@ -208,6 +208,20 @@ body,
   box-shadow: none;
 }
 
+.brick-infinite-stage .react-flow__edges {
+  z-index: 20 !important;
+  pointer-events: none;
+}
+
+.brick-infinite-stage .react-flow__edge-interaction,
+.brick-infinite-stage .react-flow__edge-path {
+  pointer-events: stroke;
+}
+
+.brick-infinite-stage .react-flow__edgelabel-renderer {
+  z-index: 25 !important;
+}
+
 .brick-primary-artboard [class*="PuckPreview_"] {
   height: 100% !important;
   width: 100% !important;

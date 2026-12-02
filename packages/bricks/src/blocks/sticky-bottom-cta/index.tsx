@@ -90,6 +90,8 @@ export const StickyBottomCta: React.FC<StickyBottomCtaProps> = ({
 
           <BrickLink
             href={ctaUrl || '#lead-form'}
+            linkFieldPath="ctaUrl"
+            data-brick-cta="true"
             className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap px-5 text-xs font-bold transition-opacity hover:opacity-90 sm:px-6 sm:text-sm"
             style={{
               backgroundColor: colors.buttonBg,

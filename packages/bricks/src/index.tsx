@@ -27,8 +27,11 @@ import {
   UrlInputField,
 } from './fields/RichFields.js';
 import {
+  BrickBlockIdProvider,
   BrickLink,
   BrickNavigationProvider,
+  scrollDocumentToBrickBlock,
+  useBrickBlockId,
   useBrickNavigation,
 } from './runtime/NavigationContext.js';
 import {
@@ -429,8 +432,11 @@ export {
   RuntimeDataProvider,
   RuntimeBrickWrapper,
   useRuntimeData,
+  BrickBlockIdProvider,
   BrickLink,
   BrickNavigationProvider,
+  scrollDocumentToBrickBlock,
+  useBrickBlockId,
   useBrickNavigation,
   BrandThemeProvider,
   useBrandTheme,

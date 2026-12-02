@@ -13,6 +13,9 @@ import {
   PAGE_BACK_LINK,
   parseBrickLinkTarget,
   resolveSitePageBySlug,
+  setBlockLinkByFieldPath,
+  setSiteBlockLinkByFieldPath,
+  toSitePageSummaries,
 } from '../index.js';
 
 describe('Multi-page SiteDocument schema, migration, link parsing, and route edges', () => {
@@ -172,5 +175,205 @@ describe('Multi-page SiteDocument schema, migration, link parsing, and route edg
     expect(resolveSitePageBySlug(site, '#/pricing')?.id).toBe('page_pricing');
     expect(resolveSitePageBySlug(site, '/')?.id).toBe('page_home');
     expect(resolveSitePageBySlug(site, '/non-existent')).toBeUndefined();
+  });
+
+  it('supports module-level page://<pageId>#<blockId> links, same-page #blockId routes, and brokenBlock detection', () => {
+    expect(buildPageLinkUrl('page_detail', 'prod-1')).toBe('page://page_detail#prod-1');
+    expect(parseBrickLinkTarget('page://page_detail#prod-1')).toEqual({
+      kind: 'page',
+      pageId: 'page_detail',
+      targetBlockId: 'prod-1',
+    });
+    expect(parseBrickLinkTarget('page://page_detail#')).toEqual({
+      kind: 'page',
+      pageId: 'page_detail',
+    });
+
+    const theme = generateSafeThemeFromSeed({ brandName: 'Module Proto' });
+    const homePage = createEmptySitePage({
+      id: 'page_home',
+      title: '首页',
+      slug: '/',
+      isHome: true,
+      document: createEmptyPageDocument({
+        title: '首页',
+        theme,
+        blocks: [
+          {
+            id: 'hero-1',
+            type: 'HeroPromo',
+            props: {
+              headline: '主推活动',
+              ctaText: '直达商品',
+              ctaUrl: buildPageLinkUrl('page_detail', 'prod-1'),
+              secondaryCtaText: '看同页表单',
+              secondaryCtaUrl: '#lead-1',
+            },
+          },
+          {
+            id: 'lead-1',
+            type: 'LeadForm',
+            props: { title: '预约表单' },
+          },
+          {
+            id: 'cta-broken',
+            type: 'StickyBottomCta',
+            props: {
+              ctaText: '去旧模块',
+              ctaUrl: buildPageLinkUrl('page_detail', 'deleted-blk'),
+            },
+          },
+        ],
+      }),
+    });
+
+    const detailPage = createEmptySitePage({
+      id: 'page_detail',
+      title: '商品详情',
+      slug: '/detail',
+      document: createEmptyPageDocument({
+        title: '商品详情',
+        theme,
+        blocks: [
+          {
+            id: 'prod-1',
+            type: 'ProductShowcase',
+            props: {
+              sectionTitle: '热卖单品',
+              products: [{ name: '拿铁', buyButtonText: '购买', buyUrl: '' }],
+            },
+          },
+        ],
+      }),
+    });
+
+    const site = normalizeSiteDocument({
+      version: '2.0',
+      name: '模块级路由站',
+      homePageId: 'page_home',
+      sharedTheme: theme,
+      sharedAssets: [],
+      pages: [homePage, detailPage],
+    });
+
+    const summaries = toSitePageSummaries(site);
+    expect(summaries[1]?.blocks).toHaveLength(1);
+    expect(summaries[1]?.blocks?.[0]).toMatchObject({ id: 'prod-1', type: 'ProductShowcase' });
+
+    const edges = extractSiteRouteEdges(site);
+    const crossModuleEdge = edges.find((e) => e.fieldPath === 'ctaUrl' && e.blockId === 'hero-1');
+    expect(crossModuleEdge).toMatchObject({
+      sourcePageId: 'page_home',
+      targetPageId: 'page_detail',
+      targetBlockId: 'prod-1',
+      broken: false,
+    });
+    expect(crossModuleEdge?.brokenBlock).toBeUndefined();
+
+    const samePageEdge = edges.find((e) => e.fieldPath === 'secondaryCtaUrl' && e.blockId === 'hero-1');
+    expect(samePageEdge).toMatchObject({
+      sourcePageId: 'page_home',
+      targetPageId: 'page_home',
+      targetBlockId: 'lead-1',
+      samePage: true,
+      broken: false,
+    });
+
+    const brokenBlockEdge = edges.find((e) => e.blockId === 'cta-broken');
+    expect(brokenBlockEdge).toMatchObject({
+      targetPageId: 'page_detail',
+      targetBlockId: 'deleted-blk',
+      broken: false,
+      brokenBlock: true,
+    });
+  });
+
+  it('immutably updates top-level and array-indexed block link fields via setBlockLinkByFieldPath', () => {
+    const theme = generateSafeThemeFromSeed({ brandName: 'Patch Demo' });
+    const originalBlocks = [
+      {
+        id: 'hero-1',
+        type: 'HeroPromo',
+        props: { ctaUrl: '#old', secondaryCtaUrl: '' },
+      },
+      {
+        id: 'prod-1',
+        type: 'ProductShowcase',
+        props: {
+          products: [
+            { name: 'A', buyUrl: '' },
+            { name: 'B', buyUrl: 'https://example.com' },
+          ],
+        },
+      },
+      {
+        id: 'tiers-1',
+        type: 'PricingTiers',
+        props: {
+          tiers: [
+            { name: '基础版', ctaUrl: '' },
+            { name: '旗舰版', ctaUrl: '' },
+          ],
+        },
+      },
+      {
+        id: 'nav-1',
+        type: 'SiteNavbar',
+        props: {
+          links: [
+            { label: '首页', linkUrl: 'page://p1' },
+            { label: '定价', linkUrl: '' },
+          ],
+          ctaUrl: '',
+        },
+      },
+    ];
+
+    const step1 = setBlockLinkByFieldPath(originalBlocks, 'hero-1', 'ctaUrl', 'page://p2#tiers-1');
+    expect(step1[0]?.props.ctaUrl).toBe('page://p2#tiers-1');
+    expect(originalBlocks[0]?.props.ctaUrl).toBe('#old');
+
+    const step2 = setBlockLinkByFieldPath(step1, 'prod-1', 'products[0].buyUrl', 'page://p2#lead-1');
+    const step2Products = step2[1]!.props.products as Array<{ buyUrl: string }>;
+    expect(step2Products[0]?.buyUrl).toBe('page://p2#lead-1');
+    expect(step2Products[1]?.buyUrl).toBe('https://example.com');
+
+    const step3 = setBlockLinkByFieldPath(step2, 'tiers-1', 'tiers[1].ctaUrl', '#lead-1');
+    const step3Tiers = step3[2]!.props.tiers as Array<{ ctaUrl: string }>;
+    expect(step3Tiers[1]?.ctaUrl).toBe('#lead-1');
+
+    const step4 = setBlockLinkByFieldPath(step3, 'nav-1', 'links[1].linkUrl', 'page://p2');
+    const step4Links = step4[3]!.props.links as Array<{ linkUrl: string }>;
+    expect(step4Links[1]?.linkUrl).toBe('page://p2');
+
+    // Clearing via empty string
+    const cleared = setBlockLinkByFieldPath(step4, 'hero-1', 'ctaUrl', '');
+    expect(cleared[0]?.props.ctaUrl).toBe('');
+
+    const site = normalizeSiteDocument({
+      version: '2.0',
+      name: '站点写回测试',
+      homePageId: 'p1',
+      sharedTheme: theme,
+      sharedAssets: [],
+      pages: [
+        createEmptySitePage({
+          id: 'p1',
+          title: '首页',
+          slug: '/',
+          isHome: true,
+          document: createEmptyPageDocument({ title: '首页', theme, blocks: originalBlocks }),
+        }),
+      ],
+    });
+    const updatedSite = setSiteBlockLinkByFieldPath(site, 'p1', 'prod-1', 'products[0].buyUrl', 'page://p2');
+    const updatedProducts = updatedSite.pages[0]!.document.blocks[1]!.props.products as Array<{
+      buyUrl: string;
+    }>;
+    const origProducts = site.pages[0]!.document.blocks[1]!.props.products as Array<{
+      buyUrl: string;
+    }>;
+    expect(updatedProducts[0]?.buyUrl).toBe('page://p2');
+    expect(origProducts[0]?.buyUrl).toBe('');
   });
 });

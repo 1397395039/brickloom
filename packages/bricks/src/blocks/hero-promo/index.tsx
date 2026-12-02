@@ -102,6 +102,8 @@ export const HeroPromo: React.FC<HeroPromoProps> = ({
                 <div className="mt-7 flex flex-wrap items-center gap-3">
                   <BrickLink
                     href={ctaUrl || '#products'}
+                    linkFieldPath="ctaUrl"
+                    data-brick-cta="true"
                     className="inline-flex items-center justify-center px-6 py-3 text-sm font-semibold transition-opacity hover:opacity-90 sm:text-base"
                     style={{
                       backgroundColor: colors.buttonBg,
@@ -114,6 +116,8 @@ export const HeroPromo: React.FC<HeroPromoProps> = ({
                   {secondaryCtaText && (
                     <BrickLink
                       href={secondaryCtaUrl || '#coupons'}
+                      linkFieldPath="secondaryCtaUrl"
+                      data-brick-cta="true"
                       className="inline-flex items-center justify-center px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-white/20 sm:text-base"
                       style={{
                         backgroundColor: 'rgba(255,255,255,0.14)',
@@ -173,6 +177,7 @@ export const HeroPromo: React.FC<HeroPromoProps> = ({
 
           <BrickLink
             href={secondaryCtaUrl || '#coupons'}
+            linkFieldPath={!secondaryCtaText ? 'secondaryCtaUrl' : undefined}
             className="hidden text-xs font-semibold transition-opacity hover:opacity-75 sm:inline-block"
             style={{ color: 'var(--brick-text-muted)' }}
           >
@@ -210,6 +215,8 @@ export const HeroPromo: React.FC<HeroPromoProps> = ({
             <div className="mt-8 flex flex-wrap items-center gap-4">
               <BrickLink
                 href={ctaUrl || '#products'}
+                linkFieldPath="ctaUrl"
+                data-brick-cta="true"
                 className="inline-flex items-center justify-center px-7 py-3.5 text-sm font-semibold tracking-tight transition-opacity duration-150 hover:opacity-90 sm:text-[15px]"
                 style={{
                   backgroundColor: colors.buttonBg,
@@ -223,6 +230,8 @@ export const HeroPromo: React.FC<HeroPromoProps> = ({
               {secondaryCtaText && (
                 <BrickLink
                   href={secondaryCtaUrl || '#coupons'}
+                  linkFieldPath="secondaryCtaUrl"
+                  data-brick-cta="true"
                   className="inline-flex items-center justify-center px-6 py-3.5 text-sm font-semibold transition-colors duration-150 sm:text-[15px]"
                   style={{
                     backgroundColor: 'transparent',

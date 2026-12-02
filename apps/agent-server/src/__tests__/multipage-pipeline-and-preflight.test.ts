@@ -122,6 +122,41 @@ describe('Day 2 Multi-page Preflight, AI Build-Site Pipeline & Vite Export', () 
     expect(report.checks.some((c) => c.id === 'route-orphan-page_orphan' && c.status === 'warning')).toBe(true);
   });
 
+  it('validates module-level page://<pageId>#<blockId> targets and warns (without blocking) when target block was deleted', async () => {
+    const validSite = createSampleMultiPageSite();
+    validSite.pages[0]!.document.blocks[1]!.props.ctaUrl = buildPageLinkUrl(
+      'page_detail',
+      'prod-detail',
+    );
+    const validReport = await runPreflightAudit({
+      site: validSite,
+      provider: 'local',
+      skipNetworkProbe: true,
+    });
+    expect(validReport.canPublish).toBe(true);
+    expect(validReport.checks.some((c) => c.id === 'route-all-ok' && c.status === 'passed')).toBe(
+      true,
+    );
+
+    const missingBlockSite = createSampleMultiPageSite();
+    missingBlockSite.pages[0]!.document.blocks[1]!.props.ctaUrl = buildPageLinkUrl(
+      'page_detail',
+      'deleted-module-99',
+    );
+    const warnReport = await runPreflightAudit({
+      site: missingBlockSite,
+      provider: 'local',
+      skipNetworkProbe: true,
+    });
+    expect(warnReport.canPublish).toBe(true);
+    expect(warnReport.blockerCount).toBe(0);
+    expect(
+      warnReport.checks.some(
+        (c) => c.id.startsWith('route-missing-block-') && c.status === 'warning',
+      ),
+    ).toBe(true);
+  });
+
   it('exports multi-page site.schema.json and Hash router App.tsx in Vite ZIP', async () => {
     const site = createSampleMultiPageSite();
     const files = await buildViteProjectFiles(site);

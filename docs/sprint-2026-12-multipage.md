@@ -8,7 +8,7 @@
 - [x] **Day 1（2026-12-02 周三）**：多页面数据协议 + 按钮路由系统 + 多页画布平铺与路由连线 + 试玩/预览 Hash 路由
 - [x] **Day 2（2026-12-03 周四）**：AI 多页应用生成管线 + 多页部署/导出 + 核心画布交互（右键菜单、跨页复制粘贴、框选对齐、一键整理）
 - [x] **Day 3（2026-12-04 周五）**：白色液态玻璃设计体系全局统一 + 检查器分组减负 + AI 动效与空/异常态打磨 + 全链路验收
-- [ ] **Day 4（2026-12-05 周六）**：原型级按钮到模块精准连线 + 手动拖拽拉线绑定（跨页整页 / 跨页模块 / 同页模块）+ 改连/断开闭环
+- [x] **Day 4（2026-12-05 周六）**：原型级按钮到模块精准连线 + 手动拖拽拉线绑定（跨页整页 / 跨页模块 / 同页模块）+ 改连/断开闭环
 
 ---
 
@@ -129,4 +129,4 @@
 | 2026-12-01 (Day 1 试跑提前交付) | 已完成 | 本地提交 | 完成 SiteDocument v2.0 与 v1 无损迁移、BrickLink + SiteNavbar + 智能路由选择器、多页无限画布与 RouteFlowEdge、Pages 面板、PreviewPage/runtime Hash 路由；typecheck/lint/60 tests 全绿 |
 | 2026-12-02 (Day 2) | 已完成 | 本地提交 | 完成 AI 多页生成管线（build-site + 跨页 patch + BottomAiDock 多页模式与整轮回滚）、多页路由体检与 HTML/Vite ZIP 导出、三态右键菜单、跨页剪贴板与快捷操作、8px 磁吸对齐辅助线、框选多画板与一键整理、⌘K 搜页面飞镜跳转；typecheck/lint(0w)/68 tests 全绿 |
 | 2026-12-02 (Day 3 提前收口) | 已完成 | 本地提交 | 完成白色液态玻璃 Design Tokens 全局统一与头部/工具栏/弹窗精修、StudioInspector 四维分组折叠（文案/路由/样式/数据）与 1280px 窄屏避让、AI 流式入场动效（含 prefers-reduced-motion）、统一 Snackbar（保存/跨页粘贴/删页一键撤销）、空白画板三模式启动卡与超时/断网/失效路由/存储告警重试、切页相机零跳变与大文档自适应防抖；typecheck/lint(0w)/71 tests/build 全绿 |
-| 2026-12-05 (Day 4) | 待执行 | - | - |
+| 2026-12-02 (Day 4 提前收口) | 已完成 | 本地提交 | 完成模块级路由协议（page://&lt;pageId&gt;#&lt;blockId&gt;、同页 #&lt;blockId&gt;、setBlockLinkByFieldPath）、BrickLink 及 6 大积木锚点透传与 C 端/试玩/预览跨页模块平滑滚动、同源 iframe 按钮/模块坐标实时测算（routeAnchors.ts）、精准贝塞尔连线与悬停/选中聚光灯+一键断开/Delete解绑+端点拖拽改连（RouteFlowEdge）、Figma Prototype 风格拖拽拉线浮层（RouteWiringOverlay）与「连线模式」+Snackbar一键撤销、检查器「站内页面→具体模块」选择器与 Preflight 模块级告警；typecheck/lint(0w)/77 tests/build 全绿 |

@@ -294,6 +294,7 @@ export async function runPreflightAudit(params: {
 
   const routeEdges = extractSiteRouteEdges(site);
   const brokenEdges = routeEdges.filter((e) => e.broken);
+  const brokenBlockEdges = routeEdges.filter((e) => !e.broken && e.brokenBlock);
   const validEdges = routeEdges.filter((e) => !e.broken);
 
   for (let i = 0; i < brokenEdges.length; i++) {
@@ -311,9 +312,29 @@ export async function runPreflightAudit(params: {
     });
   }
 
+  for (let i = 0; i < brokenBlockEdges.length; i++) {
+    const edge = brokenBlockEdges[i]!;
+    const srcTitle = pageById.get(edge.sourcePageId)?.title ?? edge.sourcePageId;
+    const tgtTitle = pageById.get(edge.targetPageId)?.title ?? edge.targetPageId;
+    checks.push({
+      id: `route-missing-block-${i}`,
+      category: 'routing',
+      title: `目标模块已删除：按钮「${edge.label}」将回退到页面顶部`,
+      status: 'warning',
+      pageId: edge.sourcePageId,
+      blockId: edge.blockId,
+      detail: `页面「${srcTitle}」中的 ${edge.blockType} 组件（${edge.fieldPath}）指向了「${tgtTitle}」中已删除的模块 #${edge.targetBlockId}，C 端点击后仍可跳到目标页并自动回退至顶部。`,
+      fixHint: '建议在画布拖拽连线端点改连到有效模块，或在右侧属性栏重新选择跳转目标。',
+    });
+  }
+
   let orphanCount = 0;
   if (site.pages.length > 1) {
-    const incomingTargets = new Set(validEdges.map((e) => e.targetPageId));
+    const incomingTargets = new Set(
+      validEdges
+        .filter((e) => !e.samePage && e.sourcePageId !== e.targetPageId)
+        .map((e) => e.targetPageId),
+    );
     for (const p of site.pages) {
       const isHome = p.id === site.homePageId || p.isHome;
       if (isHome) continue;
@@ -332,7 +353,12 @@ export async function runPreflightAudit(params: {
     }
   }
 
-  if (brokenEdges.length === 0 && duplicateSlugCount === 0 && orphanCount === 0) {
+  if (
+    brokenEdges.length === 0 &&
+    brokenBlockEdges.length === 0 &&
+    duplicateSlugCount === 0 &&
+    orphanCount === 0
+  ) {
     checks.push({
       id: 'route-all-ok',
       category: 'routing',
@@ -340,8 +366,8 @@ export async function runPreflightAudit(params: {
       status: 'passed',
       detail:
         site.pages.length > 1
-          ? `已校验 ${site.pages.length} 个页面与 ${validEdges.length} 条站内路由跳转，无死链、无重复路径、无孤儿页。`
-          : '单页站内链接与锚点配置正常，无失效页面引用。',
+          ? `已校验 ${site.pages.length} 个页面与 ${validEdges.length} 条站内路由跳转（含模块级定位），无死链、无重复路径、无孤儿页。`
+          : '单页站内链接与模块锚点配置正常，无失效页面或模块引用。',
     });
   }
 

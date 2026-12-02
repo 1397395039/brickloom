@@ -122,6 +122,7 @@ export const CountdownBar: React.FC<CountdownBarProps> = ({
           {!time.expired && ctaText && (
             <BrickLink
               href={ctaUrl || '#products'}
+              linkFieldPath="ctaUrl"
               data-brick-cta="true"
               className={
                 colors.hasCustomButtonBg

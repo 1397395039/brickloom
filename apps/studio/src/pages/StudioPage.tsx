@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { Puck } from '@puckeditor/core';
 import { ReactFlowProvider } from '@xyflow/react';
 import { MotionConfig } from 'motion/react';
-import { buildPuckConfig, StudioApiBridgeContext } from '@brick/bricks';
+import { buildPuckConfig, scrollDocumentToBrickBlock, StudioApiBridgeContext } from '@brick/bricks';
 import {
   createDefaultPageApiConfig,
   createEmptyPageDocument,
@@ -15,6 +15,7 @@ import {
   puckDataToPageDocument,
   reconcileBrickVersions,
   resolveSitePageBySlug,
+  setSiteBlockLinkByFieldPath,
   toSitePageSummaries,
   walkPageBlocks,
   type BrandThemeTokens,
@@ -464,10 +465,27 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         return;
       }
       if (target.kind === 'page') {
-        handleSelectPage(target.pageId, {
-          pushHistory: true,
-          preserveInteractive: canvasPreviewModeRef.current === 'interactive',
-        });
+        const isSamePage = target.pageId === activePageIdRef.current;
+        if (!isSamePage) {
+          handleSelectPage(target.pageId, {
+            pushHistory: true,
+            preserveInteractive: canvasPreviewModeRef.current === 'interactive',
+          });
+        }
+        if (target.targetBlockId) {
+          const blockId = target.targetBlockId;
+          const tryScroll = () => {
+            const iframe = document.getElementById('preview-frame') as HTMLIFrameElement | null;
+            scrollDocumentToBrickBlock(iframe?.contentDocument, blockId);
+            useCanvasStore.getState().requestFocusBlock(blockId);
+          };
+          if (isSamePage) {
+            tryScroll();
+          } else {
+            window.setTimeout(tryScroll, 140);
+            window.setTimeout(tryScroll, 320);
+          }
+        }
         return;
       }
       if (target.kind === 'path') {
@@ -481,6 +499,30 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       }
     },
     [handleCanvasGoBack, handleSelectPage],
+  );
+
+  const handleUpdateBlockLink = useCallback(
+    (pageId: string, blockId: string, fieldPath: string, nextUrl: string) => {
+      const prevSite = siteRef.current;
+      const nextSite = setSiteBlockLinkByFieldPath(prevSite, pageId, blockId, fieldPath, nextUrl);
+      if (nextSite === prevSite) return;
+      siteRef.current = nextSite;
+      setSite(nextSite);
+      const updatedActive =
+        nextSite.pages.find((p) => p.id === activePageIdRef.current) ?? getSiteHomePage(nextSite);
+      if (pageId === activePageIdRef.current) {
+        currentDocRef.current = updatedActive.document;
+        setCurrentDoc(updatedActive.document);
+        if (puckDispatchRef.current) {
+          puckDispatchRef.current({
+            type: 'setData',
+            data: pageDocumentToPuckData(updatedActive.document),
+          });
+        }
+      }
+      persistDoc(updatedActive.document, nextSite);
+    },
+    [persistDoc],
   );
 
   const handleCreatePage = useCallback(
@@ -1290,6 +1332,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       onSetHomePage: handleSetHomePage,
       onDeletePage: handleDeletePage,
       onUpdatePagePositions: handleUpdatePagePositions,
+      onUpdateBlockLink: handleUpdateBlockLink,
       onReplaceSite: handleReplaceSite,
       onNavigateLink: handleNavigateLink,
       canGoBackInCanvas: canvasNavHistory.length > 0,
@@ -1343,6 +1386,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       handleSetHomePage,
       handleDeletePage,
       handleUpdatePagePositions,
+      handleUpdateBlockLink,
       handleReplaceSite,
       handleNavigateLink,
       canvasNavHistory.length,

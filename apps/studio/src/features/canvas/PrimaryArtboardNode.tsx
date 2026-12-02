@@ -21,6 +21,12 @@ import {
   type CanvasViewportPreset,
 } from './canvasStore.js';
 import type { ContextMenuState } from './CanvasContextMenu.js';
+import {
+  DEFAULT_ARTBOARD_FRAME_OFFSET_Y,
+  makeLinkAnchorKey,
+  measureIframeRouteAnchors,
+  useRouteAnchorStore,
+} from './routeAnchors.js';
 import { useStudioContext } from './StudioContext.js';
 import { useCanvasBlockShortcuts } from './useCanvasBlockShortcuts.js';
 import { useIframeCanvasBridge } from './useIframeCanvasBridge.js';
@@ -81,6 +87,7 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
     const [renaming, setRenaming] = useState(false);
     const [draftTitle, setDraftTitle] = useState(activePage.title);
     const renameInputRef = useRef<HTMLInputElement | null>(null);
+    const frameRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
       if (renamePageRequest?.pageId === activePage.id) {
@@ -172,6 +179,103 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
       onKeyShortcut: handleKeyShortcut,
       injectArtboardStyles: true,
     });
+
+    // Throttled measurement of button & module coordinates inside #preview-frame for prototype wiring
+    useEffect(() => {
+      let timer = 0;
+      let retryTimer = 0;
+      let ro: ResizeObserver | null = null;
+      let mo: MutationObserver | null = null;
+      let attachedDoc: Document | null = null;
+      let disposed = false;
+
+      const measureNow = () => {
+        if (disposed) return;
+        const iframe = getPrimaryIframe();
+        const doc = iframe?.contentDocument;
+        if (!doc || !doc.body) return;
+        const frameOffsetY = frameRef.current?.offsetTop ?? DEFAULT_ARTBOARD_FRAME_OFFSET_Y;
+        const snap = measureIframeRouteAnchors({
+          pageId: activePage.id,
+          iframeDoc: doc,
+          frameOffsetY,
+          artboardWidth: width,
+          artboardHeight: primaryArtboardHeight,
+          resolveBlockLabel: (blockType) => resolveLabel(blockType),
+        });
+        useRouteAnchorStore.getState().setPageSnapshot(snap);
+      };
+
+      const scheduleMeasure = () => {
+        if (timer) window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          timer = 0;
+          measureNow();
+        }, 90);
+      };
+
+      const onIframeMouseMove = (e: MouseEvent) => {
+        const el = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-brick-link-field]') : null;
+        if (!el) {
+          if (useRouteAnchorStore.getState().hoveredLinkKey?.startsWith(`${activePage.id}::`)) {
+            useRouteAnchorStore.getState().setHoveredLinkKey(null);
+          }
+          return;
+        }
+        const fieldPath = el.getAttribute('data-brick-link-field') ?? '';
+        const blockId =
+          el.getAttribute('data-brick-block-id') ??
+          el.closest<HTMLElement>('[data-brick-id]')?.getAttribute('data-brick-id') ??
+          '';
+        if (fieldPath && blockId) {
+          useRouteAnchorStore.getState().setHoveredLinkKey(
+            makeLinkAnchorKey(activePage.id, blockId, fieldPath),
+          );
+        }
+      };
+
+      const onIframeMouseLeave = () => {
+        if (useRouteAnchorStore.getState().hoveredLinkKey?.startsWith(`${activePage.id}::`)) {
+          useRouteAnchorStore.getState().setHoveredLinkKey(null);
+        }
+      };
+
+      const attach = () => {
+        if (disposed) return;
+        const iframe = getPrimaryIframe();
+        const doc = iframe?.contentDocument;
+        if (!doc || !doc.body) {
+          retryTimer = window.setTimeout(attach, 140);
+          return;
+        }
+        attachedDoc = doc;
+        measureNow();
+        ro = new ResizeObserver(scheduleMeasure);
+        ro.observe(doc.body);
+        mo = new MutationObserver(scheduleMeasure);
+        mo.observe(doc.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['href', 'data-brick-link-field', 'data-brick-id', 'class', 'style'],
+        });
+        doc.addEventListener('mousemove', onIframeMouseMove, { passive: true });
+        doc.addEventListener('mouseleave', onIframeMouseLeave);
+      };
+
+      attach();
+      return () => {
+        disposed = true;
+        if (timer) window.clearTimeout(timer);
+        if (retryTimer) window.clearTimeout(retryTimer);
+        ro?.disconnect();
+        mo?.disconnect();
+        if (attachedDoc) {
+          attachedDoc.removeEventListener('mousemove', onIframeMouseMove);
+          attachedDoc.removeEventListener('mouseleave', onIframeMouseLeave);
+        }
+      };
+    }, [activePage.id, content, getPrimaryIframe, primaryArtboardHeight, resolveLabel, width]);
 
     return (
       <div
@@ -328,6 +432,7 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
 
         {/* Artboard Frame */}
         <div
+          ref={frameRef}
           className={`nodrag nopan nowheel brick-primary-artboard relative overflow-hidden rounded-[20px] bg-white shadow-[0_28px_72px_-16px_rgba(15,23,42,0.16),0_6px_18px_-4px_rgba(15,23,42,0.06),0_0_0_1px_rgba(0,0,0,0.08)] ${
             isMultiSelected ? 'ring-2 ring-[#0071e3] ring-offset-4 ring-offset-[#e9eaef]' : ''
           }`}

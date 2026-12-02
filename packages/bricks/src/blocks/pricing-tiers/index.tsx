@@ -130,6 +130,8 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
 
                 <BrickLink
                   href={tier.ctaUrl || '#lead-form'}
+                  linkFieldPath={`tiers[${idx}].ctaUrl`}
+                  data-brick-cta="true"
                   className="mt-8 inline-flex w-full items-center justify-center px-5 py-3 text-sm font-semibold transition-opacity hover:opacity-90"
                   style={{
                     backgroundColor: colors.hasCustomButtonBg

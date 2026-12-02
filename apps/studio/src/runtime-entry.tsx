@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Render } from '@puckeditor/core';
-import { buildPuckConfig } from '@brick/bricks';
+import { buildPuckConfig, scrollDocumentToBrickBlock } from '@brick/bricks';
 import {
   getSiteHomePage,
   migratePageToSiteDocument,
@@ -65,6 +65,13 @@ function resolvePageIdFromHash(site: SiteDocument, rawHash: string): string {
   return (matched ?? getSiteHomePage(site)).id;
 }
 
+function resolveBlockIdFromHash(rawHash: string): string | null {
+  const queryIdx = rawHash.indexOf('?');
+  if (queryIdx < 0) return null;
+  const params = new URLSearchParams(rawHash.slice(queryIdx + 1));
+  return params.get('block')?.trim() || null;
+}
+
 const StandaloneCampaignRuntime: React.FC = () => {
   const [payload, setPayload] = useState<NormalizedRuntimePayload | null>(() => {
     if (typeof window !== 'undefined') {
@@ -104,8 +111,12 @@ const StandaloneCampaignRuntime: React.FC = () => {
 
   useEffect(() => {
     const onHashChange = () => {
-      setHashSnapshot(window.location.hash);
-      window.scrollTo({ top: 0, behavior: 'auto' });
+      const nextHash = window.location.hash;
+      const targetBlock = resolveBlockIdFromHash(nextHash);
+      setHashSnapshot(nextHash);
+      if (!targetBlock) {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -116,6 +127,24 @@ const StandaloneCampaignRuntime: React.FC = () => {
     const pageId = resolvePageIdFromHash(payload.site, hashSnapshot);
     return payload.site.pages.find((p) => p.id === pageId) ?? getSiteHomePage(payload.site);
   }, [hashSnapshot, payload]);
+
+  useEffect(() => {
+    if (!activePage) return undefined;
+    const targetBlock = resolveBlockIdFromHash(hashSnapshot);
+    if (!targetBlock) return undefined;
+    let timerId = 0;
+    const raf = window.requestAnimationFrame(() => {
+      timerId = window.setTimeout(() => {
+        if (!scrollDocumentToBrickBlock(document, targetBlock)) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      }, 60);
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, [activePage, hashSnapshot]);
 
   useEffect(() => {
     if (!activePage || !payload) return;
@@ -137,12 +166,21 @@ const StandaloneCampaignRuntime: React.FC = () => {
       if (target.kind === 'page') {
         const dest = payload.site.pages.find((p) => p.id === target.pageId);
         if (!dest) return;
-        const nextHash = dest.slug === '/' ? '#/' : `#${dest.slug}`;
+        const baseHash = dest.slug === '/' ? '#/' : `#${dest.slug}`;
+        const nextHash = target.targetBlockId
+          ? `${baseHash}?block=${encodeURIComponent(target.targetBlockId)}`
+          : baseHash;
         if (window.location.hash !== nextHash) {
           window.location.hash = nextHash;
         } else {
           setHashSnapshot(nextHash);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          if (target.targetBlockId) {
+            if (!scrollDocumentToBrickBlock(document, target.targetBlockId)) {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+          } else {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
         }
         return;
       }

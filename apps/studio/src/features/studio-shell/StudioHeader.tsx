@@ -13,6 +13,7 @@ import {
   FolderOpen,
   Keyboard,
   Layers,
+  Link2,
   Monitor,
   MousePointerClick,
   Pencil,
@@ -81,6 +82,8 @@ export const StudioHeader: React.FC = () => {
   const setViewportPreset = useCanvasStore((s) => s.setViewportPreset);
   const dualArtboard = useCanvasStore((s) => s.dualArtboard);
   const toggleDualArtboard = useCanvasStore((s) => s.toggleDualArtboard);
+  const wireMode = useCanvasStore((s) => s.wireMode);
+  const toggleWireMode = useCanvasStore((s) => s.toggleWireMode);
   const toggleRailPanel = useCanvasStore((s) => s.toggleRailPanel);
   const setCommandPaletteOpen = useCanvasStore((s) => s.setCommandPaletteOpen);
 
@@ -363,6 +366,25 @@ export const StudioHeader: React.FC = () => {
             <span>试玩</span>
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={toggleWireMode}
+          aria-pressed={wireMode}
+          title={
+            wireMode
+              ? '原型连线模式已开启：从任意按钮蓝色 + 拖出连线到模块或整页（Esc 退出）'
+              : '开启原型连线模式：像 Figma 一样拖线绑定按钮到任意模块或整页'
+          }
+          className={`hidden h-7 cursor-pointer items-center gap-1 rounded-[8px] px-2.5 text-[11.5px] font-semibold transition lg:inline-flex ${
+            wireMode
+              ? 'bg-[#0071e3] text-white shadow-[0_2px_8px_rgba(0,113,227,0.34)]'
+              : 'bg-black/[0.04] text-[#6e6e73] hover:bg-black/[0.07] hover:text-[#1d1d1f]'
+          }`}
+        >
+          <Link2 className="h-3.5 w-3.5" />
+          <span>连线</span>
+        </button>
       </div>
 
       {/* Right Cluster: Command Search + API + Workbench + Preview + Export + Publish */}

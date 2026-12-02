@@ -26,6 +26,7 @@ export interface StudioContextValue {
   onSetHomePage: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
   onUpdatePagePositions: (positions: Record<string, { x: number; y: number }>) => void;
+  onUpdateBlockLink: (pageId: string, blockId: string, fieldPath: string, nextUrl: string) => void;
   onReplaceSite: (
     nextSite: SiteDocument,
     nextActivePageId?: string,

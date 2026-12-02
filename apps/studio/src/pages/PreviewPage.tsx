@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Render } from '@puckeditor/core';
 import { ArrowLeft, ChevronLeft, FileDown, Files, Monitor, Smartphone } from 'lucide-react';
-import { buildPuckConfig } from '@brick/bricks';
+import { buildPuckConfig, scrollDocumentToBrickBlock } from '@brick/bricks';
 import {
   getSiteHomePage,
   pageDocumentToPuckData,
@@ -30,6 +30,13 @@ function extractPreviewSubPath(hash: string): string {
   return sub.startsWith('/') ? sub : '/';
 }
 
+function extractTargetBlockFromHash(hash: string): string | null {
+  const queryIdx = hash.indexOf('?');
+  if (queryIdx < 0) return null;
+  const params = new URLSearchParams(hash.slice(queryIdx + 1));
+  return params.get('block')?.trim() || null;
+}
+
 export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
   const isEmbedded = useMemo(() => window.location.hash.includes('embed=1'), []);
   const [site, setSite] = useState<SiteDocument>(() => loadSavedSiteDocument());
@@ -41,6 +48,13 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
   });
   const [routeHistory, setRouteHistory] = useState<string[]>([]);
   const [device, setDevice] = useState<'responsive' | 'h5'>('responsive');
+  const [pendingScrollTarget, setPendingScrollTarget] = useState<{
+    blockId: string;
+    seq: number;
+  } | null>(() => {
+    const initialBlock = extractTargetBlockFromHash(window.location.hash);
+    return initialBlock ? { blockId: initialBlock, seq: 1 } : null;
+  });
 
   const activePage = useMemo(
     () => site.pages.find((p) => p.id === activePageId) ?? getSiteHomePage(site),
@@ -57,11 +71,41 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
     }
   }, []);
 
+  const scrollPreviewToBlockOrTop = useCallback(
+    (blockId?: string | null) => {
+      const h5El = document.getElementById('brick-preview-h5-scroll');
+      if (blockId && scrollDocumentToBrickBlock(document, blockId, h5El)) {
+        return;
+      }
+      scrollPreviewToTop();
+    },
+    [scrollPreviewToTop],
+  );
+
+  useEffect(() => {
+    if (!pendingScrollTarget) return undefined;
+    const { blockId } = pendingScrollTarget;
+    let timerId = 0;
+    const raf = window.requestAnimationFrame(() => {
+      timerId = window.setTimeout(() => {
+        scrollPreviewToBlockOrTop(blockId);
+      }, 60);
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, [pendingScrollTarget, scrollPreviewToBlockOrTop]);
+
   // Sync hash changes (#/preview/slug) when user clicks browser back/forward
   useEffect(() => {
     const onHash = () => {
       if (!window.location.hash.startsWith('#/preview')) return;
       const subPath = extractPreviewSubPath(window.location.hash);
+      const targetBlock = extractTargetBlockFromHash(window.location.hash);
+      if (targetBlock) {
+        setPendingScrollTarget((prev) => ({ blockId: targetBlock, seq: (prev?.seq ?? 0) + 1 }));
+      }
       const matched = resolveSitePageBySlug(site, subPath) ?? getSiteHomePage(site);
       setActivePageId(matched.id);
     };
@@ -105,9 +149,9 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
   const sitePages = useMemo(() => toSitePageSummaries(site), [site]);
 
   const navigateToPageId = useCallback(
-    (nextPageId: string, pushHistory = true) => {
+    (nextPageId: string, pushHistory = true, targetBlockId?: string) => {
       if (nextPageId === activePage.id) {
-        scrollPreviewToTop();
+        scrollPreviewToBlockOrTop(targetBlockId);
         return;
       }
       const dest = site.pages.find((p) => p.id === nextPageId);
@@ -115,16 +159,26 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
       if (pushHistory) {
         setRouteHistory((h) => [...h.slice(-19), activePage.id]);
       }
+      if (targetBlockId) {
+        setPendingScrollTarget((prev) => ({ blockId: targetBlockId, seq: (prev?.seq ?? 0) + 1 }));
+      } else {
+        setPendingScrollTarget(null);
+      }
       setActivePageId(dest.id);
       if (!isEmbedded) {
-        const nextHash = dest.slug === '/' ? '#/preview' : `#/preview${dest.slug}`;
+        const baseHash = dest.slug === '/' ? '#/preview' : `#/preview${dest.slug}`;
+        const nextHash = targetBlockId
+          ? `${baseHash}?block=${encodeURIComponent(targetBlockId)}`
+          : baseHash;
         if (window.location.hash !== nextHash) {
           window.history.replaceState(null, '', nextHash);
         }
       }
-      scrollPreviewToTop();
+      if (!targetBlockId) {
+        scrollPreviewToTop();
+      }
     },
-    [activePage.id, isEmbedded, scrollPreviewToTop, site.pages],
+    [activePage.id, isEmbedded, scrollPreviewToBlockOrTop, scrollPreviewToTop, site.pages],
   );
 
   const handleGoBack = useCallback(() => {
@@ -151,7 +205,7 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
         return;
       }
       if (target.kind === 'page') {
-        navigateToPageId(target.pageId, true);
+        navigateToPageId(target.pageId, true, target.targetBlockId);
         return;
       }
       if (target.kind === 'path') {

@@ -277,8 +277,10 @@ export const UrlInputField: React.FC<{
 }> = ({ label, kind, value, onChange }) => {
   const bridge = useContext(StudioApiBridgeContext);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [expandedPageId, setExpandedPageId] = useState<string | null>(null);
   const sitePages = bridge.sitePages ?? [];
   const activePageId = bridge.activePageId;
+  const activePage = sitePages.find((p) => p.id === activePageId);
 
   const trimmed = (value || '').trim();
   const parsed = parseBrickLinkTarget(trimmed);
@@ -291,13 +293,24 @@ export const UrlInputField: React.FC<{
         : { ok: false, text: '需以 https:// 开头', tone: 'amber' };
     } else if (parsed.kind === 'page') {
       const targetPage = sitePages.find((p) => p.id === parsed.pageId);
-      status = targetPage
-        ? { ok: true, text: `跳至：${targetPage.title}`, tone: 'blue' }
-        : { ok: false, text: '目标页面不存在', tone: 'amber' };
+      if (!targetPage) {
+        status = { ok: false, text: '目标页面不存在', tone: 'amber' };
+      } else if (parsed.targetBlockId) {
+        const targetBlock = (targetPage.blocks ?? []).find((b) => b.id === parsed.targetBlockId);
+        status = targetBlock
+          ? { ok: true, text: `${targetPage.title} · ${targetBlock.label}`, tone: 'blue' }
+          : { ok: false, text: '目标模块已删除', tone: 'amber' };
+      } else {
+        status = { ok: true, text: `跳至：${targetPage.title}`, tone: 'blue' };
+      }
     } else if (parsed.kind === 'back') {
       status = { ok: true, text: '返回上一页', tone: 'blue' };
     } else if (parsed.kind === 'anchor') {
-      status = { ok: true, text: '页内锚点', tone: 'green' };
+      const anchorId = parsed.anchor.slice(1);
+      const localBlock = (activePage?.blocks ?? []).find((b) => b.id === anchorId);
+      status = localBlock
+        ? { ok: true, text: `同页模块：${localBlock.label}`, tone: 'blue' }
+        : { ok: true, text: '页内锚点', tone: 'green' };
     } else if (parsed.kind === 'path') {
       const matched = sitePages.find((p) => p.slug === parsed.path);
       status = matched
@@ -306,7 +319,7 @@ export const UrlInputField: React.FC<{
     } else if (/^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed) || /^tel:/i.test(trimmed)) {
       status = { ok: true, text: '外部链接', tone: 'green' };
     } else {
-      status = { ok: false, text: '建议选站内页、#锚点或 https://', tone: 'amber' };
+      status = { ok: false, text: '建议选站内页、#模块或 https://', tone: 'amber' };
     }
   }
 
@@ -390,61 +403,164 @@ export const UrlInputField: React.FC<{
           {sitePages.length > 0 && (
             <div>
               <div style={{ fontSize: 10.5, fontWeight: 600, color: '#6e6e73', marginBottom: 4 }}>
-                站内页面路由 ({sitePages.length})
+                站内页面与目标模块 ({sitePages.length})
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 {sitePages.map((page) => {
                   const targetUrl = buildPageLinkUrl(page.id);
                   const isSelected = trimmed === targetUrl;
                   const isCurrent = page.id === activePageId;
+                  const blocks = page.blocks ?? [];
+                  const hasSelectedChild =
+                    parsed.kind === 'page' && parsed.pageId === page.id && Boolean(parsed.targetBlockId);
+                  const isExpanded = expandedPageId === page.id || hasSelectedChild;
+
                   return (
-                    <button
-                      key={page.id}
-                      type="button"
-                      onClick={() => {
-                        onChange(targetUrl);
-                        setPickerOpen(false);
-                      }}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 6,
-                        padding: '5px 8px',
-                        borderRadius: 7,
-                        border: isSelected
-                          ? '1.5px solid #0071e3'
-                          : '1px solid rgba(0,0,0,0.08)',
-                        backgroundColor: isSelected ? 'rgba(0, 113, 227, 0.08)' : '#ffffff',
-                        color: '#1d1d1f',
-                        fontSize: 11,
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontWeight: isSelected ? 600 : 500,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {page.isHome ? '★ ' : ''}
-                        {page.title}
-                        {isCurrent ? ' (当前页)' : ''}
-                      </span>
-                      <span
-                        style={{
-                          fontFamily: 'ui-monospace, monospace',
-                          fontSize: 10,
-                          color: '#6e6e73',
-                          flexShrink: 0,
-                        }}
-                      >
-                        {page.slug}
-                      </span>
-                    </button>
+                    <div key={page.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onChange(targetUrl);
+                            setPickerOpen(false);
+                          }}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 6,
+                            padding: '5px 8px',
+                            borderRadius: 7,
+                            border: isSelected
+                              ? '1.5px solid #0071e3'
+                              : '1px solid rgba(0,0,0,0.08)',
+                            backgroundColor: isSelected ? 'rgba(0, 113, 227, 0.08)' : '#ffffff',
+                            color: '#1d1d1f',
+                            fontSize: 11,
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontWeight: isSelected ? 600 : 500,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {page.isHome ? '★ ' : ''}
+                            {page.title}
+                            {isCurrent ? ' (当前页)' : ''}
+                          </span>
+                          <span
+                            style={{
+                              fontFamily: 'ui-monospace, monospace',
+                              fontSize: 10,
+                              color: '#6e6e73',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {page.slug}
+                          </span>
+                        </button>
+                        {blocks.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedPageId((prev) => (prev === page.id ? null : page.id))
+                            }
+                            style={{
+                              flexShrink: 0,
+                              border: '1px solid rgba(0,0,0,0.09)',
+                              borderRadius: 7,
+                              padding: '5px 7px',
+                              backgroundColor: isExpanded ? 'rgba(0, 113, 227, 0.1)' : '#ffffff',
+                              color: isExpanded ? '#0071e3' : '#6e6e73',
+                              fontSize: 10,
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                            title="展开选择此页面的具体模块"
+                          >
+                            模块 {blocks.length}
+                          </button>
+                        )}
+                      </div>
+
+                      {isExpanded && blocks.length > 0 && (
+                        <div
+                          style={{
+                            marginLeft: 10,
+                            paddingLeft: 8,
+                            borderLeft: '2px solid rgba(0, 113, 227, 0.22)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 3,
+                          }}
+                        >
+                          {blocks.map((blk, bIdx) => {
+                            const blkUrl = isCurrent
+                              ? `#${blk.id}`
+                              : buildPageLinkUrl(page.id, blk.id);
+                            const blkSelected =
+                              trimmed === blkUrl ||
+                              trimmed === buildPageLinkUrl(page.id, blk.id);
+                            return (
+                              <button
+                                key={blk.id}
+                                type="button"
+                                onClick={() => {
+                                  onChange(blkUrl);
+                                  setPickerOpen(false);
+                                }}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 6,
+                                  padding: '4px 7px',
+                                  borderRadius: 6,
+                                  border: blkSelected
+                                    ? '1px solid #0071e3'
+                                    : '1px solid rgba(0,0,0,0.06)',
+                                  backgroundColor: blkSelected
+                                    ? 'rgba(0, 113, 227, 0.1)'
+                                    : 'rgba(255,255,255,0.85)',
+                                  color: blkSelected ? '#0071e3' : '#3a3a3c',
+                                  fontSize: 10.5,
+                                  fontWeight: blkSelected ? 600 : 500,
+                                  cursor: 'pointer',
+                                  textAlign: 'left',
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {bIdx + 1}. {blk.label}
+                                </span>
+                                <span
+                                  style={{
+                                    fontFamily: 'ui-monospace, monospace',
+                                    fontSize: 9.5,
+                                    color: '#86868b',
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {isCurrent ? '同页' : blk.type}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>

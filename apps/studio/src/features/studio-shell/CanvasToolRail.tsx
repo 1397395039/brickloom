@@ -111,6 +111,8 @@ export const CanvasToolRail: React.FC = () => {
   const setActiveRailPanel = useCanvasStore((s) => s.setActiveRailPanel);
   const showRouteEdges = useCanvasStore((s) => s.showRouteEdges);
   const toggleRouteEdges = useCanvasStore((s) => s.toggleRouteEdges);
+  const wireMode = useCanvasStore((s) => s.wireMode);
+  const toggleWireMode = useCanvasStore((s) => s.toggleWireMode);
   const setCommandPaletteOpen = useCanvasStore((s) => s.setCommandPaletteOpen);
   const requestFocusBlock = useCanvasStore((s) => s.requestFocusBlock);
 
@@ -129,7 +131,7 @@ export const CanvasToolRail: React.FC = () => {
 
   const routeEdges = useMemo(() => extractSiteRouteEdges(site), [site]);
   const brokenEdges = useMemo(
-    () => routeEdges.filter((e) => e.broken),
+    () => routeEdges.filter((e) => e.broken || e.brokenBlock),
     [routeEdges],
   );
   const brokenRouteCount = brokenEdges.length;
@@ -658,6 +660,29 @@ export const CanvasToolRail: React.FC = () => {
                   </div>
                   <button
                     type="button"
+                    onClick={toggleWireMode}
+                    className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-[11.5px] font-semibold transition ${
+                      wireMode
+                        ? 'bg-[#0071e3] text-white shadow-[0_4px_12px_rgba(0,113,227,0.3)]'
+                        : 'liquid-glass-chip text-[#1d1d1f]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Link2 className={`h-3.5 w-3.5 ${wireMode ? 'text-white' : 'text-[#0071e3]'}`} />
+                      <span>拖拽连线模式</span>
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        wireMode
+                          ? 'bg-white/20 text-white'
+                          : 'bg-black/[0.05] text-[#86868b]'
+                      }`}
+                    >
+                      {wireMode ? '开启中' : '开启'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={toggleRouteEdges}
                     className="liquid-glass-chip flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-[11.5px] font-semibold"
                   >
@@ -677,7 +702,7 @@ export const CanvasToolRail: React.FC = () => {
                   </button>
                   {brokenRouteCount > 0 && (
                     <div className="space-y-1.5 rounded-xl bg-amber-50/90 px-2.5 py-2 text-[10.5px] font-medium text-amber-900 ring-1 ring-amber-300/70">
-                      <div>检测到 {brokenRouteCount} 处失效路由（目标页面已删除）：</div>
+                      <div>检测到 {brokenRouteCount} 处失效路由（目标页或模块已删除）：</div>
                       <div className="space-y-1">
                         {brokenEdges.slice(0, 3).map((edge) => {
                           const srcPage = site.pages.find((p) => p.id === edge.sourcePageId);

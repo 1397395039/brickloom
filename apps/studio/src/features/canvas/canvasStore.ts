@@ -55,6 +55,7 @@ interface StudioCanvasState {
   zoomPercent: number;
   showMiniMap: boolean;
   showRouteEdges: boolean;
+  wireMode: boolean;
   activeRailPanel: CanvasRailPanel;
   inspectorPinned: boolean;
   commandPaletteOpen: boolean;
@@ -96,6 +97,8 @@ interface StudioCanvasState {
   toggleMiniMap: () => void;
   setShowRouteEdges: (show: boolean) => void;
   toggleRouteEdges: () => void;
+  setWireMode: (enabled: boolean) => void;
+  toggleWireMode: () => void;
   setActiveRailPanel: (panel: CanvasRailPanel) => void;
   toggleRailPanel: (panel: Exclude<CanvasRailPanel, null>) => void;
   setInspectorPinned: (pinned: boolean) => void;
@@ -150,6 +153,7 @@ export const useCanvasStore = create<StudioCanvasState>((set) => ({
   zoomPercent: 78,
   showMiniMap: initialWorkspacePrefs.showMiniMap,
   showRouteEdges: true,
+  wireMode: false,
   activeRailPanel: null,
   inspectorPinned: initialWorkspacePrefs.inspectorPinned,
   commandPaletteOpen: false,
@@ -209,6 +213,19 @@ export const useCanvasStore = create<StudioCanvasState>((set) => ({
     }),
   setShowRouteEdges: (showRouteEdges) => set({ showRouteEdges }),
   toggleRouteEdges: () => set((s) => ({ showRouteEdges: !s.showRouteEdges })),
+  setWireMode: (wireMode) =>
+    set((s) => ({
+      wireMode,
+      showRouteEdges: wireMode ? true : s.showRouteEdges,
+    })),
+  toggleWireMode: () =>
+    set((s) => {
+      const next = !s.wireMode;
+      return {
+        wireMode: next,
+        showRouteEdges: next ? true : s.showRouteEdges,
+      };
+    }),
   setActiveRailPanel: (activeRailPanel) => set({ activeRailPanel }),
   toggleRailPanel: (panel) =>
     set((s) => ({ activeRailPanel: s.activeRailPanel === panel ? null : panel })),
