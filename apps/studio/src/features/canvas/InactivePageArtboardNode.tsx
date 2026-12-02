@@ -237,9 +237,17 @@ export const InactivePageArtboardNode: React.FC<NodeProps<InactivePageArtboardNo
     const requestMiddlePan = useCanvasStore((s) => s.requestMiddlePan);
     const isLocked = useCanvasStore((s) => Boolean(s.lockedPageIds[page.id]));
     const isMultiSelected = useCanvasStore((s) => s.selectedPageIds.includes(page.id));
+    const isRecentlyCreated = useCanvasStore((s) => Boolean(s.recentlyCreatedPageIds[page.id]));
+    const clearRecentlyCreatedPage = useCanvasStore((s) => s.clearRecentlyCreatedPage);
     const togglePageLock = useCanvasStore((s) => s.togglePageLock);
     const toggleSelectedPageId = useCanvasStore((s) => s.toggleSelectedPageId);
     const renamePageRequest = useCanvasStore((s) => s.renamePageRequest);
+
+    useEffect(() => {
+      if (!isRecentlyCreated) return undefined;
+      const t = window.setTimeout(() => clearRecentlyCreatedPage(page.id), 650);
+      return () => window.clearTimeout(t);
+    }, [clearRecentlyCreatedPage, isRecentlyCreated, page.id]);
 
     const width = VIEWPORT_PRESET_WIDTH[viewportPreset];
     const [renaming, setRenaming] = useState(false);
@@ -285,7 +293,10 @@ export const InactivePageArtboardNode: React.FC<NodeProps<InactivePageArtboardNo
     const canDelete = site.pages.length > 1;
 
     return (
-      <div className="group/page flex flex-col" style={{ width }}>
+      <div
+        className={`group/page flex flex-col ${isRecentlyCreated ? 'brick-artboard-enter' : ''}`}
+        style={{ width }}
+      >
         {/* Left/Right Route Flow Handles */}
         <Handle
           type="target"
@@ -380,6 +391,7 @@ export const InactivePageArtboardNode: React.FC<NodeProps<InactivePageArtboardNo
 
             <button
               type="button"
+              aria-label={isLocked ? '解锁画板位置' : '锁定画板位置'}
               title={isLocked ? '解锁画板位置' : '锁定画板位置'}
               onClick={(e) => {
                 e.stopPropagation();
@@ -397,6 +409,7 @@ export const InactivePageArtboardNode: React.FC<NodeProps<InactivePageArtboardNo
             {!isHome && (
               <button
                 type="button"
+                aria-label="设为主页"
                 title="设为主页"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -410,6 +423,7 @@ export const InactivePageArtboardNode: React.FC<NodeProps<InactivePageArtboardNo
 
             <button
               type="button"
+              aria-label="复制页面"
               title="复制页面"
               onClick={(e) => {
                 e.stopPropagation();
@@ -423,6 +437,7 @@ export const InactivePageArtboardNode: React.FC<NodeProps<InactivePageArtboardNo
             {canDelete && (
               <button
                 type="button"
+                aria-label="删除页面"
                 title="删除页面"
                 onClick={(e) => {
                   e.stopPropagation();

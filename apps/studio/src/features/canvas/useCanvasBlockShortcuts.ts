@@ -74,7 +74,11 @@ export function useCanvasBlockShortcuts() {
       if (!target) return false;
       const node = toBrickNode(target, idx);
       useCanvasStore.getState().setCopiedBlock(structuredClone(node));
-      useCanvasStore.getState().showCanvasToast(`已复制「${resolveLabel(node.type)}」，可按 ⌘V 跨页粘贴`);
+      useCanvasStore
+        .getState()
+        .showCanvasToast(`已复制「${resolveLabel(node.type)}」，可按 ⌘V 跨页粘贴`, {
+          tone: 'info',
+        });
       return true;
     },
     [appState.data.content, resolveLabel],
@@ -113,7 +117,9 @@ export function useCanvasBlockShortcuts() {
       });
       useCanvasStore
         .getState()
-        .showCanvasToast(toastLabel ?? `已粘贴「${resolveLabel(fresh.type)}」`);
+        .showCanvasToast(toastLabel ?? `已粘贴「${resolveLabel(fresh.type)}」`, {
+          tone: 'success',
+        });
     },
     [appState.data, brandTheme, dispatch, merchantLinks, pageDataSource, resolveLabel, uploadedAssets],
   );

@@ -32,8 +32,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   return (
     <BaseDialog.Root open={open} onOpenChange={(next) => !next && !busy && onCancel()}>
       <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="fixed inset-0 z-[160] bg-black/35 backdrop-blur-xs" />
-        <BaseDialog.Popup className="fixed left-1/2 top-1/2 z-[161] w-[calc(100vw-2rem)] max-w-[400px] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-black/[0.08] bg-white p-5 shadow-[0_24px_60px_-16px_rgba(0,0,0,0.3)] outline-none">
+        <BaseDialog.Backdrop className="fixed inset-0 z-[160] bg-black/28 backdrop-blur-sm" />
+        <BaseDialog.Popup className="liquid-glass-modal fixed left-1/2 top-1/2 z-[161] w-[calc(100vw-2rem)] max-w-[400px] -translate-x-1/2 -translate-y-1/2 rounded-[22px] p-5 outline-none">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3">
               <span

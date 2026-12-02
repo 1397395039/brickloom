@@ -64,6 +64,13 @@ export interface ChatTurn {
   toolSteps?: ToolStepItem[];
   stepsExpanded?: boolean;
   meta?: string;
+  retryPayload?: {
+    prompt: string;
+    mode?: 'auto' | 'build' | 'patch';
+    generationScope?: AgentGenerationScope;
+    lockedBrickTypes?: string[];
+    campaignGoal?: string;
+  };
   undoSnapshot?: {
     data: any;
     theme: BrandThemeTokens;
@@ -169,6 +176,7 @@ export function useAgentSession() {
   const [activeRibbonTurnId, setActiveRibbonTurnId] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const abortReasonRef = useRef<'manual' | 'timeout' | null>(null);
 
   const customLabelMap = useMemo(
     () => new Map(customBricks.map((c) => [c.name, c.label])),
@@ -309,6 +317,7 @@ export function useAgentSession() {
   );
 
   const handleStop = useCallback(() => {
+    abortReasonRef.current = 'manual';
     abortRef.current?.abort();
     setRunning(false);
   }, []);
@@ -323,11 +332,13 @@ export function useAgentSession() {
     }) => {
       if (snapshot.site) {
         onReplaceSite(snapshot.site, snapshot.activePageId, { remountCanvas: true, persist: true });
+        useCanvasStore.getState().showCanvasToast('已还原到 AI 修改前快照', { tone: 'success' });
         return;
       }
       onBrandThemeChange(snapshot.theme);
       onPageDataSourceChange(snapshot.dataSource, snapshot.dataSource.fallbackResponse ?? null);
       dispatch({ type: 'setData', data: snapshot.data });
+      useCanvasStore.getState().showCanvasToast('已还原到 AI 修改前快照', { tone: 'success' });
     },
     [dispatch, onBrandThemeChange, onPageDataSourceChange, onReplaceSite],
   );
@@ -433,6 +444,23 @@ export function useAgentSession() {
 
       const controller = new AbortController();
       abortRef.current = controller;
+      abortReasonRef.current = null;
+      const retryPayload = {
+        prompt: text,
+        mode: effectiveMode,
+        generationScope: effectiveScope,
+        lockedBrickTypes: extra?.lockedBrickTypes,
+        campaignGoal: extra?.campaignGoal,
+      };
+      let timeoutTimer: number | undefined;
+      const resetTimeout = () => {
+        if (timeoutTimer !== undefined) window.clearTimeout(timeoutTimer);
+        timeoutTimer = window.setTimeout(() => {
+          abortReasonRef.current = 'timeout';
+          controller.abort();
+        }, 45_000);
+      };
+      resetTimeout();
 
       let receivedDone = false;
 
@@ -494,6 +522,7 @@ export function useAgentSession() {
             break;
 
           case 'page_created': {
+            useCanvasStore.getState().markPageRecentlyCreated(ev.pageId);
             const blankPageDoc = createEmptyPageDocument({
               title: ev.title,
               description: ev.description,
@@ -633,6 +662,7 @@ export function useAgentSession() {
           case 'site_patch': {
             const act = ev.action;
             if (act.kind === 'add_subpage') {
+              useCanvasStore.getState().markPageRecentlyCreated(act.page.id);
               workingSite = {
                 ...workingSite,
                 pages: [...workingSite.pages, act.page],
@@ -776,6 +806,7 @@ export function useAgentSession() {
               ...t,
               status: 'error',
               stageText: undefined,
+              retryPayload,
               content: t.content ? `${t.content}\n${ev.message}` : ev.message,
             }));
             break;
@@ -865,6 +896,7 @@ export function useAgentSession() {
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
+          resetTimeout();
           buffer += decoder.decode(value, { stream: true }).replaceAll('\r\n', '\n');
           const frames = buffer.split('\n\n');
           buffer = frames.pop() ?? '';
@@ -887,22 +919,43 @@ export function useAgentSession() {
           }));
         }
       } catch (err: any) {
-        if (err?.name === 'AbortError') {
-          patchTurn(aiMsgId, (t) => ({
-            ...t,
-            status: 'aborted',
-            stageText: undefined,
-            content: t.content.trim() || '已手动停止本次生成。',
-          }));
-        } else {
+        if (err?.name === 'AbortError' && abortReasonRef.current === 'timeout') {
           patchTurn(aiMsgId, (t) => ({
             ...t,
             status: 'error',
             stageText: undefined,
-            content: `请求失败：${err?.message || '请检查后端 agent-server (:8787) 是否运行'}`,
+            retryPayload,
+            content: 'AI 响应超时（超过 45 秒未返回数据），请点击「一键重试」或精简指令后重新发送。',
+          }));
+        } else if (err?.name === 'AbortError') {
+          patchTurn(aiMsgId, (t) => ({
+            ...t,
+            status: 'aborted',
+            stageText: undefined,
+            retryPayload,
+            content: t.content.trim() || '已手动停止本次生成。',
+          }));
+        } else {
+          const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+          const isNetworkErr =
+            isOffline ||
+            /Failed to fetch|NetworkError|Load failed|ERR_NETWORK/i.test(String(err?.message || ''));
+          const msg = isOffline
+            ? '网络连接已断开，请恢复网络后点击「一键重试」。'
+            : isNetworkErr
+              ? '无法连接到 AI 编排服务（agent-server :8787），请确认服务正在运行后点击「一键重试」。'
+              : `请求失败：${err?.message || '服务暂时不可用，请稍后重试'}`;
+          patchTurn(aiMsgId, (t) => ({
+            ...t,
+            status: 'error',
+            stageText: undefined,
+            retryPayload,
+            content: msg,
           }));
         }
       } finally {
+        if (timeoutTimer !== undefined) window.clearTimeout(timeoutTimer);
+        abortReasonRef.current = null;
         setRunning(false);
         abortRef.current = null;
       }

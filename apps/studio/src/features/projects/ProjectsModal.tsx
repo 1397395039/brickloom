@@ -79,20 +79,20 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
     <>
       <BaseDialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
         <BaseDialog.Portal>
-          <BaseDialog.Backdrop className="fixed inset-0 z-[120] bg-black/30 backdrop-blur-md" />
-          <BaseDialog.Popup className="fixed left-1/2 top-1/2 z-[121] flex max-h-[86vh] w-[calc(100vw-2rem)] max-w-[780px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-[0_28px_72px_-16px_rgba(0,0,0,0.28)] outline-none">
+          <BaseDialog.Backdrop className="fixed inset-0 z-[120] bg-black/24 backdrop-blur-md" />
+          <BaseDialog.Popup className="liquid-glass-modal fixed left-1/2 top-1/2 z-[121] flex max-h-[86vh] w-[calc(100vw-2rem)] max-w-[780px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[22px] outline-none">
             {/* Header */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.08] bg-[#f5f5f7]/80 px-5 py-3.5">
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] bg-white/55 px-5 py-3.5">
               <div className="flex items-center gap-2.5">
-                <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#1d1d1f] text-white">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#1d1d1f] text-white shadow-xs">
                   <FolderOpen className="h-4 w-4" />
                 </span>
                 <div>
-                  <BaseDialog.Title className="text-[14px] font-semibold text-[#1d1d1f]">
+                  <BaseDialog.Title className="text-[14px] font-semibold tracking-[-0.01em] text-[#1d1d1f]">
                     活动项目管理与模板中心
                   </BaseDialog.Title>
                   <BaseDialog.Description className="text-[11px] text-[#6e6e73]">
-                    多活动页自由切换、行业模板一键起盘，支持 PageDocument JSON 导入与备份
+                    多活动页自由切换、行业模板一键起盘，支持 PageDocument / SiteDocument JSON 导入与备份
                   </BaseDialog.Description>
                 </div>
               </div>
@@ -210,6 +210,9 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
                               </div>
                             )}
                             <div className="mt-0.5 text-[11px] text-[#86868b] tabular-nums">
+                              {(proj.site?.pages.length ?? 1) > 1
+                                ? `${proj.site!.pages.length} 个页面 · `
+                                : ''}
                               {proj.document.blocks.length} 个积木 · 更新于{' '}
                               {new Date(proj.updatedAt).toLocaleString('zh-CN', {
                                 month: '2-digit',
@@ -300,7 +303,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
             </div>
 
             {/* Footer Utilities: JSON Import / Export & Reset */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.08] bg-[#f5f5f7]/60 px-5 py-3">
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] bg-white/55 px-5 py-3">
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   ref={fileInputRef}
@@ -312,7 +315,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-3 text-[11.5px] font-medium text-[#1d1d1f] hover:bg-black/[0.03]"
+                  className="liquid-glass-chip inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[11.5px] font-medium"
                 >
                   <Upload className="h-3.5 w-3.5 text-[#6e6e73]" />
                   <span>导入 Schema JSON</span>
@@ -320,7 +323,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
                 <button
                   type="button"
                   onClick={() => downloadPageDocumentJson(currentDocument)}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-3 text-[11.5px] font-medium text-[#1d1d1f] hover:bg-black/[0.03]"
+                  className="liquid-glass-chip inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[11.5px] font-medium"
                 >
                   <Download className="h-3.5 w-3.5 text-[#6e6e73]" />
                   <span>导出当前 Schema JSON</span>

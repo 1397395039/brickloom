@@ -143,9 +143,9 @@ export const CommandPalette: React.FC = () => {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -6, scale: 0.98 }}
             transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
-            className="w-full max-w-[540px] overflow-hidden rounded-2xl bg-white/96 shadow-[0_28px_72px_-16px_rgba(15,23,42,0.32),0_0_0_0.5px_rgba(0,0,0,0.1)] backdrop-blur-2xl"
+            className="liquid-glass-light-popover w-full max-w-[540px] overflow-hidden rounded-[22px]"
           >
-            <Command label="Brick Studio 全局命令面板" className="brick-cmdk">
+            <Command label="Brick Studio 全局命令面板" className="brick-cmdk relative z-10">
               <div className="flex items-center gap-2.5 border-b border-black/[0.07] px-4 py-3">
                 <Search className="h-4 w-4 shrink-0 text-[#86868b]" />
                 <Command.Input

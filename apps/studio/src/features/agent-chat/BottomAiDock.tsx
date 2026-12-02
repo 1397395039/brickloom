@@ -19,6 +19,7 @@ import {
   Link2,
   Loader2,
   Plus,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   Square,
@@ -239,6 +240,8 @@ export const BottomAiDock: React.FC = () => {
   const setAiDockView = useCanvasStore((s) => s.setAiDockView);
   const toggleAiDockView = useCanvasStore((s) => s.toggleAiDockView);
   const aiFocusSeq = useCanvasStore((s) => s.aiFocusSeq);
+  const aiRunRequest = useCanvasStore((s) => s.aiRunRequest);
+  const activeRailPanel = useCanvasStore((s) => s.activeRailPanel);
   const inspectorPinned = useCanvasStore((s) => s.inspectorPinned);
 
   const {
@@ -272,6 +275,7 @@ export const BottomAiDock: React.FC = () => {
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const productInputRef = useRef<HTMLInputElement | null>(null);
   const historyEndRef = useRef<HTMLDivElement | null>(null);
+  const lastAiRunSeqRef = useRef(0);
 
   useEffect(() => {
     if (miniMenu === 'none') return;
@@ -298,6 +302,17 @@ export const BottomAiDock: React.FC = () => {
       textareaRef.current?.focus();
     });
   }, [aiFocusSeq, setForceRebuild]);
+
+  useEffect(() => {
+    if (!aiRunRequest || aiRunRequest.seq <= lastAiRunSeqRef.current) return;
+    lastAiRunSeqRef.current = aiRunRequest.seq;
+    if (aiRunRequest.generationScope) {
+      setGenerationScope(aiRunRequest.generationScope);
+    }
+    void runAgent(aiRunRequest.prompt, aiRunRequest.mode ?? 'build', {
+      generationScope: aiRunRequest.generationScope,
+    });
+  }, [aiRunRequest, runAgent, setGenerationScope]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -343,12 +358,18 @@ export const BottomAiDock: React.FC = () => {
   };
 
   const inspectorOpen = Boolean(selectedItem || inspectorPinned);
+  const railOpen = Boolean(activeRailPanel);
   const userTurnCount = Math.max(0, turns.filter((t) => t.role === 'user').length);
   const mediaTotal = uploadedAssets.length + merchantLinks.length;
 
-  const positionClass = inspectorOpen
-    ? 'left-4 right-4 lg:left-[144px] lg:right-[356px] 2xl:left-4 2xl:right-[356px]'
-    : 'left-4 right-4';
+  const positionClass =
+    inspectorOpen && railOpen
+      ? 'left-4 right-4 lg:left-[356px] lg:right-[332px] 2xl:left-[356px] 2xl:right-[352px]'
+      : inspectorOpen
+        ? 'left-4 right-4 lg:left-[72px] lg:right-[332px] 2xl:left-4 2xl:right-[352px]'
+        : railOpen
+          ? 'left-4 right-4 lg:left-[356px] lg:right-4 2xl:left-[356px] 2xl:right-4'
+          : 'left-4 right-4';
 
   const showLiveRibbon = Boolean(activeRibbonTurn && aiDockView === 'none' && miniMenu === 'none');
 
@@ -854,21 +875,41 @@ export const BottomAiDock: React.FC = () => {
                         </div>
                       )}
 
-                      {!isStreaming && (turn.meta || turn.undoSnapshot) && turn.id !== 'welcome' && (
+                      {!isStreaming && (turn.meta || turn.undoSnapshot || turn.retryPayload) && turn.id !== 'welcome' && (
                         <div className="mt-2 flex items-center justify-between gap-2 border-t border-black/[0.06] pt-1.5">
                           <span className="truncate font-mono text-[10px] text-[#86868b]">
                             {turn.meta || ''}
                           </span>
-                          {turn.undoSnapshot && (
-                            <button
-                              type="button"
-                              onClick={() => handleRestoreSnapshot(turn.undoSnapshot!)}
-                              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#6e6e73] transition hover:bg-black/[0.05] hover:text-[#1d1d1f]"
-                            >
-                              <RotateCcw className="h-3 w-3" />
-                              <span>还原</span>
-                            </button>
-                          )}
+                          <div className="flex shrink-0 items-center gap-1">
+                            {(turn.status === 'error' || turn.status === 'aborted') &&
+                              turn.retryPayload &&
+                              !running && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void runAgent(turn.retryPayload!.prompt, turn.retryPayload!.mode, {
+                                      generationScope: turn.retryPayload!.generationScope,
+                                      lockedBrickTypes: turn.retryPayload!.lockedBrickTypes,
+                                      campaignGoal: turn.retryPayload!.campaignGoal,
+                                    })
+                                  }
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#0071e3]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0071e3] transition hover:bg-[#0071e3]/18"
+                                >
+                                  <RefreshCw className="h-3 w-3" />
+                                  <span>一键重试</span>
+                                </button>
+                              )}
+                            {turn.undoSnapshot && (
+                              <button
+                                type="button"
+                                onClick={() => handleRestoreSnapshot(turn.undoSnapshot!)}
+                                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#6e6e73] transition hover:bg-black/[0.05] hover:text-[#1d1d1f]"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                <span>还原</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -923,6 +964,29 @@ export const BottomAiDock: React.FC = () => {
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1">
+                  {activeRibbonTurn.status !== 'streaming' &&
+                    (activeRibbonTurn.status === 'error' || activeRibbonTurn.status === 'aborted') &&
+                    activeRibbonTurn.retryPayload &&
+                    !running && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void runAgent(
+                            activeRibbonTurn.retryPayload!.prompt,
+                            activeRibbonTurn.retryPayload!.mode,
+                            {
+                              generationScope: activeRibbonTurn.retryPayload!.generationScope,
+                              lockedBrickTypes: activeRibbonTurn.retryPayload!.lockedBrickTypes,
+                              campaignGoal: activeRibbonTurn.retryPayload!.campaignGoal,
+                            },
+                          )
+                        }
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#0071e3] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs transition hover:bg-[#0077ed]"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        <span>一键重试</span>
+                      </button>
+                    )}
                   {activeRibbonTurn.status !== 'streaming' && activeRibbonTurn.undoSnapshot && (
                     <button
                       type="button"
@@ -945,6 +1009,7 @@ export const BottomAiDock: React.FC = () => {
                     <button
                       type="button"
                       onClick={dismissRibbon}
+                      aria-label="收起状态条"
                       className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[#86868b] transition hover:bg-black/[0.06] hover:text-[#1d1d1f]"
                       title="收起状态条"
                     >
@@ -1012,6 +1077,7 @@ export const BottomAiDock: React.FC = () => {
               <button
                 type="button"
                 onClick={() => toggleMiniMenu('add')}
+                aria-label="添加素材、参考图或示例模板"
                 title="上传 Logo、素材图、外链或套用快捷模板"
                 aria-expanded={miniMenu === 'add'}
                 className={`inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[11px] active:scale-[0.95] ${
@@ -1091,6 +1157,7 @@ export const BottomAiDock: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleStop}
+                  aria-label="停止生成"
                   title="停止生成"
                   className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[11px] bg-[#ff3b30] text-white shadow-[0_4px_14px_rgba(255,59,48,0.35),inset_0_1px_0_rgba(255,255,255,0.3)] transition hover:opacity-90 active:scale-95"
                 >
@@ -1101,6 +1168,7 @@ export const BottomAiDock: React.FC = () => {
                   type="button"
                   onClick={() => void runAgent()}
                   disabled={!prompt.trim()}
+                  aria-label="发送 AI 指令"
                   title="发送指令 (Enter)"
                   className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[11px] bg-gradient-to-b from-[#2c2c30] to-[#111114] text-white shadow-[0_4px_12px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.22)] transition hover:from-[#1d1d1f] hover:to-[#000000] active:scale-95 disabled:cursor-default disabled:bg-none disabled:bg-black/[0.08] disabled:text-[#1d1d1f]/32 disabled:shadow-none"
                 >

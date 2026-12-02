@@ -106,6 +106,56 @@
   --puck-duration-medium: 240ms;
   --puck-ease-emphasized: cubic-bezier(0.22, 1, 0.36, 1);
 
+  /* White Liquid Glass Design Tokens (Surface, Radii, Borders, Shadows) */
+  --glass-surface-bar: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.86) 0%,
+    rgba(247, 249, 252, 0.72) 100%
+  );
+  --glass-surface-panel: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(247, 248, 252, 0.7) 52%,
+    rgba(255, 255, 255, 0.78) 100%
+  );
+  --glass-surface-popover: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.9) 0%,
+    rgba(250, 251, 254, 0.8) 55%,
+    rgba(255, 255, 255, 0.86) 100%
+  );
+  --glass-surface-modal: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(248, 250, 253, 0.88) 55%,
+    rgba(255, 255, 255, 0.92) 100%
+  );
+  --glass-surface-card: rgba(255, 255, 255, 0.84);
+  --glass-surface-subcard: rgba(245, 246, 250, 0.68);
+  --glass-radius-xs: 8px;
+  --glass-radius-sm: 10px;
+  --glass-radius-md: 14px;
+  --glass-radius-lg: 18px;
+  --glass-radius-xl: 22px;
+  --glass-border-subtle: rgba(15, 23, 42, 0.07);
+  --glass-border-medium: rgba(15, 23, 42, 0.11);
+  --glass-border-highlight: rgba(255, 255, 255, 0.94);
+  --glass-shadow-bar:
+    0 6px 20px -8px rgba(15, 23, 42, 0.08),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --glass-shadow-panel:
+    0 24px 58px -14px rgba(15, 23, 42, 0.2),
+    0 8px 20px -6px rgba(15, 23, 42, 0.08),
+    0 0 0 0.5px rgba(15, 23, 42, 0.09),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.96),
+    inset 0 -1px 1px rgba(15, 23, 42, 0.04);
+  --glass-shadow-modal:
+    0 32px 80px -16px rgba(15, 23, 42, 0.28),
+    0 10px 28px -8px rgba(15, 23, 42, 0.1),
+    0 0 0 0.5px rgba(15, 23, 42, 0.1),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.96);
+
   color-scheme: light;
 }
 
@@ -427,12 +477,7 @@ body,
 
 .liquid-glass-light-popover {
   position: relative;
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.9) 0%,
-    rgba(250, 251, 254, 0.8) 55%,
-    rgba(255, 255, 255, 0.86) 100%
-  );
+  background: var(--glass-surface-popover);
   backdrop-filter: blur(40px) saturate(210%) brightness(1.03);
   -webkit-backdrop-filter: blur(40px) saturate(210%) brightness(1.03);
   box-shadow:
@@ -443,7 +488,10 @@ body,
     inset 0 -1px 1px rgba(15, 23, 42, 0.04);
 }
 
-.liquid-glass-light-popover::before {
+.liquid-glass-light-popover::before,
+.liquid-glass-panel::before,
+.liquid-glass-rail::before,
+.liquid-glass-modal::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -465,6 +513,42 @@ body,
     linear-gradient(#fff 0 0);
   mask-composite: exclude;
   pointer-events: none;
+}
+
+.liquid-glass-header {
+  background: var(--glass-surface-bar);
+  backdrop-filter: blur(28px) saturate(195%) brightness(1.02);
+  -webkit-backdrop-filter: blur(28px) saturate(195%) brightness(1.02);
+  box-shadow: var(--glass-shadow-bar);
+}
+
+.liquid-glass-rail {
+  background: var(--glass-surface-panel);
+  backdrop-filter: blur(32px) saturate(200%) brightness(1.03);
+  -webkit-backdrop-filter: blur(32px) saturate(200%) brightness(1.03);
+  box-shadow: var(--glass-shadow-panel);
+}
+
+.liquid-glass-panel {
+  background: var(--glass-surface-panel);
+  backdrop-filter: blur(36px) saturate(205%) brightness(1.03);
+  -webkit-backdrop-filter: blur(36px) saturate(205%) brightness(1.03);
+  box-shadow: var(--glass-shadow-panel);
+}
+
+.liquid-glass-modal {
+  background: var(--glass-surface-modal);
+  backdrop-filter: blur(42px) saturate(205%) brightness(1.03);
+  -webkit-backdrop-filter: blur(42px) saturate(205%) brightness(1.03);
+  box-shadow: var(--glass-shadow-modal);
+}
+
+.liquid-glass-card {
+  background: var(--glass-surface-card);
+  border: 1px solid var(--glass-border-subtle);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
 .liquid-glass-chip {
@@ -508,6 +592,52 @@ body,
 }
 
 /* ==========================================================================
+   Multi-Page Streaming Entrance & Snackbar Motion
+   ========================================================================== */
+@keyframes brick-artboard-enter {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes brick-route-edge-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes brick-snackbar-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.brick-artboard-enter {
+  animation: brick-artboard-enter 280ms var(--puck-ease-emphasized) both;
+}
+
+.brick-route-edge-enter {
+  animation: brick-route-edge-enter 320ms var(--puck-ease-emphasized) both;
+}
+
+.brick-snackbar-enter {
+  animation: brick-snackbar-enter 200ms var(--puck-ease-emphasized) both;
+}
+
+/* ==========================================================================
    Spotlight Command Palette (cmdk)
    ========================================================================== */
 .brick-cmdk [cmdk-group-heading] {
@@ -539,6 +669,16 @@ body,
 /* ==========================================================================
    Quiet Overlay Scrollbars & Accessibility
    ========================================================================== */
+.brick-studio-chrome button:focus-visible,
+.brick-studio-chrome [role="button"]:focus-visible,
+.brick-studio-chrome a:focus-visible,
+.brick-studio-chrome select:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px rgba(255, 255, 255, 0.92),
+    0 0 0 4px rgba(0, 113, 227, 0.55);
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -563,5 +703,7 @@ body,
   *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
   }
 }

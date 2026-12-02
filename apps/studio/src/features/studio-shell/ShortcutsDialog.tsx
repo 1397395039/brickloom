@@ -55,8 +55,8 @@ export const ShortcutsDialog: React.FC<ShortcutsDialogProps> = ({ open, onClose 
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-[140] bg-black/28 backdrop-blur-md transition-opacity duration-150 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
         <Dialog.Viewport className="fixed inset-0 z-[140] flex items-center justify-center p-4">
-          <Dialog.Popup className="max-h-[85vh] w-full max-w-[460px] overflow-y-auto rounded-2xl bg-white/95 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.22),0_0_0_0.5px_rgba(0,0,0,0.08)] backdrop-blur-2xl transition-[opacity,transform] duration-150 outline-none data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0">
-            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-black/[0.07] bg-white/92 px-5 py-3.5 backdrop-blur-xl">
+          <Dialog.Popup className="liquid-glass-modal relative max-h-[85vh] w-full max-w-[460px] overflow-y-auto rounded-[22px] transition-[opacity,transform] duration-150 outline-none data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0">
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-black/[0.06] bg-white/75 px-5 py-3.5 backdrop-blur-xl">
               <div className="flex items-center gap-2.5">
                 <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#0071e3]/10 text-[#0071e3]">
                   <Keyboard className="h-4 w-4" />

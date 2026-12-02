@@ -1,11 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { createUsePuck } from '@puckeditor/core';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ChevronDown,
   Copy,
   Database,
+  GitBranch,
   Monitor,
   Palette,
   Smartphone,
@@ -15,6 +17,7 @@ import {
 } from 'lucide-react';
 import {
   createDefaultBrickApiBinding,
+  extractSiteRouteEdges,
   generateSafeThemeFromSeed,
   hasActiveStyleConfig,
   matchesBlockTarget,
@@ -63,30 +66,69 @@ const STYLE_FIELD_KEYS = new Set([
   'styleConfig',
   ...COMPONENT_APPEARANCE_KEYS,
 ]);
-const SECONDARY_CONTENT_KEYS = new Set([
+const ROUTING_FIELD_KEYS = new Set([
+  'ctaText',
   'ctaUrl',
   'secondaryCtaText',
   'secondaryCtaUrl',
+  'links',
+  'navItems',
+  'linkUrl',
+  'buyUrl',
+  'url',
+  'href',
+  'webhookUrl',
+]);
+const SECONDARY_CONTENT_KEYS = new Set([
   'highlightText',
   'endedText',
-  'webhookUrl',
   'successMessage',
   'supportTitle',
   'supportNote',
   'originalPriceText',
   'badgeText',
-  'columns',
-  'ratio',
 ]);
 
-type InspectorTab = 'content' | 'style' | 'data';
+type InspectorTab = 'content' | 'routing' | 'style' | 'data';
+
+const InspectorSection: React.FC<{
+  title: string;
+  badge?: string | number;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}> = ({ title, badge, defaultOpen = true, children }) => {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="border-b border-black/[0.06] last:border-b-0">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full cursor-pointer items-center justify-between gap-2 bg-white/45 px-3.5 py-2 text-left transition hover:bg-white/75"
+      >
+        <span className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#3a3a3c]">
+          <span>{title}</span>
+          {badge !== undefined && (
+            <span className="rounded-full bg-black/[0.055] px-1.5 py-[0.5px] text-[10px] font-semibold tabular-nums text-[#6e6e73]">
+              {badge}
+            </span>
+          )}
+        </span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 text-[#86868b] transition-transform duration-150 ${
+            open ? 'rotate-180' : ''
+          }`}
+        />
+      </button>
+      {open && <div>{children}</div>}
+    </div>
+  );
+};
 
 /**
  * Apple Keynote-inspired Right Inspector (`overrides.fields`):
- * - Selected Component: clean 3-tab segmented bar (`内容` | `样式` | `数据`) eliminating endless scrolling.
- *   - `内容`: shows only primary fields up front; secondary links/notes tuck cleanly under `更多选项`.
- *   - `样式`: compact single-row color controls + 3-way segmented multi-device visibility (`全端 | 手机 | 桌面`).
- *   - `数据`: dedicated API connection, auto-mapping, and interaction rules.
+ * - Selected Component: clean 4-tab segmented bar (`文案` | `路由` | `样式` | `数据`) with
+ *   collapsible inner groups so 1280px laptops never suffer endless scrolling.
  * - Page Root: concise Brand Appearance & API Status cards.
  */
 export const StudioInspector: React.FC<{
@@ -96,6 +138,8 @@ export const StudioInspector: React.FC<{
   fields?: Partial<Record<string, React.ReactNode>>;
 }> = ({ children, itemSelector, fields }) => {
   const {
+    site,
+    activePageId,
     brandTheme,
     onBrandThemeChange,
     uploadedAssets,
@@ -116,7 +160,8 @@ export const StudioInspector: React.FC<{
   const logoInputRef = useRef<HTMLInputElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<InspectorTab>('content');
-  const [showMoreContent, setShowMoreContent] = useState(false);
+
+  const siteRouteEdges = useMemo(() => extractSiteRouteEdges(site), [site]);
 
   const rootContent = appState.data.content ?? [];
   const activeZone = itemSelector?.zone || 'root:default-zone';
@@ -237,8 +282,12 @@ export const StudioInspector: React.FC<{
       ? Object.entries(fields).filter(([, node]) => node !== undefined && node !== null)
       : [];
 
+    const routingEntries = entries.filter(([key]) => ROUTING_FIELD_KEYS.has(key));
+    const navRoutingEntries = routingEntries.filter(([key]) => key !== 'webhookUrl');
+    const webhookRoutingEntries = routingEntries.filter(([key]) => key === 'webhookUrl');
+
     const allContentEntries = entries.filter(
-      ([key]) => key !== 'apiBinding' && !STYLE_FIELD_KEYS.has(key),
+      ([key]) => key !== 'apiBinding' && !STYLE_FIELD_KEYS.has(key) && !ROUTING_FIELD_KEYS.has(key),
     );
     const primaryContentEntries = allContentEntries.filter(([key]) => !SECONDARY_CONTENT_KEYS.has(key));
     const secondaryContentEntries = allContentEntries.filter(([key]) => SECONDARY_CONTENT_KEYS.has(key));
@@ -254,6 +303,12 @@ export const StudioInspector: React.FC<{
       | undefined;
     const styleCustomized = hasActiveStyleConfig(currentStyleConfig);
     const apiBindingNode = fields?.apiBinding ?? null;
+
+    const blockRouteEdges = siteRouteEdges.filter(
+      (e) => e.sourcePageId === activePageId && e.blockId === compId,
+    );
+    const hasBrokenBlockRoute = blockRouteEdges.some((e) => e.broken);
+    const routeCount = blockRouteEdges.length || routingEntries.length;
 
     const renderBindableEntry = (key: string, node: React.ReactNode) => {
       const def = fieldDefs[key];
@@ -288,199 +343,302 @@ export const StudioInspector: React.FC<{
 
     return (
       <div className="brick-grouped-inspector flex flex-col pb-6">
-        {/* Contextual Quick Strip */}
-        <div className="flex items-center justify-between gap-2 border-b border-black/[0.06] bg-[#f5f5f7] px-3.5 py-2">
-          <button
-            type="button"
-            onClick={onAskAiForSelection}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0071e3]/10 px-2.5 py-1 text-[11.5px] font-semibold text-[#0071e3] transition hover:bg-[#0071e3]/16 active:scale-[0.97]"
-          >
-            <Sparkles className="h-3.5 w-3.5 shrink-0" />
-            <span>AI 微调</span>
-          </button>
-
-          <div className="flex shrink-0 items-center gap-0.5">
-            {isRootZone && (
-              <>
-                <button
-                  type="button"
-                  disabled={!canMoveUp}
-                  onClick={() => handleMove(-1)}
-                  title="上移区块"
-                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#6e6e73] transition hover:bg-black/[0.06] hover:text-[#1d1d1f] disabled:cursor-default disabled:opacity-30"
-                >
-                  <ArrowUp className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={!canMoveDown}
-                  onClick={() => handleMove(1)}
-                  title="下移区块"
-                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#6e6e73] transition hover:bg-black/[0.06] hover:text-[#1d1d1f] disabled:cursor-default disabled:opacity-30"
-                >
-                  <ArrowDown className="h-3.5 w-3.5" />
-                </button>
-              </>
-            )}
+        {/* Sticky Quick Strip & 4-Group Segmented Bar */}
+        <div className="sticky top-0 z-10 border-b border-black/[0.06] bg-white/75 backdrop-blur-xl">
+          <div className="flex items-center justify-between gap-2 border-b border-black/[0.05] px-3.5 py-2">
             <button
               type="button"
-              onClick={handleDuplicate}
-              title="复制此区块"
-              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#6e6e73] transition hover:bg-black/[0.06] hover:text-[#1d1d1f]"
+              onClick={onAskAiForSelection}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0071e3]/10 px-2.5 py-1 text-[11.5px] font-semibold text-[#0071e3] transition hover:bg-[#0071e3]/16 active:scale-[0.97]"
             >
-              <Copy className="h-3.5 w-3.5" />
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span>AI 微调</span>
             </button>
-            <button
-              type="button"
-              onClick={handleRemove}
-              title="删除此区块 (⌫)"
-              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#6e6e73] transition hover:bg-[#ff3b30]/10 hover:text-[#ff3b30]"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
 
-        {/* Apple Keynote-style 3-Tab Segmented Inspector Switcher */}
-        {entries.length > 0 && (
-          <div className="border-b border-black/[0.06] bg-[#f5f5f7] px-3.5 py-2">
-            <div
-              className="grid grid-cols-3 rounded-[9px] bg-black/[0.055] p-[2px]"
-              role="tablist"
-              aria-label="组件属性分组"
-            >
-              {[
-                { id: 'content' as const, label: '内容' },
-                { id: 'style' as const, label: '样式' },
-                { id: 'data' as const, label: '数据', badge: boundCount },
-              ].map((tab) => {
-                const active = activeTab === tab.id;
-                return (
+            <div className="flex shrink-0 items-center gap-0.5">
+              {isRootZone && (
+                <>
                   <button
-                    key={tab.id}
                     type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-[7px] py-1.5 text-[12px] transition ${
-                      active
-                        ? 'bg-white font-semibold text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.09)]'
-                        : 'font-medium text-[#6e6e73] hover:text-[#1d1d1f]'
-                    }`}
+                    disabled={!canMoveUp}
+                    onClick={() => handleMove(-1)}
+                    aria-label="上移区块"
+                    title="上移区块 (⌥↑)"
+                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#6e6e73] transition hover:bg-black/[0.06] hover:text-[#1d1d1f] disabled:cursor-default disabled:opacity-30"
                   >
-                    <span>{tab.label}</span>
-                    {tab.id === 'style' && styleCustomized && (
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#0071e3]" />
-                    )}
-                    {tab.id === 'data' && componentBinding.enabled && (
-                      <span className="inline-flex items-center gap-0.5 rounded-full bg-[#34c759]/15 px-1 text-[9.5px] font-semibold tabular-nums text-[#1b7f3a]">
-                        {tab.badge && tab.badge > 0 ? tab.badge : '开'}
-                      </span>
-                    )}
+                    <ArrowUp className="h-3.5 w-3.5" />
                   </button>
-                );
-              })}
+                  <button
+                    type="button"
+                    disabled={!canMoveDown}
+                    onClick={() => handleMove(1)}
+                    aria-label="下移区块"
+                    title="下移区块 (⌥↓)"
+                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#6e6e73] transition hover:bg-black/[0.06] hover:text-[#1d1d1f] disabled:cursor-default disabled:opacity-30"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={handleDuplicate}
+                aria-label="复制此区块"
+                title="复制此区块 (⌘D)"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#6e6e73] transition hover:bg-black/[0.06] hover:text-[#1d1d1f]"
+              >
+                <Copy className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRemove}
+                aria-label="删除此区块"
+                title="删除此区块 (⌫)"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#6e6e73] transition hover:bg-[#ff3b30]/10 hover:text-[#ff3b30]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
-        )}
 
-        {entries.length === 0 ? (
-          children
-        ) : activeTab === 'content' ? (
-          <div>
-            {(primaryContentEntries.length > 0 ? primaryContentEntries : allContentEntries).map(
-              ([k, node]) => renderBindableEntry(k, node),
-            )}
-
-            {primaryContentEntries.length > 0 && secondaryContentEntries.length > 0 && (
-              <div className="border-t border-black/[0.06]">
-                <button
-                  type="button"
-                  onClick={() => setShowMoreContent((v) => !v)}
-                  className="flex w-full cursor-pointer items-center justify-between px-4 py-2.5 text-[11.5px] font-medium text-[#6e6e73] transition hover:bg-black/[0.025] hover:text-[#1d1d1f]"
-                >
-                  <span>更多配置 ({secondaryContentEntries.length})</span>
-                  <ChevronDown
-                    className={`h-3.5 w-3.5 text-[#86868b] transition-transform duration-150 ${
-                      showMoreContent ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-                {showMoreContent && (
-                  <div className="border-t border-black/[0.05]">
-                    {secondaryContentEntries.map(([k, node]) => renderBindableEntry(k, node))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        ) : activeTab === 'style' ? (
-          <div>
-            {/* 1. Component-Specific Visual / Layout Props (e.g. Steps direction/type/size/labelPlacement) */}
-            {appearanceEntries.length > 0 && (
-              <div className="border-b border-black/[0.06] bg-white/55">
-                <div className="px-4 pt-3 pb-1 text-[11.5px] font-semibold text-[#3a3a3c]">
-                  组件形态与排版
-                </div>
-                {appearanceEntries.map(([k, node]) => renderBindableEntry(k, node))}
-              </div>
-            )}
-
-            {/* 2. Universal High-Freedom Container Style Workbench */}
-            <BlockStyleEditor
-              value={currentStyleConfig}
-              onChange={(next) => updateSelectedProps({ styleConfig: next })}
-            />
-
-            {/* 3. Built-in Brick Button & Number Color Overrides */}
-            {colorEntries.length > 0 && (
-              <div className="border-t border-black/[0.06]">
-                <div className="px-4 pt-3 pb-1 text-[11.5px] font-semibold text-[#3a3a3c]">
-                  按钮与强调数字配色
-                </div>
-                {colorEntries.map(([k, node]) => renderBindableEntry(k, node))}
-              </div>
-            )}
-
-            {/* 4. Multi-Device Visibility & Optional ClassName */}
-            <div className="border-t border-black/[0.06] px-4 py-3">
-              <div className="mb-2 text-[11.5px] font-semibold text-[#3a3a3c]">显示设备</div>
-              <div className="grid grid-cols-3 rounded-[9px] bg-black/[0.055] p-[2px]">
+          {entries.length > 0 && (
+            <div className="px-3 py-2">
+              <div
+                className="grid grid-cols-4 rounded-[9px] bg-black/[0.055] p-[2px]"
+                role="tablist"
+                aria-label="组件属性四大分组：内容文案、跳转路由、样式排版、动态数据"
+              >
                 {[
-                  { value: 'all', label: '全端' },
-                  { value: 'h5-only', label: '仅手机', icon: <Smartphone className="h-3 w-3" /> },
-                  { value: 'pc-only', label: '仅桌面', icon: <Monitor className="h-3 w-3" /> },
-                ].map((opt) => {
-                  const active = currentVisibility === opt.value;
+                  { id: 'content' as const, label: '文案', title: '内容文案与素材' },
+                  { id: 'routing' as const, label: '路由', title: '跳转路由与按钮交互' },
+                  { id: 'style' as const, label: '样式', title: '样式排版与显示设备' },
+                  { id: 'data' as const, label: '数据', title: '动态数据与 API 绑定', badge: boundCount },
+                ].map((tab) => {
+                  const active = activeTab === tab.id;
                   return (
                     <button
-                      key={opt.value}
+                      key={tab.id}
                       type="button"
-                      onClick={() => updateSelectedProps({ visibility: opt.value })}
+                      role="tab"
+                      title={tab.title}
+                      aria-selected={active}
+                      onClick={() => setActiveTab(tab.id)}
                       className={`inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-[7px] py-1.5 text-[11.5px] transition ${
                         active
                           ? 'bg-white font-semibold text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.09)]'
                           : 'font-medium text-[#6e6e73] hover:text-[#1d1d1f]'
                       }`}
                     >
-                      {opt.icon}
-                      <span>{opt.label}</span>
+                      <span>{tab.label}</span>
+                      {tab.id === 'routing' && hasBrokenBlockRoute && (
+                        <span
+                          className="h-1.5 w-1.5 rounded-full bg-amber-500"
+                          title="存在失效路由"
+                        />
+                      )}
+                      {tab.id === 'routing' && !hasBrokenBlockRoute && blockRouteEdges.length > 0 && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#0071e3]" />
+                      )}
+                      {tab.id === 'style' && styleCustomized && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#0071e3]" />
+                      )}
+                      {tab.id === 'data' && componentBinding.enabled && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-[#34c759]/15 px-1 text-[9.5px] font-semibold tabular-nums text-[#1b7f3a]">
+                          {tab.badge && tab.badge > 0 ? tab.badge : '开'}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
               </div>
             </div>
+          )}
+        </div>
 
-            {classNameEntry && (
-              <div className="border-t border-black/[0.06]">
-                {renderBindableEntry(classNameEntry[0], classNameEntry[1])}
+        {entries.length === 0 ? (
+          children
+        ) : activeTab === 'content' ? (
+          <div>
+            <InspectorSection
+              title="内容文案与素材"
+              badge={
+                primaryContentEntries.length > 0
+                  ? primaryContentEntries.length
+                  : allContentEntries.length
+              }
+              defaultOpen
+            >
+              {(primaryContentEntries.length > 0 ? primaryContentEntries : allContentEntries).map(
+                ([k, node]) => renderBindableEntry(k, node),
+              )}
+            </InspectorSection>
+
+            {primaryContentEntries.length > 0 && secondaryContentEntries.length > 0 && (
+              <InspectorSection
+                title="辅助文案与角标说明"
+                badge={secondaryContentEntries.length}
+                defaultOpen={false}
+              >
+                {secondaryContentEntries.map(([k, node]) => renderBindableEntry(k, node))}
+              </InspectorSection>
+            )}
+          </div>
+        ) : activeTab === 'routing' ? (
+          <div>
+            {hasBrokenBlockRoute && (
+              <div className="m-3 flex items-start gap-2 rounded-xl bg-amber-50/90 p-3 text-[11px] text-amber-900 ring-1 ring-amber-300/70">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                <div>
+                  <div className="font-semibold">检测到失效页面路由</div>
+                  <p className="mt-0.5 text-[10.5px] opacity-90">
+                    当前区块中有按钮指向已删除的页面，请在下方「选目标」中重新绑定目标页或锚点。
+                  </p>
+                </div>
               </div>
             )}
+
+            {navRoutingEntries.length > 0 && (
+              <InspectorSection
+                title="按钮跳转与站内路由"
+                badge={navRoutingEntries.length}
+                defaultOpen
+              >
+                {navRoutingEntries.map(([k, node]) => renderBindableEntry(k, node))}
+              </InspectorSection>
+            )}
+
+            {webhookRoutingEntries.length > 0 && (
+              <InspectorSection
+                title="表单提交与外部回调"
+                badge={webhookRoutingEntries.length}
+                defaultOpen
+              >
+                {webhookRoutingEntries.map(([k, node]) => renderBindableEntry(k, node))}
+              </InspectorSection>
+            )}
+
+            {blockRouteEdges.length > 0 && (
+              <InspectorSection
+                title="已识别的跨页路由连线"
+                badge={blockRouteEdges.length}
+                defaultOpen
+              >
+                <div className="space-y-1.5 px-3.5 py-2.5">
+                  {blockRouteEdges.map((edge) => {
+                    const targetPage = site.pages.find((p) => p.id === edge.targetPageId);
+                    return (
+                      <div
+                        key={edge.id}
+                        className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-[11px] ring-1 ${
+                          edge.broken
+                            ? 'bg-amber-50/80 text-amber-900 ring-amber-300/70'
+                            : 'bg-white/80 text-[#1d1d1f] ring-black/[0.06]'
+                        }`}
+                      >
+                        <span className="inline-flex min-w-0 items-center gap-1.5">
+                          <GitBranch
+                            className={`h-3 w-3 shrink-0 ${edge.broken ? 'text-amber-600' : 'text-[#0071e3]'}`}
+                          />
+                          <span className="truncate font-semibold">「{edge.label}」</span>
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px]">
+                          {edge.broken
+                            ? '目标页已删除'
+                            : `→ ${targetPage?.title ?? edge.targetPageId} (${targetPage?.slug ?? ''})`}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </InspectorSection>
+            )}
+
+            {routingEntries.length === 0 && (
+              <div className="m-3.5 rounded-xl bg-white/80 p-4 text-center text-[11.5px] leading-relaxed text-[#6e6e73] ring-1 ring-black/[0.06]">
+                {routeCount > 0 ? (
+                  <>
+                    此区块的按钮路由配置嵌套在列表条目（如商品卡片或套餐方案）中，请切换至{' '}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('content')}
+                      className="cursor-pointer font-semibold text-[#0071e3] underline-offset-2 hover:underline"
+                    >
+                      文案
+                    </button>{' '}
+                    分组展开条目后使用「选目标」设置跳转页。
+                  </>
+                ) : (
+                  '当前区块不包含独立跳转按钮或外部回调地址。'
+                )}
+              </div>
+            )}
+          </div>
+        ) : activeTab === 'style' ? (
+          <div>
+            {appearanceEntries.length > 0 && (
+              <InspectorSection
+                title="组件形态与排版"
+                badge={appearanceEntries.length}
+                defaultOpen
+              >
+                {appearanceEntries.map(([k, node]) => renderBindableEntry(k, node))}
+              </InspectorSection>
+            )}
+
+            <InspectorSection title="容器卡片与边距" defaultOpen>
+              <BlockStyleEditor
+                value={currentStyleConfig}
+                onChange={(next) => updateSelectedProps({ styleConfig: next })}
+              />
+            </InspectorSection>
+
+            <InspectorSection
+              title="配色覆盖与显示设备"
+              defaultOpen={colorEntries.length > 0 || currentVisibility !== 'all'}
+            >
+              {colorEntries.length > 0 && (
+                <div>{colorEntries.map(([k, node]) => renderBindableEntry(k, node))}</div>
+              )}
+
+              <div className="border-t border-black/[0.05] px-4 py-3 first:border-t-0">
+                <div className="mb-2 text-[11.5px] font-semibold text-[#3a3a3c]">显示设备</div>
+                <div className="grid grid-cols-3 rounded-[9px] bg-black/[0.055] p-[2px]">
+                  {[
+                    { value: 'all', label: '全端' },
+                    { value: 'h5-only', label: '仅手机', icon: <Smartphone className="h-3 w-3" /> },
+                    { value: 'pc-only', label: '仅桌面', icon: <Monitor className="h-3 w-3" /> },
+                  ].map((opt) => {
+                    const active = currentVisibility === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => updateSelectedProps({ visibility: opt.value })}
+                        className={`inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-[7px] py-1.5 text-[11.5px] transition ${
+                          active
+                            ? 'bg-white font-semibold text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.09)]'
+                            : 'font-medium text-[#6e6e73] hover:text-[#1d1d1f]'
+                        }`}
+                      >
+                        {opt.icon}
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {classNameEntry && (
+                <div className="border-t border-black/[0.05]">
+                  {renderBindableEntry(classNameEntry[0], classNameEntry[1])}
+                </div>
+              )}
+            </InspectorSection>
           </div>
         ) : (
           <div className="brick-plain-field px-3.5 py-3">
             {apiBindingNode ?? (
-              <div className="rounded-xl bg-white p-4 text-center text-xs text-[#86868b] ring-1 ring-black/[0.06]">
+              <div className="rounded-xl bg-white/80 p-4 text-center text-xs text-[#86868b] ring-1 ring-black/[0.06]">
                 当前组件暂不支持独立 API 绑定
               </div>
             )}

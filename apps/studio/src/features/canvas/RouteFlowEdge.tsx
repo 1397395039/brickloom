@@ -51,6 +51,7 @@ export const RouteFlowEdge: React.FC<EdgeProps<RouteFlowEdgeType>> = React.memo(
           id={id}
           path={edgePath}
           markerEnd={markerEnd}
+          className="brick-route-edge-enter"
           style={{
             stroke: broken ? '#f59e0b' : '#0071e3',
             strokeWidth: 2,
@@ -65,7 +66,7 @@ export const RouteFlowEdge: React.FC<EdgeProps<RouteFlowEdgeType>> = React.memo(
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
               pointerEvents: 'none',
             }}
-            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold shadow-[0_4px_14px_rgba(15,23,42,0.12)] backdrop-blur-md ${
+            className={`brick-route-edge-enter rounded-full px-2.5 py-0.5 text-[11px] font-semibold shadow-[0_4px_14px_rgba(15,23,42,0.12)] backdrop-blur-md ${
               broken
                 ? 'border border-amber-400/60 bg-amber-50/95 text-amber-800'
                 : 'border border-[#0071e3]/25 bg-white/92 text-[#0071e3]'

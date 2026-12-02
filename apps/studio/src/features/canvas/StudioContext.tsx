@@ -59,6 +59,8 @@ export interface StudioContextValue {
   exportingZip: boolean;
   lastSavedAt: number;
   saveError: string | null;
+  onRetrySave: () => void;
+  onSelectBlockById: (pageId: string, blockId: string) => void;
   projectCount: number;
   canvasPreviewMode: 'edit' | 'interactive';
   onCanvasPreviewModeChange: (mode: 'edit' | 'interactive') => void;

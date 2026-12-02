@@ -122,6 +122,8 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
   const positions = useCanvasStore((s) => s.artboardPositions);
   const setPositions = useCanvasStore((s) => s.setArtboardPositions);
   const layoutHydrationSeq = useCanvasStore((s) => s.layoutHydrationSeq);
+  const setLiveCamera = useCanvasStore((s) => s.setLiveCamera);
+  const markHydrationApplied = useCanvasStore((s) => s.markHydrationApplied);
   const canvasTool = useCanvasStore((s) => s.canvasTool);
   const setCanvasTool = useCanvasStore((s) => s.setCanvasTool);
   const isSpacePressed = useCanvasStore((s) => s.isSpacePressed);
@@ -147,10 +149,24 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
   const lockedPageIds = useCanvasStore((s) => s.lockedPageIds);
   const togglePageLock = useCanvasStore((s) => s.togglePageLock);
   const copiedBlock = useCanvasStore((s) => s.copiedBlock);
-  const canvasToast = useCanvasStore((s) => s.canvasToast);
-  const clearCanvasToast = useCanvasStore((s) => s.clearCanvasToast);
   const showCanvasToast = useCanvasStore((s) => s.showCanvasToast);
   const closeTransientOverlays = useCanvasStore((s) => s.closeTransientOverlays);
+
+  const [initialDefaultViewport] = useState<Viewport>(() => {
+    const store = useCanvasStore.getState();
+    if (
+      store.liveCamera &&
+      store.liveCamera.projectId === store.activeProjectId &&
+      store.appliedHydrationSeq === store.layoutHydrationSeq
+    ) {
+      return {
+        x: store.liveCamera.x,
+        y: store.liveCamera.y,
+        zoom: store.liveCamera.zoom,
+      };
+    }
+    return DEFAULT_VIEWPORT;
+  });
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rfRef = useRef(reactFlow);
@@ -182,12 +198,6 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
     return () => window.removeEventListener('brick:canvas-context-menu', onCtx);
   }, []);
 
-  useEffect(() => {
-    if (!canvasToast) return;
-    const t = window.setTimeout(() => clearCanvasToast(), 2400);
-    return () => window.clearTimeout(t);
-  }, [canvasToast, clearCanvasToast]);
-
   const activeProjectIdRef = useRef(activeProjectId);
   const cameraReadyRef = useRef(false);
   const hasManualCameraRef = useRef(false);
@@ -213,6 +223,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
     (viewport: Viewport) => {
       const pid = activeProjectIdRef.current;
       if (!cameraReadyRef.current || !pid) return;
+      setLiveCamera({ projectId: pid, x: viewport.x, y: viewport.y, zoom: viewport.zoom });
       pendingCameraRef.current = { projectId: pid, viewport };
       if (cameraSaveTimerRef.current) {
         window.clearTimeout(cameraSaveTimerRef.current);
@@ -222,7 +233,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
         flushCameraSave();
       }, 280);
     },
-    [flushCameraSave],
+    [flushCameraSave, setLiveCamera],
   );
 
   useEffect(() => {
@@ -589,6 +600,9 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
 
       const targetVp = { x: nextX, y: nextY, zoom: nextZoom };
       isProgrammaticFitRef.current = true;
+      if (activeProjectIdRef.current) {
+        setLiveCamera({ projectId: activeProjectIdRef.current, ...targetVp });
+      }
       void rfRef.current
         .setViewport(targetVp, smooth ? { duration: 240 } : undefined)
         .finally(() => {
@@ -611,6 +625,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
       primaryWidth,
       scheduleCameraSave,
       selectedItem,
+      setLiveCamera,
       setZoomPercent,
       site.pages,
       viewportPreset,
@@ -623,12 +638,28 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
   }, [fitCameraToArtboards]);
 
   // Restore saved per-project camera (with viewport bounds protection) on hydration,
+  // preserve exact liveCamera across in-project page switches (zero jump),
   // or auto-fit cleanly when user switches viewportPreset / dualArtboard within the same project.
   const prevHydrationSeqRef = useRef<number>(-1);
   const layoutKey = `${viewportPreset}:${dualArtboard ? 'dual' : 'single'}`;
   const prevLayoutKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (layoutHydrationSeq === 0) return;
+
+    const storeNow = useCanvasStore.getState();
+    // Same-project page switch remount: keep exact liveCamera immediately without refit or jump
+    if (
+      prevHydrationSeqRef.current === -1 &&
+      storeNow.appliedHydrationSeq === layoutHydrationSeq &&
+      storeNow.liveCamera?.projectId === activeProjectId
+    ) {
+      prevHydrationSeqRef.current = layoutHydrationSeq;
+      prevLayoutKeyRef.current = layoutKey;
+      cameraReadyRef.current = true;
+      hasManualCameraRef.current = true;
+      setZoomPercent(Math.round(storeNow.liveCamera.zoom * 100));
+      return;
+    }
 
     const isHydration = prevHydrationSeqRef.current !== layoutHydrationSeq;
     if (!isHydration && prevLayoutKeyRef.current === layoutKey) return;
@@ -642,21 +673,23 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
       const timer = window.setTimeout(() => {
         prevHydrationSeqRef.current = layoutHydrationSeq;
         prevLayoutKeyRef.current = layoutKey;
+        markHydrationApplied(layoutHydrationSeq);
         const stage = containerRef.current;
         const rect = stage?.getBoundingClientRect();
-        const storeNow = useCanvasStore.getState();
+        const latestStore = useCanvasStore.getState();
 
         if (savedCam && rect && rect.width > 0 && rect.height > 0) {
           const safeCam = clampViewportToArtboardBounds(savedCam, {
             stageWidth: rect.width,
             stageHeight: rect.height,
-            viewportPreset: storeNow.viewportPreset,
-            dualArtboard: storeNow.dualArtboard,
-            positions: storeNow.artboardPositions,
-            primaryHeight: Math.max(storeNow.primaryArtboardHeight, savedCam.artboardHeight ?? 760),
+            viewportPreset: latestStore.viewportPreset,
+            dualArtboard: latestStore.dualArtboard,
+            positions: latestStore.artboardPositions,
+            primaryHeight: Math.max(latestStore.primaryArtboardHeight, savedCam.artboardHeight ?? 760),
           });
           hasManualCameraRef.current = true;
           setZoomPercent(Math.round(safeCam.zoom * 100));
+          setLiveCamera({ projectId: activeProjectId, ...safeCam });
           void rfRef.current.setViewport(safeCam).finally(() => {
             cameraReadyRef.current = true;
           });
@@ -674,7 +707,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
       fitCameraRef.current(true);
     }, 40);
     return () => window.clearTimeout(timer);
-  }, [activeProjectId, layoutHydrationSeq, layoutKey, setZoomPercent]);
+  }, [activeProjectId, layoutHydrationSeq, layoutKey, markHydrationApplied, setLiveCamera, setZoomPercent]);
 
   useEffect(() => {
     if (fitViewSeq > 0) {
@@ -937,9 +970,17 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
       if (cameraReadyRef.current && !isProgrammaticFitRef.current) {
         hasManualCameraRef.current = true;
       }
+      if (cameraReadyRef.current && activeProjectIdRef.current) {
+        setLiveCamera({
+          projectId: activeProjectIdRef.current,
+          x: viewport.x,
+          y: viewport.y,
+          zoom: viewport.zoom,
+        });
+      }
       scheduleCameraSave(viewport);
     },
-    [scheduleCameraSave, setZoomPercent],
+    [scheduleCameraSave, setLiveCamera, setZoomPercent],
   );
 
   const handleViewportMoveEnd = useCallback(
@@ -948,9 +989,17 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
       if (cameraReadyRef.current && !isProgrammaticFitRef.current) {
         hasManualCameraRef.current = true;
       }
+      if (cameraReadyRef.current && activeProjectIdRef.current) {
+        setLiveCamera({
+          projectId: activeProjectIdRef.current,
+          x: viewport.x,
+          y: viewport.y,
+          zoom: viewport.zoom,
+        });
+      }
       scheduleCameraSave(viewport);
     },
-    [scheduleCameraSave, setZoomPercent],
+    [scheduleCameraSave, setLiveCamera, setZoomPercent],
   );
 
   const handlePaneClick = useCallback(() => {
@@ -1097,7 +1146,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
         nodesConnectable={false}
         elementsSelectable
         proOptions={PRO_OPTIONS}
-        defaultViewport={DEFAULT_VIEWPORT}
+        defaultViewport={initialDefaultViewport}
       >
         <Background
           variant={BackgroundVariant.Dots}
@@ -1129,6 +1178,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => useCanvasStore.getState().requestZoom('out')}
+                  aria-label="缩小画布"
                   title="缩小 (⌘-)"
                   className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[#3a3a3c] transition hover:bg-white hover:text-[#1d1d1f] hover:shadow-xs"
                 >
@@ -1140,6 +1190,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
                     useCanvasStore.getState().requestZoom('reset');
                     setZoomMenuOpen(false);
                   }}
+                  aria-label="重置画布缩放至 100%"
                   title="缩放至 100% (⌘1)"
                   className="flex-1 cursor-pointer rounded-lg py-1 font-mono text-[11px] font-semibold tabular-nums text-[#1d1d1f] transition hover:bg-white hover:shadow-xs"
                 >
@@ -1148,6 +1199,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => useCanvasStore.getState().requestZoom('in')}
+                  aria-label="放大画布"
                   title="放大 (⌘+)"
                   className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[#3a3a3c] transition hover:bg-white hover:text-[#1d1d1f] hover:shadow-xs"
                 >
@@ -1251,6 +1303,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
           <button
             type="button"
             onClick={() => setCanvasTool(handActive ? 'select' : 'hand')}
+            aria-label={handActive ? '当前抓手工具，点击切回选择' : '当前选择工具，点击切换抓手'}
             title={handActive ? '当前抓手工具 (H)，点击切回选择 (V)' : '当前选择工具 (V)，点击切换抓手 (H)'}
             className={`relative z-10 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[10px] transition ${
               handActive ? 'liquid-glass-chip-active' : 'liquid-glass-chip'
@@ -1267,6 +1320,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
             type="button"
             onClick={() => setZoomMenuOpen((v) => !v)}
             aria-expanded={zoomMenuOpen}
+            aria-label="画布缩放与视图菜单"
             title="画布缩放、居中适配与鸟瞰图选项"
             className="relative z-10 inline-flex h-7 cursor-pointer items-center gap-1 rounded-[10px] px-2 font-mono text-[11px] font-semibold tabular-nums text-[#1d1d1f] transition hover:bg-black/[0.05]"
           >
@@ -1317,16 +1371,6 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
           deleteBlockAtIndex(idx);
         }}
       />
-
-      {/* Lightweight Canvas Action Toast */}
-      {canvasToast && (
-        <div
-          key={canvasToast.id}
-          className="pointer-events-none fixed top-16 left-1/2 z-[120] -translate-x-1/2 rounded-full bg-[#1d1d1f]/90 px-4 py-1.5 text-[12px] font-medium text-white shadow-lg backdrop-blur-md"
-        >
-          {canvasToast.message}
-        </div>
-      )}
 
       {/* Active Drag-Pan Capture Shield ONLY while mouse button is actively dragging the canvas */}
       {isCanvasPanning && (

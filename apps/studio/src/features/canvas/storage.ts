@@ -16,6 +16,9 @@ const STORAGE_KEY = 'brick_studio_current_page_v2';
 const SITE_STORAGE_KEY = 'brick_studio_current_site_v2';
 const CUSTOM_BRICKS_CACHE_KEY = 'brick_studio_custom_bricks_v1';
 
+let lastSavedPageSerialized = '';
+let lastSavedSiteSerialized = '';
+
 export type SaveDocumentResult =
   | { ok: true }
   | { ok: false; reason: 'quota' | 'unknown'; message: string };
@@ -78,13 +81,20 @@ export function loadSavedPageDocument(): PageDocument {
 
 export function savePageDocument(doc: PageDocument): SaveDocumentResult {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
+    const serialized = JSON.stringify(doc);
+    if (serialized === lastSavedPageSerialized) {
+      return { ok: true };
+    }
+    window.localStorage.setItem(STORAGE_KEY, serialized);
+    lastSavedPageSerialized = serialized;
     // Offload large Base64 assets to IndexedDB and write back the compact reference document
     void offloadDocumentBlobsToIndexedDb(doc)
       .then((compact) => {
         if (compact !== doc) {
           try {
-            window.localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
+            const compactStr = JSON.stringify(compact);
+            window.localStorage.setItem(STORAGE_KEY, compactStr);
+            lastSavedPageSerialized = compactStr;
           } catch {
             // Ignore secondary write error
           }
@@ -160,7 +170,12 @@ export function loadSavedSiteDocument(): SiteDocument {
 
 export function saveSiteDocument(site: SiteDocument): SaveDocumentResult {
   try {
-    window.localStorage.setItem(SITE_STORAGE_KEY, JSON.stringify(site));
+    const serialized = JSON.stringify(site);
+    if (serialized === lastSavedSiteSerialized) {
+      return { ok: true };
+    }
+    window.localStorage.setItem(SITE_STORAGE_KEY, serialized);
+    lastSavedSiteSerialized = serialized;
     return { ok: true };
   } catch (err: any) {
     const isQuota =
@@ -169,6 +184,22 @@ export function saveSiteDocument(site: SiteDocument): SaveDocumentResult {
       err?.code === 1014 ||
       /quota/i.test(String(err?.message || ''));
     if (isQuota) {
+      // Offload large Base64 assets across pages to IndexedDB and retry compact site save
+      void Promise.all(site.pages.map((p) => offloadDocumentBlobsToIndexedDb(p.document)))
+        .then((compactDocs) => {
+          const compactSite: SiteDocument = {
+            ...site,
+            pages: site.pages.map((p, idx) => ({ ...p, document: compactDocs[idx] ?? p.document })),
+          };
+          try {
+            const compactStr = JSON.stringify(compactSite);
+            window.localStorage.setItem(SITE_STORAGE_KEY, compactStr);
+            lastSavedSiteSerialized = compactStr;
+          } catch {
+            // Still exceeded; caller surfaces quota warning
+          }
+        })
+        .catch(() => {});
       return {
         ok: false,
         reason: 'quota',

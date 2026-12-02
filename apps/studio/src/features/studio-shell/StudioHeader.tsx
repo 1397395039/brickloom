@@ -57,6 +57,7 @@ export const StudioHeader: React.FC = () => {
     blockCount,
     lastSavedAt,
     saveError,
+    onRetrySave,
     projectCount,
     onCanvasPreviewModeChange,
     registerPuckDispatch,
@@ -163,16 +164,16 @@ export const StudioHeader: React.FC = () => {
 
   return (
     <header
-      className="fixed top-0 right-0 left-0 z-30 flex h-[48px] select-none items-center justify-between gap-2 border-b border-black/[0.07] bg-white/84 px-3 backdrop-blur-xl"
-      style={{ WebkitBackdropFilter: 'saturate(180%) blur(20px)' }}
+      className="liquid-glass-header fixed top-0 right-0 left-0 z-30 flex h-[48px] select-none items-center justify-between gap-2 px-3"
     >
       {/* Left Cluster: Projects + History + Brand Identity */}
       <div className="flex min-w-0 items-center gap-1.5">
         <button
           type="button"
           onClick={onOpenProjects}
+          aria-label="项目管理与模板中心"
           title="切换活动项目、套用行业模板或导入导出 Schema JSON"
-          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 text-[11.5px] font-medium text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:bg-black/[0.03] active:scale-[0.97]"
+          className="liquid-glass-chip inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-[9px] px-2 text-[11.5px] font-medium active:scale-[0.97]"
         >
           <FolderOpen className="h-3.5 w-3.5 text-[#6e6e73]" />
           <span className="hidden xl:inline">项目</span>
@@ -184,8 +185,9 @@ export const StudioHeader: React.FC = () => {
         <button
           type="button"
           onClick={() => toggleRailPanel('pages')}
+          aria-label="管理多页面与路由"
           title="管理多页面与页面路由跳转"
-          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 text-[11.5px] font-medium text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-[#0071e3]/35 hover:bg-[#0071e3]/[0.04] active:scale-[0.97]"
+          className="liquid-glass-chip inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-[9px] px-2 text-[11.5px] font-medium hover:border-[#0071e3]/35 active:scale-[0.97]"
         >
           <Files className="h-3.5 w-3.5 text-[#0071e3]" />
           <span className="max-w-[96px] truncate">{activePage.title}</span>
@@ -195,13 +197,14 @@ export const StudioHeader: React.FC = () => {
         </button>
 
         {/* Undo / Redo */}
-        <div className="flex items-center rounded-lg bg-black/[0.04] p-0.5">
+        <div className="flex items-center rounded-[9px] bg-black/[0.045] p-0.5 ring-1 ring-black/[0.04]">
           <button
             type="button"
             disabled={!history.hasPast}
             onClick={() => history.back()}
+            aria-label="撤销"
             title="撤销 (⌘Z)"
-            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[#1d1d1f] transition hover:bg-white hover:shadow-xs active:scale-[0.94] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:shadow-none"
+            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] text-[#1d1d1f] transition hover:bg-white hover:shadow-xs active:scale-[0.94] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:shadow-none"
           >
             <Undo2 className="h-3.5 w-3.5" strokeWidth={1.85} />
           </button>
@@ -209,8 +212,9 @@ export const StudioHeader: React.FC = () => {
             type="button"
             disabled={!history.hasFuture}
             onClick={() => history.forward()}
+            aria-label="重做"
             title="重做 (⇧⌘Z)"
-            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[#1d1d1f] transition hover:bg-white hover:shadow-xs active:scale-[0.94] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:shadow-none"
+            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] text-[#1d1d1f] transition hover:bg-white hover:shadow-xs active:scale-[0.94] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:shadow-none"
           >
             <Redo2 className="h-3.5 w-3.5" strokeWidth={1.85} />
           </button>
@@ -220,6 +224,7 @@ export const StudioHeader: React.FC = () => {
         <button
           type="button"
           onClick={() => toggleRailPanel('theme')}
+          aria-label="打开品牌外观与页面全局设置"
           title="点击打开品牌外观与页面全局设置"
           className="group hidden min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left transition hover:bg-black/[0.045] md:flex"
         >
@@ -247,23 +252,38 @@ export const StudioHeader: React.FC = () => {
                 {rootTitle || '未命名活动页'}
               </span>
             </div>
-            <div className="flex items-center gap-1 text-[9.5px] tabular-nums text-[#86868b]">
+            <div
+              className="flex items-center gap-1 text-[9.5px] tabular-nums text-[#86868b]"
+              aria-live="polite"
+            >
               <span
-                className={`inline-flex items-center gap-1 ${saveError ? 'font-medium text-red-600' : ''}`}
+                className={`inline-flex items-center gap-1 ${saveError ? 'font-semibold text-[#d70015]' : ''}`}
                 title={saveError || undefined}
               >
                 <span
                   className={`inline-block h-1.5 w-1.5 rounded-full ${
-                    saveError ? 'bg-red-500' : justSaved ? 'bg-[#34c759]' : 'bg-[#34c759]/65'
+                    saveError ? 'bg-[#ff3b30]' : justSaved ? 'bg-[#34c759]' : 'bg-[#34c759]/65'
                   }`}
                 />
-                <span>{saveError ? '保存失败' : justSaved ? '刚刚已保存' : '已自动保存'}</span>
+                <span>{saveError ? '存储异常' : justSaved ? '刚刚已保存' : '已自动保存'}</span>
               </span>
               <span className="opacity-40">·</span>
               <span>{blockCount} 块</span>
             </div>
           </div>
         </button>
+
+        {saveError && (
+          <button
+            type="button"
+            onClick={onRetrySave}
+            title={saveError}
+            aria-label="存储异常，点击重试保存"
+            className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[#ff3b30]/12 px-2 text-[10.5px] font-semibold text-[#d70015] ring-1 ring-[#ff3b30]/25 transition hover:bg-[#ff3b30]/18"
+          >
+            <span>重试保存</span>
+          </button>
+        )}
       </div>
 
       {/* Center Cluster: Viewport Switcher + Dual-Artboard Toggle + Edit/Play Mode */}
@@ -437,14 +457,14 @@ export const StudioHeader: React.FC = () => {
               <div
                 ref={exportMenuRef}
                 role="menu"
+                aria-label="导出与快捷键菜单"
                 style={{
                   position: 'fixed',
                   top: exportMenuPos.top,
                   right: exportMenuPos.right,
                   zIndex: 150,
-                  WebkitBackdropFilter: 'saturate(180%) blur(24px)',
                 }}
-                className="w-60 origin-top-right overflow-hidden rounded-2xl bg-white/95 p-1.5 shadow-[0_20px_48px_-10px_rgba(0,0,0,0.22),0_0_0_0.5px_rgba(0,0,0,0.08)] backdrop-blur-2xl"
+                className="liquid-glass-light-popover w-60 origin-top-right overflow-hidden rounded-2xl p-1.5"
               >
                 <button
                   type="button"

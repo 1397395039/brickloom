@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Puck } from '@puckeditor/core';
 import { ReactFlowProvider } from '@xyflow/react';
+import { MotionConfig } from 'motion/react';
 import { buildPuckConfig, StudioApiBridgeContext } from '@brick/bricks';
 import {
   createDefaultPageApiConfig,
@@ -67,6 +68,7 @@ import { ShortcutsDialog } from '../features/studio-shell/ShortcutsDialog.js';
 import { StudioDrawerItem } from '../features/studio-shell/StudioDrawerItem.js';
 import { StudioHeader } from '../features/studio-shell/StudioHeader.js';
 import { StudioInspector } from '../features/studio-shell/StudioInspector.js';
+import { StudioSnackbar } from '../features/studio-shell/StudioSnackbar.js';
 import { STUDIO_DICTIONARY } from '../features/studio-shell/studioDictionary.js';
 
 interface StudioPageProps {
@@ -166,6 +168,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   }, [projects]);
 
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const persistMaxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingDocToPersistRef = useRef<{ doc: PageDocument; site: SiteDocument } | null>(null);
   const layoutPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingLayoutToPersistRef = useRef<{
@@ -195,10 +198,16 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     }
   }, []);
 
-  const flushPersistNow = useCallback((doc: PageDocument, overrideSite?: SiteDocument) => {
+  const retrySaveRef = useRef<(() => void) | null>(null);
+
+  const flushPersistNow = useCallback((doc: PageDocument, overrideSite?: SiteDocument): boolean => {
     if (persistTimerRef.current) {
       clearTimeout(persistTimerRef.current);
       persistTimerRef.current = null;
+    }
+    if (persistMaxTimerRef.current) {
+      clearTimeout(persistMaxTimerRef.current);
+      persistMaxTimerRef.current = null;
     }
     pendingDocToPersistRef.current = null;
     const nextSite = overrideSite ?? siteRef.current;
@@ -214,22 +223,50 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     projectsRef.current = updatedProjects;
     setProjects(updatedProjects);
     const projRes = persistProjectsToStorage(updatedProjects, activeProjectIdRef.current);
-    if (!res.ok) {
-      setSaveError(res.message);
-    } else if (!siteRes.ok) {
-      setSaveError(siteRes.message);
-    } else if (!projRes.ok && projRes.message) {
-      setSaveError(projRes.message);
-    } else {
-      setSaveError(null);
-      setLastSavedAt(Date.now());
+    const errMsg = !res.ok
+      ? res.message
+      : !siteRes.ok
+        ? siteRes.message
+        : !projRes.ok && projRes.message
+          ? projRes.message
+          : null;
+    if (errMsg) {
+      setSaveError(errMsg);
+      useCanvasStore.getState().showCanvasToast(errMsg, {
+        tone: 'warning',
+        durationMs: 6500,
+        action: {
+          label: '重试保存',
+          onAction: () => {
+            retrySaveRef.current?.();
+          },
+        },
+      });
+      return false;
     }
+    setSaveError(null);
+    setLastSavedAt(Date.now());
+    return true;
   }, []);
+
+  const handleRetrySave = useCallback(() => {
+    const ok = flushPersistNow(currentDocRef.current, siteRef.current);
+    if (ok) {
+      useCanvasStore.getState().showCanvasToast('本地草稿已重新保存', { tone: 'success' });
+    }
+  }, [flushPersistNow]);
+
+  useEffect(() => {
+    retrySaveRef.current = handleRetrySave;
+  }, [handleRetrySave]);
 
   const persistDoc = useCallback(
     (doc: PageDocument, overrideSite?: SiteDocument) => {
       const targetSite = overrideSite ?? siteRef.current;
       pendingDocToPersistRef.current = { doc, site: targetSite };
+      const totalBlocks = targetSite.pages.reduce((sum, p) => sum + p.document.blocks.length, 0);
+      const debounceMs = targetSite.pages.length > 2 || totalBlocks > 16 ? 600 : 280;
+
       if (persistTimerRef.current) {
         clearTimeout(persistTimerRef.current);
       }
@@ -239,7 +276,18 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
           const { doc: d, site: s } = pendingDocToPersistRef.current;
           flushPersistNow(d, s);
         }
-      }, 260);
+      }, debounceMs);
+
+      // Guarantee bounded save latency (maxWait: 1800ms) during continuous editing on large sites
+      if (!persistMaxTimerRef.current) {
+        persistMaxTimerRef.current = setTimeout(() => {
+          persistMaxTimerRef.current = null;
+          if (pendingDocToPersistRef.current) {
+            const { doc: d, site: s } = pendingDocToPersistRef.current;
+            flushPersistNow(d, s);
+          }
+        }, 1800);
+      }
     },
     [flushPersistNow],
   );
@@ -442,6 +490,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       }
       const presetW = VIEWPORT_PRESET_WIDTH[useCanvasStore.getState().viewportPreset];
       const newPage = createSitePageFromPreset(siteRef.current, preset, presetW);
+      useCanvasStore.getState().markPageRecentlyCreated(newPage.id);
       const nextSite: SiteDocument = {
         ...siteRef.current,
         pages: [...siteRef.current.pages, newPage],
@@ -570,6 +619,13 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     (pageId: string) => {
       const prevSite = siteRef.current;
       if (prevSite.pages.length <= 1) return;
+      const deletedIdx = prevSite.pages.findIndex((p) => p.id === pageId);
+      const deletedPage = deletedIdx >= 0 ? prevSite.pages[deletedIdx]! : null;
+      if (!deletedPage) return;
+      const wasHome = prevSite.homePageId === pageId || deletedPage.isHome;
+      const wasActive = activePageIdRef.current === pageId;
+      const deletedSnapshot = structuredClone(deletedPage);
+
       const remaining = prevSite.pages.filter((p) => p.id !== pageId);
       const nextHomeId =
         prevSite.homePageId === pageId ? remaining[0]!.id : prevSite.homePageId;
@@ -584,7 +640,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       siteRef.current = nextSite;
       setSite(nextSite);
 
-      if (activePageIdRef.current === pageId) {
+      if (wasActive) {
         const fallbackPage = nextPages.find((p) => p.id === nextHomeId) ?? nextPages[0]!;
         activePageIdRef.current = fallbackPage.id;
         setActivePageId(fallbackPage.id);
@@ -594,8 +650,87 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       } else {
         flushPersistNow(currentDocRef.current, nextSite);
       }
+
+      useCanvasStore.getState().showCanvasToast(`已删除页面「${deletedSnapshot.title}」`, {
+        tone: 'info',
+        durationMs: 6000,
+        action: {
+          label: '撤销删除',
+          onAction: () => {
+            const currSite = siteRef.current;
+            if (currSite.pages.some((p) => p.id === deletedSnapshot.id)) return;
+            const otherSlugs = currSite.pages.map((p) => p.slug);
+            const restoredSlug = wasHome
+              ? '/'
+              : ensureUniquePageSlug(deletedSnapshot.slug, otherSlugs, false);
+            const restoredPage: SitePage = {
+              ...deletedSnapshot,
+              slug: restoredSlug,
+              isHome: wasHome,
+            };
+            const basePages = wasHome
+              ? currSite.pages.map((p) => ({
+                  ...p,
+                  isHome: false,
+                  slug: p.slug === '/' ? ensureUniquePageSlug('/page', [restoredSlug, ...otherSlugs], false) : p.slug,
+                }))
+              : currSite.pages;
+            const insertAt = Math.min(deletedIdx, basePages.length);
+            const restoredPages = [...basePages];
+            restoredPages.splice(insertAt, 0, restoredPage);
+            const restoredSite: SiteDocument = {
+              ...currSite,
+              homePageId: wasHome ? restoredPage.id : currSite.homePageId,
+              pages: restoredPages,
+            };
+            useCanvasStore.getState().markPageRecentlyCreated(restoredPage.id);
+            siteRef.current = restoredSite;
+            setSite(restoredSite);
+            if (wasActive) {
+              activePageIdRef.current = restoredPage.id;
+              setActivePageId(restoredPage.id);
+              loadDocumentIntoStudio(restoredPage.document, { remountCanvas: true });
+              flushPersistNow(restoredPage.document, restoredSite);
+            } else {
+              flushPersistNow(currentDocRef.current, restoredSite);
+            }
+            useCanvasStore
+              .getState()
+              .showCanvasToast(`已恢复页面「${restoredPage.title}」`, { tone: 'success' });
+          },
+        },
+      });
     },
     [flushPersistNow, loadDocumentIntoStudio],
+  );
+
+  const handleSelectBlockById = useCallback(
+    (targetPageId: string, blockId: string) => {
+      const targetPage = siteRef.current.pages.find((p) => p.id === targetPageId);
+      if (!targetPage) return;
+      const idx = targetPage.document.blocks.findIndex((b) => b.id === blockId);
+      const needsSwitch = targetPageId !== activePageIdRef.current;
+      if (needsSwitch) {
+        handleSelectPage(targetPageId);
+      }
+      window.setTimeout(
+        () => {
+          if (idx >= 0 && puckDispatchRef.current) {
+            puckDispatchRef.current({
+              type: 'setUi',
+              ui: { itemSelector: { index: idx, zone: 'root:default-zone' } },
+              recordHistory: false,
+            });
+          }
+          useCanvasStore.getState().requestFocusPage(targetPageId);
+          if (idx >= 0) {
+            window.setTimeout(() => useCanvasStore.getState().requestFocusBlock(blockId), 80);
+          }
+        },
+        needsSwitch ? 90 : 16,
+      );
+    },
+    [handleSelectPage],
   );
 
   const handleUpdatePagePositions = useCallback(
@@ -901,13 +1036,22 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   }, [flushPersistNow]);
 
   const handleExportHtml = useCallback(() => {
-    void downloadStandaloneHtml(site, customBricks);
+    void downloadStandaloneHtml(site, customBricks)
+      .then(() => {
+        useCanvasStore.getState().showCanvasToast('已导出单文件 HTML', { tone: 'success' });
+      })
+      .catch(() => {
+        useCanvasStore.getState().showCanvasToast('导出 HTML 失败，请重试', { tone: 'error' });
+      });
   }, [site, customBricks]);
 
   const handleExportZip = useCallback(async () => {
     setExportingZip(true);
     try {
       await downloadViteProjectZip(site, customBricks);
+      useCanvasStore.getState().showCanvasToast('已导出 React + Vite 源码包', { tone: 'success' });
+    } catch {
+      useCanvasStore.getState().showCanvasToast('导出源码包失败，请重试', { tone: 'error' });
     } finally {
       setExportingZip(false);
     }
@@ -924,11 +1068,13 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
           remountCanvas: true,
           persist: true,
         });
+        useCanvasStore.getState().showCanvasToast('已恢复历史发布版本到画布', { tone: 'success' });
         return;
       }
       const nextSite = patchActivePageInSite((p) => ({ ...p, document: doc }));
       loadDocumentIntoStudio(doc, { remountCanvas: false });
       persistDoc(doc, nextSite);
+      useCanvasStore.getState().showCanvasToast('已恢复历史发布版本到画布', { tone: 'success' });
     },
     [handleReplaceSite, loadDocumentIntoStudio, patchActivePageInSite, persistDoc],
   );
@@ -1175,6 +1321,8 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       exportingZip,
       lastSavedAt,
       saveError,
+      onRetrySave: handleRetrySave,
+      onSelectBlockById: handleSelectBlockById,
       projectCount: projects.length,
       canvasPreviewMode,
       onCanvasPreviewModeChange: setCanvasPreviewMode,
@@ -1224,6 +1372,8 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       exportingZip,
       lastSavedAt,
       saveError,
+      handleRetrySave,
+      handleSelectBlockById,
       projects.length,
       canvasPreviewMode,
       registerPuckDispatch,
@@ -1284,31 +1434,33 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   );
 
   return (
-    <StudioContext.Provider value={studioCtx}>
-      <StudioApiBridgeContext.Provider value={apiBridgeValue}>
-        <div className="h-screen w-screen overflow-hidden bg-[#e9eaef]">
-          <Puck
-            key={puckVersionKey}
-            config={puckConfig as any}
-            data={puckDataForMount as any}
-            height="100vh"
-            onChange={handlePuckChange}
-            dictionary={STUDIO_DICTIONARY}
-            overrides={puckOverrides}
-          >
-            <ReactFlowProvider>
-              <div className="relative h-screen w-screen overflow-hidden bg-[#e9eaef]">
-                <StudioHeader />
-                <InfiniteCanvasWorkspace />
-                <CanvasToolRail />
-                <FloatingInspector />
-                <BottomAiDock />
-                <CommandPalette />
-              </div>
-            </ReactFlowProvider>
-          </Puck>
-        </div>
-      </StudioApiBridgeContext.Provider>
+    <MotionConfig reducedMotion="user">
+      <StudioContext.Provider value={studioCtx}>
+        <StudioApiBridgeContext.Provider value={apiBridgeValue}>
+          <div className="brick-studio-chrome h-screen w-screen overflow-hidden bg-[#e9eaef]">
+            <Puck
+              key={puckVersionKey}
+              config={puckConfig as any}
+              data={puckDataForMount as any}
+              height="100vh"
+              onChange={handlePuckChange}
+              dictionary={STUDIO_DICTIONARY}
+              overrides={puckOverrides}
+            >
+              <ReactFlowProvider>
+                <div className="relative h-screen w-screen overflow-hidden bg-[#e9eaef]">
+                  <StudioHeader />
+                  <InfiniteCanvasWorkspace />
+                  <CanvasToolRail />
+                  <FloatingInspector />
+                  <BottomAiDock />
+                  <CommandPalette />
+                  <StudioSnackbar />
+                </div>
+              </ReactFlowProvider>
+            </Puck>
+          </div>
+        </StudioApiBridgeContext.Provider>
 
       <CustomBrickWorkbench
         key={workbenchSessionKey}
@@ -1364,6 +1516,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         onImportDocument={handleImportProjectDocument}
         onResetCurrentCanvas={handleResetCurrentCanvas}
       />
-    </StudioContext.Provider>
+      </StudioContext.Provider>
+    </MotionConfig>
   );
 };

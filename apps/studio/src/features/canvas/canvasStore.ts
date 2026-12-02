@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { BrickNode } from '@brick/spec';
+import type { AgentGenerationScope, BrickNode } from '@brick/spec';
 import type {
   ProjectArtboardPositions,
   ProjectCanvasLayout,
@@ -15,6 +15,27 @@ export type CanvasRailPanel = 'pages' | 'blocks' | 'outline' | 'theme' | 'assets
 export type CanvasViewportPreset = ProjectViewportPreset;
 export type CanvasToolMode = 'select' | 'hand';
 export type AiDockExpandedView = 'none' | 'history' | 'workflow' | 'templates';
+export type CanvasToastTone = 'info' | 'success' | 'warning' | 'error';
+
+export interface CanvasToastAction {
+  label: string;
+  onAction: () => void;
+}
+
+export interface CanvasToastState {
+  id: number;
+  message: string;
+  tone?: CanvasToastTone;
+  action?: CanvasToastAction;
+  durationMs?: number;
+}
+
+export interface LiveCameraState {
+  projectId: string;
+  x: number;
+  y: number;
+  zoom: number;
+}
 
 export { VIEWPORT_PRESET_WIDTH };
 
@@ -26,6 +47,8 @@ interface StudioCanvasState {
   dualArtboard: boolean;
   artboardPositions: ProjectArtboardPositions;
   layoutHydrationSeq: number;
+  appliedHydrationSeq: number;
+  liveCamera: LiveCameraState | null;
   canvasTool: CanvasToolMode;
   isSpacePressed: boolean;
   isCanvasPanning: boolean;
@@ -37,6 +60,12 @@ interface StudioCanvasState {
   commandPaletteOpen: boolean;
   aiDockView: AiDockExpandedView;
   aiFocusSeq: number;
+  aiRunRequest: {
+    seq: number;
+    prompt: string;
+    generationScope?: AgentGenerationScope;
+    mode?: 'auto' | 'build' | 'patch';
+  } | null;
   primaryArtboardHeight: number;
   fitViewSeq: number;
   resetLayoutSeq: number;
@@ -49,9 +78,12 @@ interface StudioCanvasState {
   copiedBlock: BrickNode | null;
   selectedPageIds: string[];
   lockedPageIds: Record<string, boolean>;
-  canvasToast: { id: number; message: string } | null;
+  recentlyCreatedPageIds: Record<string, number>;
+  canvasToast: CanvasToastState | null;
 
   hydrateProjectCanvasState: (projectId: string, layout?: ProjectCanvasLayout) => void;
+  markHydrationApplied: (seq: number) => void;
+  setLiveCamera: (camera: LiveCameraState | null) => void;
   setArtboardPositions: (positions: ProjectArtboardPositions) => void;
   setViewportPreset: (preset: CanvasViewportPreset) => void;
   setDualArtboard: (enabled: boolean) => void;
@@ -72,6 +104,11 @@ interface StudioCanvasState {
   setAiDockView: (view: AiDockExpandedView) => void;
   toggleAiDockView: (view: Exclude<AiDockExpandedView, 'none'>) => void;
   requestAiFocus: () => void;
+  requestAiRun: (payload: {
+    prompt: string;
+    generationScope?: AgentGenerationScope;
+    mode?: 'auto' | 'build' | 'patch';
+  }) => void;
   setPrimaryArtboardHeight: (height: number) => void;
   requestFitView: () => void;
   requestResetLayout: () => void;
@@ -85,7 +122,16 @@ interface StudioCanvasState {
   setSelectedPageIds: (ids: string[]) => void;
   toggleSelectedPageId: (pageId: string) => void;
   togglePageLock: (pageId: string) => void;
-  showCanvasToast: (message: string) => void;
+  markPageRecentlyCreated: (pageId: string) => void;
+  clearRecentlyCreatedPage: (pageId: string) => void;
+  showCanvasToast: (
+    message: string,
+    options?: {
+      tone?: CanvasToastTone;
+      action?: CanvasToastAction;
+      durationMs?: number;
+    },
+  ) => void;
   clearCanvasToast: () => void;
   closeTransientOverlays: () => void;
 }
@@ -96,6 +142,8 @@ export const useCanvasStore = create<StudioCanvasState>((set) => ({
   dualArtboard: false,
   artboardPositions: { primary: { x: 0, y: 0 }, companion: null },
   layoutHydrationSeq: 0,
+  appliedHydrationSeq: 0,
+  liveCamera: null,
   canvasTool: 'select',
   isSpacePressed: false,
   isCanvasPanning: false,
@@ -107,6 +155,7 @@ export const useCanvasStore = create<StudioCanvasState>((set) => ({
   commandPaletteOpen: false,
   aiDockView: 'none',
   aiFocusSeq: 0,
+  aiRunRequest: null,
   primaryArtboardHeight: 880,
   fitViewSeq: 0,
   resetLayoutSeq: 0,
@@ -119,6 +168,7 @@ export const useCanvasStore = create<StudioCanvasState>((set) => ({
   copiedBlock: null,
   selectedPageIds: [],
   lockedPageIds: {},
+  recentlyCreatedPageIds: {},
   canvasToast: null,
 
   hydrateProjectCanvasState: (projectId, layout) =>
@@ -133,8 +183,11 @@ export const useCanvasStore = create<StudioCanvasState>((set) => ({
           }
         : { primary: { x: 0, y: 0 }, companion: null },
       primaryArtboardHeight: s.activeProjectId === projectId ? s.primaryArtboardHeight : 880,
+      liveCamera: s.activeProjectId === projectId ? s.liveCamera : null,
       layoutHydrationSeq: s.layoutHydrationSeq + 1,
     })),
+  markHydrationApplied: (appliedHydrationSeq) => set({ appliedHydrationSeq }),
+  setLiveCamera: (liveCamera) => set({ liveCamera }),
   setArtboardPositions: (artboardPositions) => set({ artboardPositions }),
   setViewportPreset: (viewportPreset) => set({ viewportPreset }),
   setDualArtboard: (dualArtboard) => set({ dualArtboard }),
@@ -177,6 +230,16 @@ export const useCanvasStore = create<StudioCanvasState>((set) => ({
     set((s) => ({
       aiFocusSeq: s.aiFocusSeq + 1,
       aiDockView: s.aiDockView === 'workflow' ? 'none' : s.aiDockView,
+    })),
+  requestAiRun: (payload) =>
+    set((s) => ({
+      aiRunRequest: {
+        seq: (s.aiRunRequest?.seq ?? 0) + 1,
+        prompt: payload.prompt,
+        generationScope: payload.generationScope,
+        mode: payload.mode,
+      },
+      aiDockView: 'none',
     })),
   setPrimaryArtboardHeight: (primaryArtboardHeight) =>
     set((s) =>
@@ -222,7 +285,29 @@ export const useCanvasStore = create<StudioCanvasState>((set) => ({
         [pageId]: !s.lockedPageIds[pageId],
       },
     })),
-  showCanvasToast: (message) => set({ canvasToast: { id: Date.now(), message } }),
+  markPageRecentlyCreated: (pageId) =>
+    set((s) => ({
+      recentlyCreatedPageIds: {
+        ...s.recentlyCreatedPageIds,
+        [pageId]: Date.now(),
+      },
+    })),
+  clearRecentlyCreatedPage: (pageId) =>
+    set((s) => {
+      if (!(pageId in s.recentlyCreatedPageIds)) return s;
+      const { [pageId]: _drop, ...rest } = s.recentlyCreatedPageIds;
+      return { recentlyCreatedPageIds: rest };
+    }),
+  showCanvasToast: (message, options) =>
+    set({
+      canvasToast: {
+        id: Date.now() + Math.floor(Math.random() * 100),
+        message,
+        tone: options?.tone ?? 'info',
+        action: options?.action,
+        durationMs: options?.durationMs,
+      },
+    }),
   clearCanvasToast: () => set({ canvasToast: null }),
   closeTransientOverlays: () =>
     set({ activeRailPanel: null, aiDockView: 'none', commandPaletteOpen: false }),

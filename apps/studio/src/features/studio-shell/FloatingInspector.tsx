@@ -109,11 +109,10 @@ export const FloatingInspector: React.FC = () => {
           exit={{ opacity: 0, x: 20, scale: 0.985 }}
           transition={{ duration: 0.2, ease: INSPECTOR_EASE }}
           aria-label="区块详细参数配置"
-          className="brick-floating-inspector fixed top-[60px] right-3 bottom-4 z-30 flex w-[332px] flex-col overflow-hidden rounded-2xl bg-[#f5f5f7]/95 shadow-[0_24px_60px_-14px_rgba(15,23,42,0.22),0_0_0_0.5px_rgba(0,0,0,0.09)] backdrop-blur-2xl"
-          style={{ WebkitBackdropFilter: 'saturate(180%) blur(24px)' }}
+          className="brick-floating-inspector liquid-glass-panel fixed top-[58px] right-3 bottom-4 z-30 flex w-[312px] xl:w-[332px] flex-col overflow-hidden rounded-[20px]"
         >
           {/* Floating Card Title Header */}
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.07] bg-white/85 px-3.5 py-2.5">
+          <div className="relative z-10 flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white/55 px-3.5 py-2.5">
             <div className="flex min-w-0 items-center gap-2">
               <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#0071e3]/10 text-[#0071e3]">
                 <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -132,6 +131,7 @@ export const FloatingInspector: React.FC = () => {
               <button
                 type="button"
                 onClick={toggleInspectorPinned}
+                aria-label={inspectorPinned ? '取消固定参数面板' : '固定参数面板'}
                 title={inspectorPinned ? '取消固定（点画布空白时自动收起）' : '固定参数面板'}
                 aria-pressed={inspectorPinned}
                 className={`inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition ${
@@ -145,6 +145,7 @@ export const FloatingInspector: React.FC = () => {
               <button
                 type="button"
                 onClick={handleClose}
+                aria-label="关闭参数面板并取消选中"
                 title="关闭并取消选中 (Esc)"
                 className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[#86868b] transition hover:bg-black/[0.06] hover:text-[#1d1d1f]"
               >
@@ -154,7 +155,7 @@ export const FloatingInspector: React.FC = () => {
           </div>
 
           {/* Scrollable Puck Fields Body (renders StudioInspector via overrides.fields) */}
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="relative z-10 min-h-0 flex-1 overflow-y-auto">
             <Puck.Fields />
           </div>
         </motion.aside>

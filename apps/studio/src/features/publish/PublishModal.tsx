@@ -85,18 +85,28 @@ export const PublishModal: React.FC<PublishModalProps> = ({
     async (providerId: DeployProviderId) => {
       setAuditing(true);
       setErrorMsg('');
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 15_000);
       try {
         const res = await fetch('/api/deploy/preflight', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({ document: pageDoc, ...(siteDoc ? { site: siteDoc } : {}), provider: providerId }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data?.error || '体检执行失败');
         setPreflight(data.report as PreflightReport);
       } catch (err: any) {
-        setErrorMsg(err?.message || '上线前体检请求失败');
+        const msg =
+          err?.name === 'AbortError'
+            ? '体检请求超时，请检查后端服务是否正常运行后重试'
+            : typeof navigator !== 'undefined' && !navigator.onLine
+              ? '当前网络连接已断开，请恢复网络后点击「重新体检」'
+              : err?.message || '上线前体检请求失败，请确认 agent-server (:8787) 已启动';
+        setErrorMsg(msg);
       } finally {
+        window.clearTimeout(timer);
         setAuditing(false);
       }
     },
@@ -302,19 +312,20 @@ export const PublishModal: React.FC<PublishModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/30 p-3 backdrop-blur-md"
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/24 p-3 backdrop-blur-md"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
+      aria-label="一键发布上线"
     >
       <div
-        className="flex h-[90vh] w-full max-w-[1160px] flex-col overflow-hidden rounded-2xl bg-white shadow-[0_28px_72px_-16px_rgba(0,0,0,0.28),0_0_0_0.5px_rgba(0,0,0,0.08)]"
+        className="liquid-glass-modal relative flex h-[90vh] w-full max-w-[1160px] flex-col overflow-hidden rounded-[22px]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.08] bg-[#f5f5f7]/70 px-5 py-3.5 backdrop-blur-md">
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] bg-white/55 px-5 py-3.5">
           <div className="flex items-center gap-3">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#0071e3] text-white shadow-[0_2px_6px_rgba(0,113,227,0.3)]">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#0071e3] text-white shadow-[0_2px_8px_rgba(0,113,227,0.3)]">
               <Rocket className="h-4 w-4" />
             </span>
             <div>
@@ -322,7 +333,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                 一键发布上线（上线前体检与独立托管）
               </h2>
               <p className="text-[11px] text-[#6e6e73]">
-                自动体检 Schema、素材外链、动态 API 协议与 H5/WCAG 对比度，秒级生成独立站点、短链与扫码二维码
+                自动体检 Schema、多页路由、素材外链、动态 API 与 H5/WCAG 对比度，秒级生成独立站点、短链与扫码二维码
               </p>
             </div>
           </div>
@@ -344,7 +355,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('history')}
-                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[7px] px-3 py-1 transition ${
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[7px] px-3 py-1 tabular-nums transition ${
                   activeTab === 'history'
                     ? 'bg-white font-semibold text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
                     : 'font-medium text-[#6e6e73] hover:text-[#1d1d1f]'
@@ -358,6 +369,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             <button
               type="button"
               onClick={onClose}
+              aria-label="关闭发布弹窗"
               className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/[0.055] text-[#6e6e73] transition hover:bg-black/[0.1] hover:text-[#1d1d1f]"
               title="关闭发布弹窗 (Esc)"
             >
@@ -367,42 +379,52 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         </div>
 
         {errorMsg && (
-          <div className="border-b border-[#fecaca] bg-[#fef2f2] px-5 py-2 text-xs font-medium text-[#b91c1c]">
-            {errorMsg}
+          <div className="relative z-10 flex items-center justify-between gap-3 border-b border-red-200/80 bg-red-50/90 px-5 py-2 text-xs font-medium text-[#d70015]">
+            <span>{errorMsg}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMsg('');
+                void runAudit(selectedProvider);
+              }}
+              className="shrink-0 cursor-pointer rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-[#d70015] ring-1 ring-red-200 hover:bg-red-50"
+            >
+              重新体检
+            </button>
           </div>
         )}
 
         {activeTab === 'publish' ? (
-          <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_350px]">
+          <div className="relative z-10 grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_350px]">
             {/* Left: Pre-flight Dashboard + Deploy Provider Config */}
-            <div className="flex min-h-0 flex-col overflow-y-auto border-r border-[#e5e7eb] p-5">
+            <div className="flex min-h-0 flex-col overflow-y-auto border-r border-black/[0.06] p-5">
               {/* Pre-flight Score Header */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e5e7eb] bg-[#fafbfc] p-4">
+              <div className="liquid-glass-card flex flex-wrap items-center justify-between gap-3 rounded-xl p-4">
                 <div className="flex items-center gap-3">
                   <div
-                    className={`flex h-12 w-12 items-center justify-center rounded-xl font-mono text-base font-extrabold ${
+                    className={`flex h-12 w-12 items-center justify-center rounded-xl font-mono text-base font-extrabold tabular-nums ${
                       auditing
-                        ? 'bg-[#edf3ff] text-[#0052ff]'
+                        ? 'bg-[#0071e3]/10 text-[#0071e3]'
                         : preflight?.canPublish
                           ? preflight.warningCount === 0
-                            ? 'bg-[#dcfce7] text-[#15803d]'
-                            : 'bg-[#fef3c7] text-[#b45309]'
-                          : 'bg-[#fee2e2] text-[#dc2626]'
+                            ? 'bg-[#34c759]/15 text-[#1b7f3a]'
+                            : 'bg-amber-100 text-amber-700'
+                          : 'bg-red-100 text-[#d70015]'
                     }`}
                   >
                     {auditing ? <Loader2 className="h-5 w-5 animate-spin" /> : preflight?.score ?? '--'}
                   </div>
                   <div>
-                    <div className="text-sm font-bold text-[#0f1419]">
+                    <div className="text-sm font-bold text-[#1d1d1f]">
                       {auditing
-                        ? '正在执行上线前 4 维度自动体检…'
+                        ? '正在执行上线前 5 维度自动体检…'
                         : preflight?.canPublish
                           ? preflight.warningCount === 0
                             ? '上线体检全部通过，可立即发布'
                             : `体检可发布（${preflight.warningCount} 项优化建议）`
                           : `发现 ${preflight?.blockerCount ?? 0} 项阻塞问题，暂不可发布`}
                     </div>
-                    <div className="mt-0.5 text-[11px] text-[#525866]">
+                    <div className="mt-0.5 text-[11px] tabular-nums text-[#6e6e73]">
                       {siteDoc && siteDoc.pages.length > 1
                         ? `当前站点：${siteDoc.name} · 共 ${siteDoc.pages.length} 页 / ${siteDoc.pages.reduce((s, p) => s + p.document.blocks.length, 0)} 个区块`
                         : `当前页面：${pageDoc.title} · 共 ${pageDoc.blocks.length} 个区块`}
@@ -414,7 +436,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                   type="button"
                   disabled={auditing}
                   onClick={() => void runAudit(selectedProvider)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#e5e7eb] bg-white px-3 py-1.5 text-xs font-medium text-[#0f1419] hover:border-[#0f1419] disabled:opacity-50"
+                  className="liquid-glass-chip inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${auditing ? 'animate-spin' : ''}`} />
                   <span>重新体检</span>
@@ -567,7 +589,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             </div>
 
             {/* Right: Publish Trigger & Live Access Card (URL + Short Link + Mobile QR) */}
-            <div className="flex min-h-0 flex-col justify-between bg-[#fafbfc] p-5">
+            <div className="flex min-h-0 flex-col justify-between bg-white/45 p-5">
               <div className="space-y-4 overflow-y-auto">
                 <button
                   type="button"
@@ -682,7 +704,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
           </div>
         ) : (
           /* Tab 2: Deployed Sites & Version Rollback */
-          <div className="min-h-0 flex-1 overflow-y-auto bg-[#fafbfc] p-5">
+          <div className="relative z-10 min-h-0 flex-1 overflow-y-auto bg-white/40 p-5">
             {sites.length === 0 ? (
               <div className="mx-auto mt-16 max-w-md rounded-xl border border-[#e5e7eb] bg-white p-8 text-center text-xs text-[#6b7280]">
                 暂无已发布站点。先切回「上线体检与发布」完成首次一键发布吧！

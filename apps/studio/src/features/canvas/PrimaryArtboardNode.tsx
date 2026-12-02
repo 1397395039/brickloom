@@ -3,10 +3,13 @@ import { createUsePuck, Puck } from '@puckeditor/core';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import {
   ArrowLeft,
+  Building2,
   GripHorizontal,
   Home,
   Lock,
   Monitor,
+  Plus,
+  Rocket,
   Smartphone,
   Sparkles,
   Tablet,
@@ -56,9 +59,17 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
     const requestMiddlePan = useCanvasStore((s) => s.requestMiddlePan);
     const isLocked = useCanvasStore((s) => Boolean(s.lockedPageIds[activePage.id]));
     const isMultiSelected = useCanvasStore((s) => s.selectedPageIds.includes(activePage.id));
+    const isRecentlyCreated = useCanvasStore((s) => Boolean(s.recentlyCreatedPageIds[activePage.id]));
+    const clearRecentlyCreatedPage = useCanvasStore((s) => s.clearRecentlyCreatedPage);
     const togglePageLock = useCanvasStore((s) => s.togglePageLock);
     const toggleSelectedPageId = useCanvasStore((s) => s.toggleSelectedPageId);
     const renamePageRequest = useCanvasStore((s) => s.renamePageRequest);
+
+    useEffect(() => {
+      if (!isRecentlyCreated) return undefined;
+      const t = window.setTimeout(() => clearRecentlyCreatedPage(activePage.id), 650);
+      return () => window.clearTimeout(t);
+    }, [activePage.id, clearRecentlyCreatedPage, isRecentlyCreated]);
 
     const dispatch = usePuckPrimary((s) => s.dispatch);
     const selectedItem = usePuckPrimary((s) => s.selectedItem);
@@ -163,7 +174,10 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
     });
 
     return (
-      <div className="relative flex flex-col" style={{ width }}>
+      <div
+        className={`relative flex flex-col ${isRecentlyCreated ? 'brick-artboard-enter' : ''}`}
+        style={{ width }}
+      >
         {/* Left/Right Route Flow Handles */}
         <Handle
           type="target"
@@ -292,6 +306,7 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
             )}
             <button
               type="button"
+              aria-label={isLocked ? '解锁画板位置' : '锁定画板位置'}
               title={isLocked ? '解锁画板位置' : '锁定画板位置'}
               onClick={(e) => {
                 e.stopPropagation();
@@ -319,6 +334,103 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
           style={{ width, height: primaryArtboardHeight }}
         >
           <Puck.Preview />
+          {blockCount === 0 && canvasPreviewMode === 'edit' && !handActive && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
+              <div className="liquid-glass-light-popover pointer-events-auto w-full max-w-[440px] rounded-[24px] p-5 text-[#1d1d1f]">
+                <div className="relative z-10">
+                  <div className="flex items-center gap-2.5">
+                    <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0071e3]/12 text-[#0071e3]">
+                      <Sparkles className="h-4.5 w-4.5" />
+                    </span>
+                    <div>
+                      <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-[#1d1d1f]">
+                        从空白画板开始搭建
+                      </h3>
+                      <p className="text-[11.5px] text-[#6e6e73]">
+                        {isMultiPage
+                          ? `当前页「${activePage.title}」暂无区块，AI 可一键构建或自由拖入积木`
+                          : '支持 AI 一键生成多页应用与路由，或从左侧积木库拖入首个区块'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 space-y-2">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        useCanvasStore.getState().requestAiRun({
+                          prompt:
+                            '帮我打造一个包含活动主会场、爆款商品详情页与预约领券页的 3 页品牌营销活动站点，自动配齐顶部导航、倒计时、商品矩阵与跨页按钮路由',
+                          generationScope: 'multi-page',
+                          mode: 'build',
+                        });
+                      }}
+                      className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl bg-[#0071e3] px-3.5 py-2.5 text-left text-white shadow-[0_6px_18px_rgba(0,113,227,0.28)] transition hover:bg-[#0077ed] active:scale-[0.985]"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Rocket className="h-4 w-4 shrink-0" />
+                        <span>
+                          <span className="block text-[12.5px] font-semibold">
+                            AI 一键生成 3 页营销活动
+                          </span>
+                          <span className="block text-[10.5px] text-white/80">
+                            主会场 + 商品详情 + 留资领券，含全站路由连线
+                          </span>
+                        </span>
+                      </span>
+                      <span className="shrink-0 rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-semibold">
+                        推荐
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        useCanvasStore.getState().requestAiRun({
+                          prompt:
+                            '帮我搭建一个 4 页品牌官网：首页（品牌主张与核心能力）、产品与方案页、套餐定价页与预约咨询页，自动生成导航栏与跨页按钮路由',
+                          generationScope: 'multi-page',
+                          mode: 'build',
+                        });
+                      }}
+                      className="liquid-glass-chip flex w-full cursor-pointer items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-left active:scale-[0.985]"
+                    >
+                      <Building2 className="h-4 w-4 shrink-0 text-[#5856d6]" />
+                      <span>
+                        <span className="block text-[12.5px] font-semibold text-[#1d1d1f]">
+                          AI 生成 4 页品牌官网
+                        </span>
+                        <span className="block text-[10.5px] text-[#6e6e73]">
+                          首页 + 产品方案 + 定价套餐 + 预约联系
+                        </span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        useCanvasStore.getState().setActiveRailPanel('blocks');
+                      }}
+                      className="liquid-glass-chip flex w-full cursor-pointer items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-left active:scale-[0.985]"
+                    >
+                      <Plus className="h-4 w-4 shrink-0 text-[#0071e3]" />
+                      <span>
+                        <span className="block text-[12.5px] font-semibold text-[#1d1d1f]">
+                          拖入首个积木
+                        </span>
+                        <span className="block text-[10.5px] text-[#6e6e73]">
+                          打开左侧积木库，自由拖拽或点击插入区块
+                        </span>
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
           {handActive && (
             <div
               onMouseDown={(e) => {

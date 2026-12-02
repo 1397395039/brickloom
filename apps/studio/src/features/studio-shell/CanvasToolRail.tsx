@@ -90,6 +90,7 @@ export const CanvasToolRail: React.FC = () => {
     onUpdatePageMeta,
     onSetHomePage,
     onDeletePage,
+    onSelectBlockById,
     brandTheme,
     onBrandThemeChange,
     uploadedAssets,
@@ -127,10 +128,11 @@ export const CanvasToolRail: React.FC = () => {
   const [editingPageSlug, setEditingPageSlug] = useState('');
 
   const routeEdges = useMemo(() => extractSiteRouteEdges(site), [site]);
-  const brokenRouteCount = useMemo(
-    () => routeEdges.filter((e) => e.broken).length,
+  const brokenEdges = useMemo(
+    () => routeEdges.filter((e) => e.broken),
     [routeEdges],
   );
+  const brokenRouteCount = brokenEdges.length;
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const assetInputRef = useRef<HTMLInputElement | null>(null);
@@ -347,11 +349,10 @@ export const CanvasToolRail: React.FC = () => {
 
   return (
     <>
-      {/* Left Floating 48px Minimal Tool Rail */}
+      {/* Left Floating 48px Minimal Tool Rail (White Liquid Glass) */}
       <aside
         aria-label="画布左侧工具栏"
-        className="fixed top-1/2 left-3.5 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-[18px] bg-white/88 p-1.5 shadow-[0_14px_36px_-10px_rgba(15,23,42,0.16),0_0_0_0.5px_rgba(0,0,0,0.09)] backdrop-blur-xl"
-        style={{ WebkitBackdropFilter: 'saturate(180%) blur(20px)' }}
+        className="liquid-glass-rail fixed top-1/2 left-3 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-[18px] p-1.5"
       >
         {railItems.map((item) => {
           const active = activeRailPanel === item.id;
@@ -360,6 +361,7 @@ export const CanvasToolRail: React.FC = () => {
               key={item.id}
               type="button"
               onClick={() => toggleRailPanel(item.id)}
+              aria-label={item.label}
               title={item.label}
               aria-pressed={active}
               className={`relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[12px] transition active:scale-[0.94] ${
@@ -395,6 +397,7 @@ export const CanvasToolRail: React.FC = () => {
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
+          aria-label="全局命令面板与快速搜索"
           title="全局命令面板与快速搜索 (⌘K)"
           className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[12px] text-[#6e6e73] transition hover:bg-black/[0.06] hover:text-[#1d1d1f] active:scale-[0.94]"
         >
@@ -404,6 +407,7 @@ export const CanvasToolRail: React.FC = () => {
         <button
           type="button"
           onClick={onOpenExternalPackages}
+          aria-label="引入第三方 npm React 组件库"
           title="引入第三方 npm React 组件库"
           className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[12px] text-[#0d9488] transition hover:bg-[#0d9488]/10 active:scale-[0.94]"
         >
@@ -413,6 +417,7 @@ export const CanvasToolRail: React.FC = () => {
         <button
           type="button"
           onClick={onOpenBrickWorkbench}
+          aria-label="打开自定义积木工坊"
           title="打开自定义积木工坊"
           className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[12px] text-[#5856d6] transition hover:bg-[#5856d6]/10 active:scale-[0.94]"
         >
@@ -420,20 +425,20 @@ export const CanvasToolRail: React.FC = () => {
         </button>
       </aside>
 
-      {/* Contextual Floating Drawer next to the Left Rail */}
+      {/* Contextual Floating Drawer next to the Left Rail (White Liquid Glass) */}
       <AnimatePresence>
         {activeRailPanel && (
           <motion.section
             key={`rail-drawer-${activeRailPanel}`}
+            aria-label={PANEL_TITLES[activeRailPanel].title}
             initial={{ opacity: 0, x: -12, scale: 0.985 }}
             animate={{ opacity: 1, x: 0, scale: 1 }}
             exit={{ opacity: 0, x: -12, scale: 0.985 }}
             transition={{ duration: 0.18, ease: PANEL_EASE }}
-            className="fixed top-[60px] bottom-[62px] left-[68px] z-30 flex w-[284px] flex-col overflow-hidden rounded-2xl bg-[#f5f5f7]/95 text-[#1d1d1f] shadow-[0_24px_60px_-14px_rgba(15,23,42,0.22),0_0_0_0.5px_rgba(0,0,0,0.09)] backdrop-blur-2xl"
-            style={{ WebkitBackdropFilter: 'saturate(180%) blur(24px)' }}
+            className="liquid-glass-panel fixed top-[58px] bottom-[72px] left-[66px] z-30 flex w-[280px] flex-col overflow-hidden rounded-[20px] text-[#1d1d1f]"
           >
             {/* Drawer Header */}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.07] bg-white/80 px-3.5 py-2.5">
+            <div className="relative z-10 flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white/55 px-3.5 py-2.5">
               <div className="min-w-0">
                 <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-[#1d1d1f]">
                   {PANEL_TITLES[activeRailPanel].title}
@@ -445,6 +450,7 @@ export const CanvasToolRail: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setActiveRailPanel(null)}
+                aria-label="收起面板"
                 title="收起面板 (Esc)"
                 className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#86868b] transition hover:bg-black/[0.06] hover:text-[#1d1d1f]"
               >
@@ -615,6 +621,7 @@ export const CanvasToolRail: React.FC = () => {
                               {site.pages.length > 1 && (
                                 <button
                                   type="button"
+                                  aria-label={`删除页面 ${page.title}`}
                                   title="删除页面"
                                   onClick={() => onDeletePage(page.id)}
                                   className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-[#6e6e73] transition hover:bg-red-50 hover:text-red-600"
@@ -630,12 +637,12 @@ export const CanvasToolRail: React.FC = () => {
                   })}
                 </div>
 
-                <div className="shrink-0 space-y-1.5 border-t border-black/[0.07] bg-white/75 px-3 py-2.5">
+                <div className="relative z-10 shrink-0 space-y-1.5 border-t border-black/[0.06] bg-white/55 px-3 py-2.5">
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
                       onClick={() => useCanvasStore.getState().requestTidyLayout('horizontal')}
-                      className="flex cursor-pointer items-center justify-center gap-1 rounded-xl bg-white px-2 py-1.5 text-[11px] font-semibold text-[#1d1d1f] shadow-xs ring-1 ring-black/[0.07] transition hover:ring-[#0071e3]/35"
+                      className="liquid-glass-chip flex cursor-pointer items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-semibold"
                     >
                       <LayoutList className="h-3 w-3 text-[#6e6e73]" />
                       <span>横向整理</span>
@@ -643,7 +650,7 @@ export const CanvasToolRail: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => useCanvasStore.getState().requestTidyLayout('grid')}
-                      className="flex cursor-pointer items-center justify-center gap-1 rounded-xl bg-white px-2 py-1.5 text-[11px] font-semibold text-[#1d1d1f] shadow-xs ring-1 ring-black/[0.07] transition hover:ring-[#0071e3]/35"
+                      className="liquid-glass-chip flex cursor-pointer items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-semibold"
                     >
                       <LayoutGrid className="h-3 w-3 text-[#6e6e73]" />
                       <span>网格排布</span>
@@ -652,14 +659,14 @@ export const CanvasToolRail: React.FC = () => {
                   <button
                     type="button"
                     onClick={toggleRouteEdges}
-                    className="flex w-full cursor-pointer items-center justify-between rounded-xl bg-white px-2.5 py-2 text-[11.5px] font-semibold text-[#1d1d1f] shadow-xs ring-1 ring-black/[0.07] transition hover:ring-[#0071e3]/35"
+                    className="liquid-glass-chip flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-[11.5px] font-semibold"
                   >
                     <span className="inline-flex items-center gap-1.5">
                       <GitBranch className="h-3.5 w-3.5 text-[#0071e3]" />
                       <span>画布路由连线 ({routeEdges.length})</span>
                     </span>
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
                         showRouteEdges
                           ? 'bg-[#0071e3]/12 text-[#0071e3]'
                           : 'bg-black/[0.05] text-[#86868b]'
@@ -669,8 +676,30 @@ export const CanvasToolRail: React.FC = () => {
                     </span>
                   </button>
                   {brokenRouteCount > 0 && (
-                    <div className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[10.5px] font-medium text-amber-800 ring-1 ring-amber-200">
-                      检测到 {brokenRouteCount} 处按钮指向已删除页面，请在右侧属性栏重新绑定目标页
+                    <div className="space-y-1.5 rounded-xl bg-amber-50/90 px-2.5 py-2 text-[10.5px] font-medium text-amber-900 ring-1 ring-amber-300/70">
+                      <div>检测到 {brokenRouteCount} 处失效路由（目标页面已删除）：</div>
+                      <div className="space-y-1">
+                        {brokenEdges.slice(0, 3).map((edge) => {
+                          const srcPage = site.pages.find((p) => p.id === edge.sourcePageId);
+                          return (
+                            <div
+                              key={edge.id}
+                              className="flex items-center justify-between gap-1.5 rounded-lg bg-white/85 px-2 py-1 text-[10px]"
+                            >
+                              <span className="min-w-0 truncate text-amber-950">
+                                {srcPage?.title || '页面'} · 「{edge.label}」
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => onSelectBlockById(edge.sourcePageId, edge.blockId)}
+                                className="shrink-0 cursor-pointer rounded bg-amber-600 px-1.5 py-0.5 font-semibold text-white hover:bg-amber-700"
+                              >
+                                定位修复
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                 </div>
