@@ -2,15 +2,47 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop, 'release/**', 'hotfix/**']
   pull_request:
-    branches: [main]
+    branches: [main, develop, 'release/**']
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  gitflow-guard:
+    name: Gitflow & Commit Convention Guard
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate Gitflow PR branch flow
+        env:
+          BASE_BRANCH: ${{ github.base_ref }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+        run: node scripts/gitflow/validate.mjs check-pr-flow "$BASE_BRANCH" "$HEAD_BRANCH"
+
+      - name: Validate PR title (Conventional Commits)
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node scripts/gitflow/validate.mjs check-commit-text "$PR_TITLE"
+
+      - name: Validate PR commits (Conventional Commits)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/gitflow/validate.mjs check-commit-range "$BASE_SHA" "$HEAD_SHA"
+
   verify:
     name: Lint, Build, Typecheck & Test
     runs-on: ubuntu-latest

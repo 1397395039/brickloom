@@ -203,15 +203,15 @@ pnpm mcp          # Start the built Brick MCP Server over stdio
 
 ## Contributing
 
-Contributions are welcome! Please feel free to open an issue or submit a pull request.
+Contributions are welcome! This repository follows **strict Gitflow** and **Conventional Commits** enforced by both local `.githooks/` and GitHub Actions CI. See [CONTRIBUTING.md](./CONTRIBUTING.md) for the complete guide.
 
-1. Fork the repository and create your feature branch (`git checkout -b feat/my-feature`)
-2. Make your changes and add tests where appropriate
+1. Sync `develop` and branch from it (`git checkout develop && git checkout -b feature/my-feature` or `bugfix/my-fix`)
+2. Make your changes with Conventional Commits (`feat(studio): ...`, `fix(spec): ...`) and add tests where appropriate
 3. Verify quality gates pass locally:
    ```bash
    pnpm lint && pnpm typecheck && pnpm test
    ```
-4. Open a Pull Request describing the motivation and changes
+4. Open a Pull Request targeting **`develop`** (releases merge via `release/<X.Y.Z>` → `main`, emergency fixes via `hotfix/*` → `main` & `develop`)
 
 ---
 
