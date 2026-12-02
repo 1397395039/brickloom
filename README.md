@@ -8,7 +8,7 @@
 
 <br />
 
-**Schema-First AI & Visual Marketing Page Builder — from prompt to production in minutes.**
+**Schema-First AI & Visual Multi-Page Marketing App Builder — from prompt to production in minutes.**
 
 [![Version](https://img.shields.io/badge/Version-0.0.4-0052FF)](./package.json)
 [![CI](https://github.com/1397395039/brickloom/actions/workflows/ci.yml/badge.svg)](./.github/workflows/ci.yml)
@@ -44,13 +44,14 @@ Raw AI page generators produce fragile, hard-to-maintain JSX that breaks the mom
 
 ## Key Highlights
 
-- **Guided AI Builder & Autonomous Editing** — 3-step campaign wizard + two-stage SSE streaming generation + multi-step tool-calling agent for whole-page edits, recoloring, reordering, custom brick creation, and API binding. Supports **DeepSeek** and any **OpenAI-compatible** gateway.
-- **Schema-First Visual Studio** — Responsive H5 / PC preview, edit vs. interactive play mode, undo/redo history, keyboard shortcuts, and 10+1 curated conversion-focused bricks with anti-hallucination asset guardrails (`art://` & `asset://`).
+- **Infinite Canvas & Multi-Page App Architecture (`SiteDocument v2.0`)** — Powered by `@xyflow/react` infinite canvas with a single focused editable artboard (`PrimaryArtboardNode`) + N lightweight `React.memo` sibling page artboards (`InactivePageArtboardNode`), PC / Tablet / H5 presets, live PC + H5 dual-artboard comparison, and automatic Bézier routing arrows (`RouteFlowEdge`) derived from `<BrickLink>` (`page://<pageId>` / `page://__back__` / `#anchor` / external URLs). Fully backward-compatible with v1 single-page documents.
+- **High-Frequency Canvas Interactions** — White liquid-glass bottom AI dock (`BottomAiDock`), 3-state right-click context menu (canvas / artboard / block), cross-page block clipboard (`⌘C` / `⌘V` / `⌘D`), `Alt + Drag` page cloning, double-click inline rename & artboard position lock, `Shift + Click` / marquee multi-artboard batch drag, 8px magnetic alignment guides, one-click horizontal / grid tidy layout, `↑/↓` & `⌥↑/⌥↓` block navigation/reordering, `⇧1` / `⇧2` camera framing, and `⌘K` spotlight page fly-to.
+- **AI Multi-Page Generation & Cross-Page Orchestration** — Two-stage SSE multi-page planner (`Multi-Page App` mode) that architects 3–4 interconnected pages with shared `BrandThemeTokens`, auto-injected `SiteNavbar`, and `page://<pageId>` CTA routes (plus offline 3-page demo fallback without an API key), alongside a 3-step guided wizard, multi-step tool-calling agent (supporting `add_site_subpage`, `update_site_link_target`, `update_site_theme`, recoloring, reordering, custom brick authoring, and API binding), and 1-click full-site rollback. Supports **DeepSeek** and any **OpenAI-compatible** gateway.
 - **OKLCH Brand Auto-Theming** — Upload a brand logo to extract its seed color and derive a **WCAG AA (≥ 4.5:1)** CSS token palette across 4 commercial presets (`promo-vitality`, `minimal-editorial`, `tech-noir`, `fresh-craft`), plus per-block button and metric color overrides.
 - **Sandboxed Custom React/TSX Bricks** — Multi-stage compiler gate (`@brick/compiler`): TypeScript AST import & security audit → semantic TypeScript check → Oxlint → isolated child-process schema extraction → `esbuild` + Tailwind CSS v4 bundling with SHA-256 integrity hashing, SemVer rollback, and strict CSP iframe execution.
 - **Zero-Preset External React UI Library Extension** — Dynamically install any public or private npm React library (`antd`, `antd-mobile`, `@arco-design/web-react`, `@douyinfe/semi-ui-19`, etc.) at runtime, auto-introspect `.d.ts` props & `<Slot />` dropzones onto the left sidebar, and unlock direct `import` in the Code Workbench.
 - **Multi-Protocol Dynamic API & Rules Engine** — Page-level and per-block API binding with **`auto` detection** across **Enterprise `code/msg/data`**, **Google JSON Style Guide / AIP-193**, **Plain REST / RFC 9457**, **JSend**, **JSON:API**, **GraphQL**, and **Custom Path Adapters**, complete with declarative `onDataLoad` / `onClick` / `onSubmit` rules, CORS proxy, and offline `fallbackResponse` snapshots.
-- **Preflight Audit, Multi-Cloud Deploy & Dual Export** — 4-dimension preflight checks before publishing to **Built-in Local Static Hosting** (instant URL, short link `/s/:code`, LAN QR code, atomic rollback), **Cloudflare Pages**, **Vercel**, **Netlify**, or **OSS/CDN** — or export standalone single-file HTML / React + Vite ZIP.
+- **5-Dimension Preflight Audit, Multi-Cloud Deploy & Multi-Page Export** — Automated preflight checks across **Schema**, **Multi-Page Routing** (dead `page://` links & duplicate slugs as blockers, orphan pages as warnings), **Assets**, **API**, and **H5/WCAG** before publishing to **Built-in Local Static Hosting** (instant URL, short link `/s/:code`, LAN QR code, atomic rollback), **Cloudflare Pages**, **Vercel**, **Netlify**, or **OSS/CDN** — or exporting multi-page standalone single-file HTML / React 19 + Vite ZIP with built-in `#/slug` Hash routing.
 - **Bidirectional MCP Server** — Let Cursor or Claude Code discover bricks, validate pages, scaffold & compile custom components, and hot-publish them into Brick Studio.
 
 ---
@@ -98,10 +99,11 @@ Open `http://localhost:5173` (or `http://localhost:8787`) — Brick Studio, Agen
 
 ---
 
-## Built-in Bricks (10 + 1)
+## Built-in Bricks (11 + 1)
 
 | Brick | Category | Purpose |
 | :--- | :--- | :--- |
+| `SiteNavbar` | `navigation` | Sticky multi-page header with brand logo, inter-page route links (`page://`), primary CTA, and H5 collapsible drawer (max 1/page) |
 | `HeroPromo` | `hero` | Above-the-fold campaign hero with brand logo, dual CTAs, and product visual (max 1/page) |
 | `CountdownBar` | `promotion` | Live ticking countdown banner for flash sales and early-bird deadlines |
 | `CouponStrip` | `promotion` | Interactive voucher cards with one-click claim and code copy |
@@ -150,12 +152,12 @@ See the [Custom Bricks & MCP Guide](./docs/custom-bricks-and-mcp.md) for the ful
 
 | Workspace | Package | Responsibility |
 | :--- | :--- | :--- |
-| `packages/spec` | `@brick/spec` | Core protocol: Brick schemas, OKLCH/WCAG theme engine, Puck adapter, validators, API & deploy specs |
+| `packages/spec` | `@brick/spec` | Core protocol: `SiteDocument v2.0` & `PageDocument` schemas, `<BrickLink>` route parser/extractor, OKLCH/WCAG theme engine, Puck adapter, validators, API & deploy specs |
 | `packages/compiler` | `@brick/compiler` | 4-stage custom brick pipeline: AST audit, Oxlint gate, isolated `vm` schema extraction, `esbuild` + Tailwind v4 |
-| `packages/bricks` | `@brick/bricks` | 10+1 responsive bricks, built-in art visual resolver, declarative & sandboxed iframe renderers, runtime data provider |
+| `packages/bricks` | `@brick/bricks` | 11+1 responsive bricks (incl. `SiteNavbar` & `<BrickLink>` navigation runtime), built-in art visual resolver, smart route picker, declarative & sandboxed iframe renderers, runtime data provider |
 | `packages/mcp-server` | `@brick/mcp-server` | Bidirectional stdio MCP server (`brick-mcp`) for external AI IDEs |
-| `apps/agent-server` | `@brick/agent-server` | Hono + Vercel AI SDK backend: LLM gateway, SSE agent orchestrators, custom brick registry, API proxy, preflight & deploy host |
-| `apps/studio` | `@brick/studio` | Brick Studio editor, AI chat & guided wizard, custom brick workbench, HTML/Vite exporters, and standalone C-end runtime shell |
+| `apps/agent-server` | `@brick/agent-server` | Hono + Vercel AI SDK backend: LLM gateway, single-page & multi-page SSE orchestrators, cross-page patcher, custom brick registry, API proxy, 5-dimension preflight & deploy host |
+| `apps/studio` | `@brick/studio` | Infinite-canvas Brick Studio (`@xyflow/react`), multi-page artboards & route edges, liquid-glass AI dock, custom brick workbench, multi-page HTML/Vite exporters, and standalone Hash-routed C-end runtime shell |
 
 ---
 
@@ -183,12 +185,13 @@ pnpm mcp          # Start the built Brick MCP Server over stdio
 
 ## Roadmap
 
-- [x] Schema-First visual editor (`@brick/spec` + `@puckeditor/core`) & 10+1 responsive bricks
-- [x] Guided 3-step AI builder & full-page autonomous tool-calling agent (DeepSeek / OpenAI-compatible)
+- [x] Schema-First visual editor (`@brick/spec` + `@puckeditor/core`) & 11+1 responsive bricks (`SiteNavbar` + `<BrickLink>`)
+- [x] Infinite canvas workspace (`@xyflow/react`) with multi-page `SiteDocument v2.0`, Bézier route edges, alignment guides, 3-state context menu & cross-page clipboard
+- [x] Guided 3-step AI builder, two-phase AI multi-page site pipeline & cross-page autonomous tool-calling agent (DeepSeek / OpenAI-compatible)
 - [x] OKLCH WCAG-safe logo auto-theming & 4 commercial presets
 - [x] 4-stage custom React/TSX brick compiler, SemVer versioning & CSP iframe sandbox
-- [x] Google JSON Style Guide data binding, interaction rules & CORS proxy
-- [x] 4-dimension preflight audit & 5 deployment providers (Local / Cloudflare Pages / Vercel / Netlify / OSS)
+- [x] Multi-protocol dynamic API data binding (`auto` / Enterprise / Google JSON / REST / JSend / JSON:API / GraphQL / Custom), interaction rules & CORS proxy
+- [x] 5-dimension preflight audit (incl. multi-page routing audit), 5 deployment providers (Local / Cloudflare Pages / Vercel / Netlify / OSS) & multi-page Hash-routed HTML/Vite ZIP export
 - [x] Bidirectional MCP Server for Cursor & Claude Code
 - [x] Dynamic third-party React UI library extension (`npm-pool` + `.d.ts` reflection + Puck `<Slot />` nesting)
 - [x] Docker & `docker-compose` one-command self-hosting setup
@@ -214,7 +217,7 @@ Contributions are welcome! Please feel free to open an issue or submit a pull re
 
 ## Acknowledgements
 
-Brickloom builds upon great open-source projects including [Puck](https://github.com/measuredco/puck), [Vercel AI SDK](https://github.com/vercel/ai), [Hono](https://github.com/honojs/hono), [Base UI](https://base-ui.com/), [shadcn/ui](https://ui.shadcn.com/), [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss), [Motion](https://github.com/motiondivision/motion), [Oxlint](https://github.com/oxc-project/oxc), and the [Model Context Protocol](https://modelcontextprotocol.io/).
+Brickloom builds upon great open-source projects including [Puck](https://github.com/measuredco/puck), [React Flow](https://reactflow.dev/), [Vercel AI SDK](https://github.com/vercel/ai), [Hono](https://github.com/honojs/hono), [Base UI](https://base-ui.com/), [shadcn/ui](https://ui.shadcn.com/), [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss), [Motion](https://github.com/motiondivision/motion), [Oxlint](https://github.com/oxc-project/oxc), and the [Model Context Protocol](https://modelcontextprotocol.io/).
 
 ---
 

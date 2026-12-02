@@ -8,7 +8,7 @@
 
 <br />
 
-**Schema-First AI 可视化营销建站平台 —— 从一句话需求到可上线活动页，分钟级交付。**
+**Schema-First AI 多页面可视化营销应用搭建平台 —— 从一句话需求到可上线多页站点，分钟级交付。**
 
 [![Version](https://img.shields.io/badge/Version-0.0.4-0052FF)](./package.json)
 [![CI](https://github.com/1397395039/brickloom/actions/workflows/ci.yml/badge.svg)](./.github/workflows/ci.yml)
@@ -44,13 +44,14 @@
 
 ## 核心亮点
 
-- **三步引导建站 + 全页自主编排 Agent**：支持「品牌素材 → 活动目标 → AI 推荐/锁定积木」引导搭建、两阶段 SSE 流式生成，以及全页多步 Tool-Calling 精准微调（整页重搭、增删改排、批量按钮/数字换色、即时生成自定义组件与自动绑定 API）。支持 **DeepSeek** 与任意 **OpenAI 兼容网关**。
-- **Schema-First 可视化工作台**：基于 React 19 + Tailwind CSS v4 + Puck，内置 10+1 响应式营销积木，支持 H5 / PC 多端视口切换、画布编辑/互动试玩切换、撤销重做及防幻觉视觉素材机制（`art://` 与 `asset://`）。
+- **无限画布与多页面应用架构（`SiteDocument v2.0`）**：基于 `@xyflow/react` 无限画布打造，采用「单焦点可编辑画板（`PrimaryArtboardNode`）+ N 张 `React.memo` 轻量预览画板（`InactivePageArtboardNode`）」架构，支持 PC / 平板 / H5 预设、PC + H5 实时双画板对照；基于 `<BrickLink>`（`page://<pageId>` / `page://__back__` / `#anchor` / 外链）自动在画布渲染带按钮标签的贝塞尔路由连线（`RouteFlowEdge`），100% 向下兼容旧版单页草稿自动无损迁移。
+- **高频专业画布交互体验**：白色液态玻璃底部 AI 指挥栏（`BottomAiDock`）、三态右键上下文菜单（画布空白处 / 画板标题栏 / 画板内区块）、跨页积木剪贴板（`⌘C` / `⌘V` / `⌘D`）、`⌥ + 拖拽` 标题栏克隆整页、双击标题栏内联重命名与画板位置锁定、`⇧ + 点击/框选` 多画板批量拖动、8px 磁吸蓝色对齐辅助线、一键横向流 / 网格整理画板、`↑/↓` 切换与 `⌥↑/⌥↓` 区块排序、`⇧1` / `⇧2` 视野定位以及 `⌘K` 全局搜页面飞镜跳转。
+- **AI 多页面应用生成与跨页自主编排**：新增「多页应用」两阶段流式生成管线，一键规划 3~4 页互联站点、共享 `BrandThemeTokens`、自动注入 `SiteNavbar` 并绑定 `page://<pageId>` 路由（无 API Key 时自动降级为 3 页可交互演示站点）；同时保留三步引导建站、跨页多步 Tool-Calling 智能体（新增子页 `add_site_subpage`、跨页改按钮跳转 `update_site_link_target`、全站换肤 `update_site_theme`、批量改色、定制组件与 API 绑定）与整轮一键回滚。支持 **DeepSeek** 与任意 **OpenAI 兼容网关**。
 - **OKLCH 品牌安全换肤**：上传品牌 Logo 自动提取主种子色，基于 OKLCH 色彩空间派生满足 **WCAG AA（≥ 4.5:1）** 对比度的全套 `--brick-*` 变量；内置 4 套商业预设风格（旗舰快闪风、高定画廊风、精密黑金风、东方茶室风），支持单块按钮与数字颜色独立覆写。
 - **真实源码自定义积木与安全沙箱**：`@brick/compiler` 提供多阶段自动化编译门禁（TS AST 白名单与零注入审计 → TypeScript 语义检查 → Oxlint 门禁 → 隔离进程 Schema 提取 → `esbuild` + Tailwind v4 增量打包与 SHA-256 校验），支持 SemVer 多版本回滚与独立 iframe 沙箱渲染。
 - **零内置第三方 React 组件库动态扩展**：支持在 Studio 运行期动态安装任意开源或私有 npm 组件库（如 `antd`、`antd-mobile`、`@arco-design/web-react`、`@douyinfe/semi-ui-19` 等），自动反射 `.d.ts` 生成属性面板与 `<Slot />` 嵌套插槽挂载至左侧组件栏，并同步开放源码工坊直接 `import`。
 - **多规范动态 API 数据与规则引擎**：支持页面级与组件级 `apiBinding` 数据绑定，内置 **`auto` 智能自动识别**及 8 种主流协议适配（**企业通用 `code/msg/data`**、**Google JSON Style Guide / AIP-193**、**原生 REST / RFC 9457**、**JSend**、**JSON:API**、**GraphQL** 与**私有异构路径自定义映射**），支持声明式 `onDataLoad` / `onClick` / `onSubmit` 交互规则、CORS 安全代理及断网兜底快照。
-- **上线前体检、多云一键发布与源码导出**：发布前自动执行 4 维度 Preflight 体检，一键发布至**本地静态托管**（秒级生成访问地址、短链 `/s/:code`、局域网手机扫码二维码并支持原子回滚）、**Cloudflare Pages**、**Vercel**、**Netlify** 或 **OSS / CDN**，也支持导出免构建单文件 HTML 或 React + Vite 源码 ZIP。
+- **5 维度上线前体检、多云一键发布与多页导出**：发布前自动执行 **Schema 契约**、**多页路由拓扑**（死链与重复 slug 阻断、无入口孤儿页告警）、**素材外链**、**API 协议**与 **H5/WCAG 对比度** 5 维度 Preflight 体检，一键发布至**本地静态托管**（秒级生成访问地址、短链 `/s/:code`、局域网手机扫码二维码并支持原子回滚）、**Cloudflare Pages**、**Vercel**、**Netlify** 或 **OSS / CDN**，也支持导出内置 `#/slug` Hash 路由的多页免构建单文件 HTML 或 React 19 + Vite 源码 ZIP。
 - **双向 Brick MCP Server**：接入 Cursor / Claude Code 后，既可检索物料、校验页面，也可按规范生成组件脚手架、跑通编译审计并一键热发布至 Brick Studio。
 
 ---
@@ -98,10 +99,11 @@ docker compose up -d --build
 
 ---
 
-## 内置营销积木（10 + 1）
+## 内置营销积木（11 + 1）
 
 | 组件名 | 分类 | 核心用途 |
 | :--- | :--- | :--- |
+| `SiteNavbar` | `navigation` | 多页面应用顶部吸顶导航栏，含品牌 Logo、站内跨页路由链接（`page://`）、主 CTA 与 H5 折叠菜单（每页最多 1 个） |
 | `HeroPromo` | `hero` | 大促主视觉首屏，含品牌 Logo、主副标题、双转化按钮与视觉主图（每页最多 1 个） |
 | `CountdownBar` | `promotion` | 实时跳秒倒计时横幅，营造秒杀与早鸟截止紧迫感 |
 | `CouponStrip` | `promotion` | 票券形态领券栏，支持点击一键领取并复制优惠码 |
@@ -150,12 +152,12 @@ pnpm build
 
 | 目录 | 包名 | 职责说明 |
 | :--- | :--- | :--- |
-| `packages/spec` | `@brick/spec` | 核心协议层：积木 Schema、OKLCH/WCAG 换肤引擎、Puck 适配器、页面校验器、API 与发布协议 |
+| `packages/spec` | `@brick/spec` | 核心协议层：`SiteDocument v2.0` 与 `PageDocument`、`<BrickLink>` 路由解析与边提取、OKLCH/WCAG 换肤引擎、Puck 适配器、校验器、API 与发布协议 |
 | `packages/compiler` | `@brick/compiler` | 自定义源码组件 4 阶段编译与安全门禁：AST 审计、Oxlint、隔离 `vm` 提取、`esbuild` + Tailwind v4 |
-| `packages/bricks` | `@brick/bricks` | 10+1 响应式积木、内置摄影底图映射、声明式与沙箱 iframe 渲染宿主、运行时数据注入 |
+| `packages/bricks` | `@brick/bricks` | 11+1 响应式积木（含 `SiteNavbar` 与 `<BrickLink>` 导航运行时）、内置摄影底图映射、智能路由选择器、声明式与沙箱 iframe 渲染宿主、运行时数据注入 |
 | `packages/mcp-server` | `@brick/mcp-server` | 双向 stdio MCP Server（`brick-mcp`），供外部 AI IDE 接入 |
-| `apps/agent-server` | `@brick/agent-server` | Hono + Vercel AI SDK 服务端：模型网关、SSE 编排器、自定义组件仓库、API 代理、体检与静态托管 |
-| `apps/studio` | `@brick/studio` | Brick Studio 工作台、AI 对话与引导面板、自定义组件工坊、导出器及 C 端独立运行时壳 |
+| `apps/agent-server` | `@brick/agent-server` | Hono + Vercel AI SDK 服务端：模型网关、单页与多页 SSE 编排器、跨页修改 Agent、自定义组件仓库、API 代理、5 维度体检与静态托管 |
+| `apps/studio` | `@brick/studio` | 无限画布 Brick Studio（`@xyflow/react`）、多页画板与路由连线、液态玻璃 AI 指挥栏、组件工坊、多页 HTML/Vite 导出器及 C 端 Hash 路由独立运行时壳 |
 
 ---
 
@@ -183,12 +185,13 @@ pnpm mcp          # 启动构建后的 Brick MCP Server（stdio）
 
 ## 路线图（Roadmap）
 
-- [x] Schema-First 可视化搭建工作台（`@brick/spec` + `@puckeditor/core`）与 10+1 营销积木
-- [x] 三步引导建站 + 全页自主 Tool-Calling Agent（DeepSeek / OpenAI 兼容网关）
+- [x] Schema-First 可视化搭建工作台（`@brick/spec` + `@puckeditor/core`）与 11+1 营销积木（含 `SiteNavbar` 与 `<BrickLink>`）
+- [x] `@xyflow/react` 无限画布与多页面 `SiteDocument v2.0`：路由连线、三态右键菜单、跨页剪贴板、对齐磁吸与一键整理
+- [x] 三步引导建站、两阶段 AI 多页应用生成管线与跨页 Tool-Calling Agent（DeepSeek / OpenAI 兼容网关）
 - [x] Logo 自动取色 OKLCH 安全换肤引擎与 4 套商业预设
 - [x] 自定义 React/TSX 积木 4 阶段编译审计、SemVer 版本回滚与 CSP iframe 沙箱
-- [x] Google JSON Style Guide 动态数据绑定、交互规则引擎与安全代理
-- [x] 4 维度 Preflight 体检与 5 种发布渠道（本地托管 / Cloudflare Pages / Vercel / Netlify / OSS）
+- [x] 多规范动态 API 数据绑定（`auto` / 企业规范 / Google JSON / REST / JSend / JSON:API / GraphQL / 自定义）、交互规则引擎与安全代理
+- [x] 5 维度 Preflight 体检（含多页死链/重复 slug/孤儿页检查）、5 种发布渠道（本地托管 / Cloudflare Pages / Vercel / Netlify / OSS）与多页 Hash 路由 HTML/Vite ZIP 导出
 - [x] 面向 Cursor / Claude Code 的双向 MCP Server
 - [x] 零内置第三方 React 组件库动态接入（隔离 `npm-pool` + `.d.ts` 自动反射 + 插槽嵌套挂载）
 - [x] Docker / `docker-compose` 一键自托管部署方案
@@ -214,7 +217,7 @@ pnpm mcp          # 启动构建后的 Brick MCP Server（stdio）
 
 ## 致谢
 
-本项目得益于以下优秀开源项目的生态支持：[Puck](https://github.com/measuredco/puck)、[Vercel AI SDK](https://github.com/vercel/ai)、[Hono](https://github.com/honojs/hono)、[Base UI](https://base-ui.com/)、[shadcn/ui](https://ui.shadcn.com/)、[Tailwind CSS](https://github.com/tailwindlabs/tailwindcss)、[Motion](https://github.com/motiondivision/motion)、[Oxlint](https://github.com/oxc-project/oxc) 以及 [Model Context Protocol](https://modelcontextprotocol.io/)。
+本项目得益于以下优秀开源项目的生态支持：[Puck](https://github.com/measuredco/puck)、[React Flow](https://reactflow.dev/)、[Vercel AI SDK](https://github.com/vercel/ai)、[Hono](https://github.com/honojs/hono)、[Base UI](https://base-ui.com/)、[shadcn/ui](https://ui.shadcn.com/)、[Tailwind CSS](https://github.com/tailwindlabs/tailwindcss)、[Motion](https://github.com/motiondivision/motion)、[Oxlint](https://github.com/oxc-project/oxc) 以及 [Model Context Protocol](https://modelcontextprotocol.io/)。
 
 ---
 
