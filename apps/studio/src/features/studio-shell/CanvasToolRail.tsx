@@ -11,6 +11,8 @@ import {
   ImagePlus,
   Images,
   Layers,
+  LayoutGrid,
+  LayoutList,
   Link2,
   ListTree,
   PackagePlus,
@@ -629,6 +631,24 @@ export const CanvasToolRail: React.FC = () => {
                 </div>
 
                 <div className="shrink-0 space-y-1.5 border-t border-black/[0.07] bg-white/75 px-3 py-2.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => useCanvasStore.getState().requestTidyLayout('horizontal')}
+                      className="flex cursor-pointer items-center justify-center gap-1 rounded-xl bg-white px-2 py-1.5 text-[11px] font-semibold text-[#1d1d1f] shadow-xs ring-1 ring-black/[0.07] transition hover:ring-[#0071e3]/35"
+                    >
+                      <LayoutList className="h-3 w-3 text-[#6e6e73]" />
+                      <span>横向整理</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => useCanvasStore.getState().requestTidyLayout('grid')}
+                      className="flex cursor-pointer items-center justify-center gap-1 rounded-xl bg-white px-2 py-1.5 text-[11px] font-semibold text-[#1d1d1f] shadow-xs ring-1 ring-black/[0.07] transition hover:ring-[#0071e3]/35"
+                    >
+                      <LayoutGrid className="h-3 w-3 text-[#6e6e73]" />
+                      <span>网格排布</span>
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={toggleRouteEdges}

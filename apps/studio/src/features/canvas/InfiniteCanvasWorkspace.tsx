@@ -6,12 +6,15 @@ import {
   MarkerType,
   MiniMap,
   ReactFlow,
+  SelectionMode,
   useReactFlow,
   type Edge,
   type EdgeTypes,
   type Node,
   type NodeTypes,
+  type OnNodeDrag,
   type OnNodesChange,
+  type OnSelectionChangeFunc,
   type Viewport,
 } from '@xyflow/react';
 import {
@@ -19,6 +22,7 @@ import {
   GitBranch,
   Hand,
   LayoutGrid,
+  LayoutList,
   Map as MapIcon,
   Maximize2,
   Minus,
@@ -26,9 +30,18 @@ import {
   Plus,
 } from 'lucide-react';
 import { extractSiteRouteEdges } from '@brick/spec';
+import {
+  computeArtboardTidyLayout,
+  computeSnapAndAlignmentGuides,
+  type AlignmentGuide,
+  type ArtboardRect,
+} from './artboardLayout.js';
+import { AlignmentGuidesOverlay } from './AlignmentGuidesOverlay.js';
+import { CanvasContextMenu, type ContextMenuState } from './CanvasContextMenu.js';
 import { useCanvasStore, VIEWPORT_PRESET_WIDTH } from './canvasStore.js';
 import type { ProjectArtboardPositions } from '../projects/projectStore.js';
 import { useStudioContext } from './StudioContext.js';
+import { useCanvasBlockShortcuts } from './useCanvasBlockShortcuts.js';
 import {
   CANVAS_MAX_ZOOM,
   CANVAS_MIN_ZOOM,
@@ -82,7 +95,26 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
   const reactFlow = useReactFlow();
   const dispatch = usePuckWorkspace((s) => s.dispatch);
   const selectedItem = usePuckWorkspace((s) => s.selectedItem);
-  const { site, activePageId, onUpdatePagePositions } = useStudioContext();
+  const {
+    site,
+    activePageId,
+    onSelectPage,
+    onCreatePage,
+    onDuplicatePage,
+    onSetHomePage,
+    onDeletePage,
+    onUpdatePagePositions,
+  } = useStudioContext();
+
+  const {
+    copyBlockAtIndex,
+    pasteBlockAt,
+    duplicateBlockAtIndex,
+    moveBlockAtIndex,
+    deleteBlockAtIndex,
+    handleKeyShortcut,
+  } = useCanvasBlockShortcuts();
+  const blockCount = usePuckWorkspace((s) => s.appState.data.content?.length ?? 0);
 
   const activeProjectId = useCanvasStore((s) => s.activeProjectId);
   const viewportPreset = useCanvasStore((s) => s.viewportPreset);
@@ -105,9 +137,19 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
   const activeRailPanel = useCanvasStore((s) => s.activeRailPanel);
   const inspectorPinned = useCanvasStore((s) => s.inspectorPinned);
   const fitViewSeq = useCanvasStore((s) => s.fitViewSeq);
+  const tidyLayoutRequest = useCanvasStore((s) => s.tidyLayoutRequest);
   const zoomCommand = useCanvasStore((s) => s.zoomCommand);
   const focusBlockRequest = useCanvasStore((s) => s.focusBlockRequest);
+  const focusPageRequest = useCanvasStore((s) => s.focusPageRequest);
   const middlePanRequest = useCanvasStore((s) => s.middlePanRequest);
+  const selectedPageIds = useCanvasStore((s) => s.selectedPageIds);
+  const setSelectedPageIds = useCanvasStore((s) => s.setSelectedPageIds);
+  const lockedPageIds = useCanvasStore((s) => s.lockedPageIds);
+  const togglePageLock = useCanvasStore((s) => s.togglePageLock);
+  const copiedBlock = useCanvasStore((s) => s.copiedBlock);
+  const canvasToast = useCanvasStore((s) => s.canvasToast);
+  const clearCanvasToast = useCanvasStore((s) => s.clearCanvasToast);
+  const showCanvasToast = useCanvasStore((s) => s.showCanvasToast);
   const closeTransientOverlays = useCanvasStore((s) => s.closeTransientOverlays);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -122,6 +164,29 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
 
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
   const zoomMenuRef = useRef<HTMLDivElement | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuide[]>([]);
+  const altDragOriginRef = useRef<{
+    sourcePageId: string;
+    originPos: { x: number; y: number };
+    lastPos: { x: number; y: number };
+  } | null>(null);
+  const snapOverridePosRef = useRef<Record<string, { x: number; y: number }>>({});
+
+  useEffect(() => {
+    const onCtx = (e: Event) => {
+      const detail = (e as CustomEvent<ContextMenuState>).detail;
+      if (detail) setContextMenu(detail);
+    };
+    window.addEventListener('brick:canvas-context-menu', onCtx);
+    return () => window.removeEventListener('brick:canvas-context-menu', onCtx);
+  }, []);
+
+  useEffect(() => {
+    if (!canvasToast) return;
+    const t = window.setTimeout(() => clearCanvasToast(), 2400);
+    return () => window.clearTimeout(t);
+  }, [canvasToast, clearCanvasToast]);
 
   const activeProjectIdRef = useRef(activeProjectId);
   const cameraReadyRef = useRef(false);
@@ -283,6 +348,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
         x: idx * (primaryWidth + PAGE_ARTBOARD_GAP),
         y: 0,
       };
+      const isLocked = Boolean(lockedPageIds[page.id]);
       return {
         id: page.id,
         type: isActive ? 'primaryArtboard' : 'inactivePageArtboard',
@@ -291,11 +357,13 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
         initialHeight: isActive ? 916 : 860,
         measured: measuredById[page.id],
         dragHandle: '.brick-artboard-drag-handle',
-        selectable: false,
+        draggable: !isLocked,
+        selectable: true,
+        selected: selectedPageIds.includes(page.id),
         data: isActive ? EMPTY_NODE_DATA : { page },
       };
     });
-  }, [activePageId, measuredById, pageLayoutPositions, primaryWidth, site.pages]);
+  }, [activePageId, lockedPageIds, measuredById, pageLayoutPositions, primaryWidth, selectedPageIds, site.pages]);
 
   const companionNode = useMemo<Node | null>(() => {
     if (!dualArtboard) return null;
@@ -422,9 +490,11 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
           prevNode &&
           (prevNode.position.x !== node.position.x || prevNode.position.y !== node.position.y)
         ) {
+          const snapped = snapOverridePosRef.current[node.id];
+          const finalPos = snapped ?? node.position;
           movedPages[node.id] = {
-            x: Math.round(node.position.x * 100) / 100,
-            y: Math.round(node.position.y * 100) / 100,
+            x: Math.round(finalPos.x * 100) / 100,
+            y: Math.round(finalPos.y * 100) / 100,
           };
           anyPageMoved = true;
         }
@@ -617,10 +687,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
   useEffect(() => {
     if (resetLayoutSeq === 0) return;
     const fresh: ProjectArtboardPositions = { primary: { x: 0, y: 0 }, companion: null };
-    const tidyPages: Record<string, { x: number; y: number }> = {};
-    site.pages.forEach((p, idx) => {
-      tidyPages[p.id] = { x: idx * (primaryWidth + PAGE_ARTBOARD_GAP), y: 0 };
-    });
+    const tidyPages = computeArtboardTidyLayout(site.pages, 'horizontal', primaryWidth);
     const timer = window.setTimeout(() => {
       hasManualCameraRef.current = false;
       setPositions(fresh);
@@ -629,6 +696,41 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
     }, 16);
     return () => window.clearTimeout(timer);
   }, [onUpdatePagePositions, primaryWidth, resetLayoutSeq, setPositions, site.pages]);
+
+  useEffect(() => {
+    if (!tidyLayoutRequest) return;
+    const heightsMap = new Map<string, number>();
+    for (const [id, dims] of Object.entries(measuredById)) {
+      if (typeof dims.height === 'number') heightsMap.set(id, dims.height);
+    }
+    const tidyPages = computeArtboardTidyLayout(
+      site.pages,
+      tidyLayoutRequest.mode,
+      primaryWidth,
+      heightsMap,
+    );
+    const freshPrimary = tidyPages[activePageId] ?? { x: 0, y: 0 };
+    const fresh: ProjectArtboardPositions = { primary: freshPrimary, companion: null };
+    const timer = window.setTimeout(() => {
+      hasManualCameraRef.current = false;
+      setPositions(fresh);
+      onUpdatePagePositions(tidyPages);
+      fitCameraRef.current(true, fresh);
+      showCanvasToast(
+        tidyLayoutRequest.mode === 'grid' ? '已按网格整齐排布画板' : '已按横向流整齐排布画板',
+      );
+    }, 16);
+    return () => window.clearTimeout(timer);
+  }, [
+    activePageId,
+    measuredById,
+    onUpdatePagePositions,
+    primaryWidth,
+    setPositions,
+    showCanvasToast,
+    site.pages,
+    tidyLayoutRequest,
+  ]);
 
   // Refit before manual interaction, or clamp camera bounds on significant viewport resize
   useEffect(() => {
@@ -731,7 +833,31 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
     });
   }, [activePageId, focusBlockRequest, primaryWidth]);
 
-  // Global host window keyboard shortcuts for infinite canvas navigation
+  // Smoothly fly camera to a specific page artboard (Shift+2 or Cmd+K page search)
+  useEffect(() => {
+    if (!focusPageRequest?.pageId) return;
+    const targetNode = rfRef.current.getNode(focusPageRequest.pageId);
+    const pos =
+      targetNode?.position ?? pageLayoutPositions[focusPageRequest.pageId] ?? { x: 0, y: 0 };
+    const stage = containerRef.current;
+    const rect = stage?.getBoundingClientRect();
+    const availW = Math.max(320, (rect?.width ?? 1280) - 168);
+    const nextZoom = clampCanvasZoom(Math.min(0.9, availW / Math.max(320, primaryWidth)));
+    hasManualCameraRef.current = true;
+    const centerY = pos.y + Math.min(440, (rect?.height ?? 860) / (2 * nextZoom));
+    void rfRef.current
+      .setCenter(pos.x + primaryWidth / 2, centerY, {
+        zoom: nextZoom,
+        duration: 280,
+      })
+      .finally(() => {
+        const vp = rfRef.current.getViewport();
+        setZoomPercent(Math.round(vp.zoom * 100));
+        scheduleCameraSave(vp);
+      });
+  }, [focusPageRequest, pageLayoutPositions, primaryWidth, scheduleCameraSave, setZoomPercent]);
+
+  // Global host window keyboard shortcuts for infinite canvas navigation & block actions
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isEditableEventTarget(e.target)) return;
@@ -744,8 +870,14 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
       }
 
       if (e.key === 'Escape') {
+        setContextMenu(null);
+        store.setSelectedPageIds([]);
         store.closeTransientOverlays();
         dispatch({ type: 'setUi', ui: { itemSelector: null }, recordHistory: false });
+        return;
+      }
+
+      if (handleKeyShortcut(e)) {
         return;
       }
 
@@ -797,7 +929,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [dispatch, setIsSpacePressed]);
+  }, [dispatch, handleKeyShortcut, setIsSpacePressed]);
 
   const handleViewportMove = useCallback(
     (_event: unknown, viewport: Viewport) => {
@@ -822,9 +954,108 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
   );
 
   const handlePaneClick = useCallback(() => {
+    setContextMenu(null);
+    setSelectedPageIds([]);
     dispatch({ type: 'setUi', ui: { itemSelector: null }, recordHistory: false });
     closeTransientOverlays();
-  }, [closeTransientOverlays, dispatch]);
+  }, [closeTransientOverlays, dispatch, setSelectedPageIds]);
+
+  const handlePaneContextMenu = useCallback((event: MouseEvent | React.MouseEvent) => {
+    event.preventDefault();
+    setContextMenu({
+      kind: 'canvas',
+      x: event.clientX,
+      y: event.clientY,
+    });
+  }, []);
+
+  const handleSelectionChange = useCallback<OnSelectionChangeFunc>(
+    ({ nodes: selectedNodes }) => {
+      const ids = selectedNodes
+        .map((n) => n.id)
+        .filter((id) => id !== COMPANION_NODE_ID);
+      setSelectedPageIds(ids);
+    },
+    [setSelectedPageIds],
+  );
+
+  const handleNodeDragStart = useCallback<OnNodeDrag>(
+    (event, node) => {
+      if (node.id !== COMPANION_NODE_ID && 'altKey' in event && event.altKey) {
+        altDragOriginRef.current = {
+          sourcePageId: node.id,
+          originPos: { x: node.position.x, y: node.position.y },
+          lastPos: { x: node.position.x, y: node.position.y },
+        };
+      } else {
+        altDragOriginRef.current = null;
+      }
+      snapOverridePosRef.current = {};
+    },
+    [],
+  );
+
+  const handleNodeDrag = useCallback<OnNodeDrag>(
+    (_event, node) => {
+      if (altDragOriginRef.current && altDragOriginRef.current.sourcePageId === node.id) {
+        altDragOriginRef.current.lastPos = { x: node.position.x, y: node.position.y };
+      }
+      if (node.id === COMPANION_NODE_ID) return;
+
+      const others: ArtboardRect[] = nodesRef.current
+        .filter((n) => n.id !== node.id && n.id !== COMPANION_NODE_ID)
+        .map((n) => ({
+          id: n.id,
+          x: n.position.x,
+          y: n.position.y,
+          width: n.measured?.width ?? n.initialWidth ?? primaryWidth,
+          height: n.measured?.height ?? n.initialHeight ?? 860,
+        }));
+
+      const draggedW = node.measured?.width ?? node.initialWidth ?? primaryWidth;
+      const draggedH = node.measured?.height ?? node.initialHeight ?? 860;
+      const { snappedPos, guides } = computeSnapAndAlignmentGuides(
+        node.id,
+        node.position,
+        { width: draggedW, height: draggedH },
+        others,
+        8,
+      );
+      setAlignmentGuides(guides);
+      if (snappedPos.x !== node.position.x || snappedPos.y !== node.position.y) {
+        snapOverridePosRef.current[node.id] = snappedPos;
+        node.position.x = snappedPos.x;
+        node.position.y = snappedPos.y;
+      } else {
+        delete snapOverridePosRef.current[node.id];
+      }
+    },
+    [primaryWidth],
+  );
+
+  const handleNodeDragStop = useCallback<OnNodeDrag>(
+    (_event, node) => {
+      setAlignmentGuides([]);
+      snapOverridePosRef.current = {};
+      const altDrag = altDragOriginRef.current;
+      altDragOriginRef.current = null;
+      if (altDrag && altDrag.sourcePageId === node.id) {
+        const dx = Math.abs(node.position.x - altDrag.originPos.x);
+        const dy = Math.abs(node.position.y - altDrag.originPos.y);
+        const dropPos = {
+          x: Math.round(node.position.x),
+          y: Math.round(node.position.y),
+        };
+        // Restore original page back to its origin position, then create clone at dropPos
+        onUpdatePagePositions({ [node.id]: altDrag.originPos });
+        if (dx > 24 || dy > 24) {
+          onDuplicatePage(node.id, dropPos);
+          showCanvasToast('已通过 Alt+拖拽克隆整页副本');
+        }
+      }
+    },
+    [onDuplicatePage, onUpdatePagePositions, showCanvasToast],
+  );
 
   const handActive = canvasTool === 'hand' || isSpacePressed;
 
@@ -844,7 +1075,12 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
         onNodesChange={onNodesChange}
+        onNodeDragStart={handleNodeDragStart}
+        onNodeDrag={handleNodeDrag}
+        onNodeDragStop={handleNodeDragStop}
+        onSelectionChange={handleSelectionChange}
         onPaneClick={handlePaneClick}
+        onPaneContextMenu={handlePaneContextMenu}
         onMove={handleViewportMove}
         onMoveEnd={handleViewportMoveEnd}
         minZoom={CANVAS_MIN_ZOOM}
@@ -855,8 +1091,11 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
         zoomOnDoubleClick={false}
         panOnDrag={panOnDragConfig}
         selectionOnDrag={false}
+        selectionKeyCode="Shift"
+        multiSelectionKeyCode="Shift"
+        selectionMode={SelectionMode.Partial}
         nodesConnectable={false}
-        elementsSelectable={false}
+        elementsSelectable
         proOptions={PRO_OPTIONS}
         defaultViewport={DEFAULT_VIEWPORT}
       >
@@ -866,6 +1105,8 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
           size={1.25}
           color="rgba(29, 29, 31, 0.15)"
         />
+
+        <AlignmentGuidesOverlay guides={alignmentGuides} />
 
         {showMiniMap && (
           <MiniMap
@@ -932,14 +1173,28 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  useCanvasStore.getState().requestResetLayout();
+                  useCanvasStore.getState().requestTidyLayout('horizontal');
                   setZoomMenuOpen(false);
                 }}
                 className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[#1d1d1f] transition hover:bg-black/[0.05]"
               >
-                <LayoutGrid className="h-3.5 w-3.5 text-[#6e6e73]" />
-                <span>重置画板排布</span>
+                <LayoutList className="h-3.5 w-3.5 text-[#6e6e73]" />
+                <span>横向整理画板</span>
               </button>
+
+              {site.pages.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    useCanvasStore.getState().requestTidyLayout('grid');
+                    setZoomMenuOpen(false);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[#1d1d1f] transition hover:bg-black/[0.05]"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5 text-[#6e6e73]" />
+                  <span>网格排布画板</span>
+                </button>
+              )}
 
               {site.pages.length > 1 && (
                 <button
@@ -1022,6 +1277,56 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Three-State Context Menu */}
+      <CanvasContextMenu
+        menu={contextMenu}
+        onClose={() => setContextMenu(null)}
+        activePageId={activePageId}
+        homePageId={site.homePageId}
+        pageCount={site.pages.length}
+        blockCount={blockCount}
+        hasCopiedBlock={Boolean(copiedBlock)}
+        showRouteEdges={showRouteEdges}
+        lockedPageIds={lockedPageIds}
+        onCreatePage={onCreatePage}
+        onTidyLayout={(mode) => useCanvasStore.getState().requestTidyLayout(mode)}
+        onFitAll={() => fitCameraToArtboards(true)}
+        onToggleRouteEdges={toggleRouteEdges}
+        onFocusAi={() => useCanvasStore.getState().requestAiFocus()}
+        onSelectPage={onSelectPage}
+        onFocusPage={(pageId) => useCanvasStore.getState().requestFocusPage(pageId)}
+        onRenamePage={(pageId) => useCanvasStore.getState().requestRenamePage(pageId)}
+        onTogglePageLock={togglePageLock}
+        onDuplicatePage={(pageId) => onDuplicatePage(pageId)}
+        onSetHomePage={onSetHomePage}
+        onDeletePage={onDeletePage}
+        onCopyBlock={(idx) => {
+          copyBlockAtIndex(idx);
+        }}
+        onPasteBlock={(afterIdx) => {
+          pasteBlockAt(afterIdx);
+        }}
+        onDuplicateBlock={(idx) => {
+          duplicateBlockAtIndex(idx);
+        }}
+        onMoveBlock={(idx, dir) => {
+          moveBlockAtIndex(idx, dir);
+        }}
+        onDeleteBlock={(idx) => {
+          deleteBlockAtIndex(idx);
+        }}
+      />
+
+      {/* Lightweight Canvas Action Toast */}
+      {canvasToast && (
+        <div
+          key={canvasToast.id}
+          className="pointer-events-none fixed top-16 left-1/2 z-[120] -translate-x-1/2 rounded-full bg-[#1d1d1f]/90 px-4 py-1.5 text-[12px] font-medium text-white shadow-lg backdrop-blur-md"
+        >
+          {canvasToast.message}
+        </div>
+      )}
 
       {/* Active Drag-Pan Capture Shield ONLY while mouse button is actively dragging the canvas */}
       {isCanvasPanning && (

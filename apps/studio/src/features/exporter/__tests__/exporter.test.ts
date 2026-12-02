@@ -1,4 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import {
+  buildPageLinkUrl,
+  createEmptyPageDocument,
+  createEmptySitePage,
+  SiteDocumentSchema,
+} from '@brick/spec';
 import { createStarterCampaignDocument } from '../../canvas/storage.js';
 import { buildStandaloneHtmlString } from '../exporters.js';
 
@@ -52,5 +58,55 @@ describe('Standalone HTML Exporter (P0-1)', () => {
     expect(html).toContain('data:image/svg+xml');
     expect(html).not.toContain('http://localhost');
     expect(html).not.toContain('http://127.0.0.1');
+  });
+
+  it('exports multi-page SiteDocument with page containers, SiteNavbar, and offline Hash router', () => {
+    const homeDoc = createStarterCampaignDocument();
+    const detailDoc = createEmptyPageDocument({
+      title: '商品详情页',
+      theme: homeDoc.theme,
+      blocks: [
+        {
+          id: 'nav-detail',
+          type: 'SiteNavbar',
+          props: {
+            visibility: 'all',
+            brandText: homeDoc.theme.brandName,
+            links: [
+              { label: '首页', linkUrl: buildPageLinkUrl('page_home') },
+              { label: '详情', linkUrl: buildPageLinkUrl('page_detail') },
+            ],
+            ctaText: '返回首页',
+            ctaUrl: buildPageLinkUrl('page_home'),
+            sticky: true,
+          },
+        },
+      ],
+    });
+    const site = SiteDocumentSchema.parse({
+      version: '2.0',
+      name: '多页测试站点',
+      homePageId: 'page_home',
+      sharedTheme: homeDoc.theme,
+      sharedAssets: [],
+      pages: [
+        createEmptySitePage({ id: 'page_home', slug: '/', title: '首页', isHome: true, document: homeDoc }),
+        createEmptySitePage({
+          id: 'page_detail',
+          slug: '/detail',
+          title: '详情页',
+          isHome: false,
+          document: detailDoc,
+        }),
+      ],
+    });
+
+    const html = buildStandaloneHtmlString(site);
+    expect(html).toContain('data-brick-page-id="page_home"');
+    expect(html).toContain('data-brick-page-id="page_detail"');
+    expect(html).toContain('data-brick-page-slug="/detail"');
+    expect(html).toContain('brick-navbar');
+    expect(html).toContain('hashchange');
+    expect(html).not.toContain('http://localhost');
   });
 });

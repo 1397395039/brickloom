@@ -1,12 +1,23 @@
 import JSZip from 'jszip';
 import {
+  getSiteHomePage,
+  migratePageToSiteDocument,
+  normalizeSiteDocument,
   resolveBrickColors,
   resolveBrickStyleProperties,
   themeToCssVariables,
   type BrickNode,
   type CustomBrickSpec,
   type PageDocument,
+  type SiteDocument,
 } from '@brick/spec';
+
+function toSiteInput(input: PageDocument | SiteDocument): SiteDocument {
+  if (input.version === '2.0') {
+    return normalizeSiteDocument(input);
+  }
+  return migratePageToSiteDocument(input);
+}
 
 function esc(val: unknown): string {
   return String(val ?? '')
@@ -139,6 +150,19 @@ function renderBlockHtml(
 
   const inner = (() => {
     switch (block.type) {
+      case 'SiteNavbar': {
+        const links = Array.isArray(p.links) ? p.links : [];
+        return `<header class="brick-navbar ${p.sticky ? 'brick-navbar-sticky' : ''} ${vc}">
+        <div class="container row-between">
+          <a href="#/" class="nav-brand">${esc(p.brandText || doc.theme.brandName || doc.title)}</a>
+          <nav class="nav-links">
+            ${links.map((lk: any) => `<a href="${esc(lk.linkUrl || '#/')}">${esc(lk.label)}</a>`).join('')}
+          </nav>
+          ${p.ctaText ? `<a class="btn-sm" data-brick-cta href="${esc(p.ctaUrl || '#lead-form')}">${esc(p.ctaText)}</a>` : ''}
+        </div>
+      </header>`;
+      }
+
       case 'CountdownBar':
         return `<section class="brick-countdown ${vc}" data-end="${esc(p.endTimeIso)}" data-expired-behavior="${esc(p.expiredBehavior || 'message')}" data-expired-text="${esc(p.expiredText || '本场活动已结束')}">
         <div class="container row-between">
@@ -397,16 +421,31 @@ function renderBlockHtml(
  * component-level apiBinding).
  */
 export function buildStandaloneHtmlString(
-  doc: PageDocument,
+  docOrSite: PageDocument | SiteDocument,
   _customBricks: readonly CustomBrickSpec[] = [],
   inlinedArtMap?: ReadonlyMap<string, string>,
 ): string {
-  const vars = themeToCssVariables(doc.theme);
+  const site = toSiteInput(docOrSite);
+  const homePage = getSiteHomePage(site);
+  const doc = homePage.document;
+  const isMultiPage = site.pages.length > 1;
+
+  const vars = themeToCssVariables(site.sharedTheme);
   const cssVarsDecl = Object.entries(vars)
     .map(([k, v]) => `${k}: ${v};`)
     .join('\n      ');
 
-  const bodyHtml = doc.blocks.map((b) => renderBlockHtml(b, doc, inlinedArtMap, 0)).join('\n');
+  const bodyHtml = isMultiPage
+    ? site.pages
+        .map((page) => {
+          const isHome = page.id === homePage.id;
+          const pageHtml = page.document.blocks
+            .map((b) => renderBlockHtml(b, page.document, inlinedArtMap, 0))
+            .join('\n');
+          return `<div class="brick-site-page" data-brick-page-id="${esc(page.id)}" data-brick-page-slug="${esc(page.slug)}" data-brick-page-title="${esc(page.title)}"${isHome ? '' : ' hidden'}>${pageHtml}</div>`;
+        })
+        .join('\n')
+    : doc.blocks.map((b) => renderBlockHtml(b, doc, inlinedArtMap, 0)).join('\n');
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -496,6 +535,11 @@ export function buildStandaloneHtmlString(
     .brick-h5-only { display: block; }
     .brick-pc-only { display: none; }
     @media (min-width: 768px) { .brick-h5-only { display: none; } .brick-pc-only { display: block; } }
+    .brick-navbar { border-bottom: 1px solid var(--brick-border); background: var(--brick-surface); padding: 12px 0; }
+    .brick-navbar-sticky { position: sticky; top: 0; z-index: 40; backdrop-filter: blur(12px); }
+    .nav-brand { font-size: 16px; font-weight: 800; }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 18px; font-size: 14px; font-weight: 500; }
+    .brick-site-page[hidden] { display: none; }
     .brick-toast { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 18px; border-radius: 999px; font-size: 13px; font-weight: 600; z-index: 9999; box-shadow: 0 10px 30px rgba(0,0,0,0.22); }
   </style>
 </head>
@@ -778,6 +822,42 @@ ${bodyHtml}
       form.reset();
     });
   });
+  const sitePages = Array.from(document.querySelectorAll('[data-brick-page-id]'));
+  if (sitePages.length > 1) {
+    const showPageBySlug = (rawSlug) => {
+      const cleaned = String(rawSlug || '/').replace(/^#/, '').split('?')[0] || '/';
+      const norm = cleaned === '/' ? '/' : (cleaned.startsWith('/') ? cleaned : '/' + cleaned);
+      let matched = sitePages.find((el) => el.getAttribute('data-brick-page-slug') === norm || el.getAttribute('data-brick-page-id') === cleaned);
+      if (!matched) matched = sitePages[0];
+      sitePages.forEach((el) => {
+        if (el === matched) {
+          el.removeAttribute('hidden');
+          const t = el.getAttribute('data-brick-page-title');
+          if (t) document.title = t;
+        } else {
+          el.setAttribute('hidden', '');
+        }
+      });
+    };
+    const syncHash = () => showPageBySlug(window.location.hash || '/');
+    window.addEventListener('hashchange', () => { syncHash(); window.scrollTo({ top: 0, behavior: 'auto' }); });
+    document.addEventListener('click', (e) => {
+      const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      if (!a) return;
+      const href = a.getAttribute('href') || '';
+      if (href === 'page://__back__') { e.preventDefault(); window.history.back(); return; }
+      if (href.startsWith('page://')) {
+        e.preventDefault();
+        const pid = href.slice(7).trim();
+        const dest = sitePages.find((el) => el.getAttribute('data-brick-page-id') === pid);
+        if (dest) {
+          const slug = dest.getAttribute('data-brick-page-slug') || '/';
+          window.location.hash = slug === '/' ? '#/' : '#' + slug;
+        }
+      }
+    });
+    syncHash();
+  }
 </script>
 </body>
 </html>`;
@@ -830,15 +910,20 @@ async function fetchArtAssetsAsDataUrls(): Promise<Map<string, string>> {
   return out;
 }
 
-export async function downloadStandaloneHtml(doc: PageDocument, customBricks: readonly CustomBrickSpec[] = []) {
-  const safeName = (doc.title || 'campaign').replace(/[\\/:*?"<>|\s]+/g, '-');
+export async function downloadStandaloneHtml(
+  docOrSite: PageDocument | SiteDocument,
+  customBricks: readonly CustomBrickSpec[] = [],
+) {
+  const site = toSiteInput(docOrSite);
+  const homeDoc = getSiteHomePage(site).document;
+  const safeName = (site.name || homeDoc.title || 'campaign').replace(/[\\/:*?"<>|\s]+/g, '-');
 
   // 1. Prefer unified server-side dist-runtime single-file assembly (100% pixel & sandbox parity)
   try {
     const res = await fetch('/api/export/standalone-html', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ document: doc }),
+      body: JSON.stringify({ site, document: homeDoc }),
     });
     if (res.ok) {
       const json = (await res.json()) as { html?: string };
@@ -853,7 +938,7 @@ export async function downloadStandaloneHtml(doc: PageDocument, customBricks: re
 
   // 2. Offline fallback: inline campaign art as Base64 DataURLs (zero localhost references)
   const inlinedArt = await fetchArtAssetsAsDataUrls();
-  const html = buildStandaloneHtmlString(doc, customBricks, inlinedArt);
+  const html = buildStandaloneHtmlString(site, customBricks, inlinedArt);
   triggerDownload(new Blob([html], { type: 'text/html;charset=utf-8' }), `${safeName}.html`);
 }
 
@@ -862,16 +947,21 @@ export async function downloadStandaloneHtml(doc: PageDocument, customBricks: re
  * Prefers server-side source assembly (includes real `src/ui/*` Shadcn primitives, `public/assets/*`,
  * and custom brick sources), with a complete client-side React/Vite fallback.
  */
-export async function downloadViteProjectZip(doc: PageDocument, customBricks: readonly CustomBrickSpec[] = []) {
+export async function downloadViteProjectZip(
+  docOrSite: PageDocument | SiteDocument,
+  customBricks: readonly CustomBrickSpec[] = [],
+) {
   const zip = new JSZip();
-  const safeName = (doc.title || 'brick-campaign').replace(/[\\/:*?"<>|\s]+/g, '-');
+  const site = toSiteInput(docOrSite);
+  const doc = getSiteHomePage(site).document;
+  const safeName = (site.name || doc.title || 'brick-campaign').replace(/[\\/:*?"<>|\s]+/g, '-');
 
   let populatedFromServer = false;
   try {
     const res = await fetch('/api/export/vite-zip', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ document: doc }),
+      body: JSON.stringify({ site, document: doc }),
     });
     if (res.ok) {
       const json = (await res.json()) as {
@@ -893,7 +983,7 @@ export async function downloadViteProjectZip(doc: PageDocument, customBricks: re
   }
 
   if (!populatedFromServer) {
-    const vars = themeToCssVariables(doc.theme);
+    const vars = themeToCssVariables(site.sharedTheme);
     const cssVarsDecl = Object.entries(vars)
       .map(([k, v]) => `  ${k}: ${v};`)
       .join('\n');
@@ -957,12 +1047,13 @@ export async function downloadViteProjectZip(doc: PageDocument, customBricks: re
     );
     zip.file(
       'index.html',
-      `<!doctype html>\n<html lang="zh-CN"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>${esc(doc.title)}</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n`,
+      `<!doctype html>\n<html lang="zh-CN"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>${esc(site.name || doc.title)}</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n`,
     );
     zip.file(
       'src/index.css',
       `@import "tailwindcss";\n:root {\n${cssVarsDecl}\n}\nbody { margin: 0; background: var(--brick-surface); color: var(--brick-text); font-family: var(--brick-font-body); }\n`,
     );
+    zip.file('src/site.schema.json', JSON.stringify(site, null, 2));
     zip.file('src/page.schema.json', JSON.stringify(doc, null, 2));
     zip.file(
       'src/main.tsx',
@@ -970,14 +1061,14 @@ export async function downloadViteProjectZip(doc: PageDocument, customBricks: re
     );
     zip.file(
       'src/App.tsx',
-      `import React from 'react';\nimport pageData from './page.schema.json';\nexport default function App() {\n  return (\n    <main className="mx-auto max-w-6xl space-y-8 px-5 py-12">\n      {(pageData.blocks as any[]).map((b) => (\n        <section key={b.id} className="rounded-2xl border p-6" style={{ borderColor: 'var(--brick-border)', backgroundColor: 'var(--brick-surface-elevated)' }}>\n          <h2 className="text-xl font-bold">{b.props?.headline || b.props?.title || b.type}</h2>\n          {b.props?.subheadline || b.props?.subtitle ? <p className="mt-2 text-sm" style={{ color: 'var(--brick-text-muted)' }}>{b.props.subheadline || b.props.subtitle}</p> : null}\n        </section>\n      ))}\n    </main>\n  );\n}\n`,
+      `import React, { useEffect, useState } from 'react';\nimport siteData from './site.schema.json';\nexport default function App() {\n  const [hash, setHash] = useState(() => (typeof window !== 'undefined' ? window.location.hash : ''));\n  useEffect(() => {\n    const onHash = () => setHash(window.location.hash);\n    window.addEventListener('hashchange', onHash);\n    return () => window.removeEventListener('hashchange', onHash);\n  }, []);\n  const pages = siteData.pages as any[];\n  const slug = hash.replace(/^#/, '') || '/';\n  const page = pages.find((p) => p.slug === slug || p.id === slug) ?? pages[0];\n  return (\n    <main className="mx-auto max-w-6xl space-y-8 px-5 py-12">\n      {(page.document.blocks as any[]).map((b) => (\n        <section key={b.id} className="rounded-2xl border p-6" style={{ borderColor: 'var(--brick-border)', backgroundColor: 'var(--brick-surface-elevated)' }}>\n          <h2 className="text-xl font-bold">{b.props?.headline || b.props?.title || b.type}</h2>\n          {b.props?.subheadline || b.props?.subtitle ? <p className="mt-2 text-sm" style={{ color: 'var(--brick-text-muted)' }}>{b.props.subheadline || b.props.subtitle}</p> : null}\n        </section>\n      ))}\n    </main>\n  );\n}\n`,
     );
     if (customBricks.length > 0) {
       zip.file('src/custom-bricks.json', JSON.stringify(customBricks, null, 2));
     }
     zip.file(
       'README.md',
-      `# ${doc.title}\n\n由 **Brickloom Studio** 导出的 React 19 + Vite 6 + Tailwind v4 + Base UI 工程。\n\n\`\`\`bash\npnpm install && pnpm dev\n\`\`\`\n`,
+      `# ${site.name || doc.title}\n\n由 **Brickloom Studio** 导出的 React 19 + Vite 6 + Tailwind v4 + Base UI 工程。\n\n\`\`\`bash\npnpm install && pnpm dev\n\`\`\`\n`,
     );
   }
 

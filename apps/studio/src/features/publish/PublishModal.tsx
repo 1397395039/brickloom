@@ -27,6 +27,7 @@ import type {
   PageDocument,
   PreflightCategory,
   PreflightReport,
+  SiteDocument,
 } from '@brick/spec';
 import { QrCodeCanvas } from './QrCodeCanvas.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
@@ -35,11 +36,13 @@ interface PublishModalProps {
   open: boolean;
   onClose: () => void;
   document: PageDocument;
-  onRestoreDocument: (doc: PageDocument) => void;
+  site?: SiteDocument;
+  onRestoreDocument: (doc: PageDocument, restoredSite?: SiteDocument) => void;
 }
 
 const CATEGORY_LABELS: Record<PreflightCategory, string> = {
   schema: '结构契约与自定义组件',
+  routing: '多页路由与导航体检',
   assets: '视觉素材与外链可达性',
   api: '动态 API 协议连通性',
   'h5-wcag': 'H5 适配与 WCAG 对比度',
@@ -49,6 +52,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   open,
   onClose,
   document: pageDoc,
+  site: siteDoc,
   onRestoreDocument,
 }) => {
   const [activeTab, setActiveTab] = useState<'publish' | 'history'>('publish');
@@ -85,7 +89,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         const res = await fetch('/api/deploy/preflight', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ document: pageDoc, provider: providerId }),
+          body: JSON.stringify({ document: pageDoc, ...(siteDoc ? { site: siteDoc } : {}), provider: providerId }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data?.error || '体检执行失败');
@@ -96,7 +100,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         setAuditing(false);
       }
     },
-    [pageDoc],
+    [pageDoc, siteDoc],
   );
 
   const loadDeployMeta = useCallback(async () => {
@@ -157,6 +161,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   const groupedChecks = useMemo(() => {
     const groups: Record<PreflightCategory, PreflightReport['checks']> = {
       schema: [],
+      routing: [],
       assets: [],
       api: [],
       'h5-wcag': [],
@@ -195,6 +200,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           document: pageDoc,
+          ...(siteDoc ? { site: siteDoc } : {}),
           provider: selectedProvider,
           siteId: targetSiteId || undefined,
           slug: !targetSiteId && customSlug.trim() ? customSlug.trim() : undefined,
@@ -253,7 +259,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
       );
       const data = await res.json();
       if (!res.ok || !data?.document) throw new Error(data?.error || '读取历史版本快照失败');
-      onRestoreDocument(data.document as PageDocument);
+      onRestoreDocument(data.document as PageDocument, data.site as SiteDocument | undefined);
       onClose();
     } catch (err: any) {
       setErrorMsg(err?.message || '恢复到画布失败');
@@ -397,7 +403,9 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                           : `发现 ${preflight?.blockerCount ?? 0} 项阻塞问题，暂不可发布`}
                     </div>
                     <div className="mt-0.5 text-[11px] text-[#525866]">
-                      当前页面：{pageDoc.title} · 共 {pageDoc.blocks.length} 个区块
+                      {siteDoc && siteDoc.pages.length > 1
+                        ? `当前站点：${siteDoc.name} · 共 ${siteDoc.pages.length} 页 / ${siteDoc.pages.reduce((s, p) => s + p.document.blocks.length, 0)} 个区块`
+                        : `当前页面：${pageDoc.title} · 共 ${pageDoc.blocks.length} 个区块`}
                     </div>
                   </div>
                 </div>

@@ -5,7 +5,11 @@ import { z } from 'zod';
 import {
   DeployProviderIdSchema,
   DeploymentVersionSchema,
+  getSiteHomePage,
+  migratePageToSiteDocument,
+  normalizeSiteDocument,
   PageDocumentSchema,
+  SiteDocumentSchema,
 } from '@brick/spec';
 import { assembleStaticSite } from '../deploy/assembler.js';
 import { getMimeType } from '../deploy/mime.js';
@@ -30,19 +34,29 @@ import {
 export const deployApiRoutes = new Hono();
 export const publicSiteRoutes = new Hono();
 
-const preflightReqSchema = z.object({
-  document: PageDocumentSchema,
-  provider: DeployProviderIdSchema.default('local'),
-});
+const preflightReqSchema = z
+  .object({
+    document: PageDocumentSchema.optional(),
+    site: SiteDocumentSchema.optional(),
+    provider: DeployProviderIdSchema.default('local'),
+  })
+  .refine((v) => Boolean(v.site || v.document), {
+    message: '必须提供 site 或 document',
+  });
 
-const publishReqSchema = z.object({
-  document: PageDocumentSchema,
-  provider: DeployProviderIdSchema.default('local'),
-  siteId: z.string().optional(),
-  slug: z.string().optional(),
-  note: z.string().max(120).optional(),
-  allowWarnings: z.boolean().default(true),
-});
+const publishReqSchema = z
+  .object({
+    document: PageDocumentSchema.optional(),
+    site: SiteDocumentSchema.optional(),
+    provider: DeployProviderIdSchema.default('local'),
+    siteId: z.string().optional(),
+    slug: z.string().optional(),
+    note: z.string().max(120).optional(),
+    allowWarnings: z.boolean().default(true),
+  })
+  .refine((v) => Boolean(v.site || v.document), {
+    message: '必须提供 site 或 document',
+  });
 
 deployApiRoutes.get('/deploy/providers', (c) => {
   return c.json({ providers: listDeployProviders() });
@@ -54,8 +68,11 @@ deployApiRoutes.post('/deploy/preflight', async (c) => {
   if (!parsed.success) {
     return c.json({ error: '页面数据格式校验失败', issues: parsed.error.issues }, 400);
   }
+  const site = parsed.data.site
+    ? normalizeSiteDocument(parsed.data.site)
+    : migratePageToSiteDocument(parsed.data.document!);
   const report = await runPreflightAudit({
-    document: parsed.data.document,
+    site,
     provider: parsed.data.provider,
   });
   return c.json({ report });
@@ -68,7 +85,11 @@ deployApiRoutes.post('/deploy/publish', async (c) => {
     return c.json({ error: '发布参数校验失败', issues: parsed.error.issues }, 400);
   }
 
-  const { document: doc, provider: providerId, note, allowWarnings } = parsed.data;
+  const sitePayload = parsed.data.site
+    ? normalizeSiteDocument(parsed.data.site)
+    : migratePageToSiteDocument(parsed.data.document!);
+  const doc = getSiteHomePage(sitePayload).document;
+  const { provider: providerId, note, allowWarnings } = parsed.data;
   const provider = getDeployProvider(providerId);
   if (!provider.isConfigured()) {
     return c.json(
@@ -79,7 +100,7 @@ deployApiRoutes.post('/deploy/publish', async (c) => {
     );
   }
 
-  const preflight = await runPreflightAudit({ document: doc, provider: providerId });
+  const preflight = await runPreflightAudit({ site: sitePayload, provider: providerId });
   if (!preflight.canPublish) {
     return c.json(
       {
@@ -102,7 +123,9 @@ deployApiRoutes.post('/deploy/publish', async (c) => {
   try {
     const existingSite = parsed.data.siteId ? await findSiteById(parsed.data.siteId) : null;
     const siteId = existingSite?.siteId ?? `site_${Date.now().toString(36)}`;
-    let slug = existingSite?.slug ?? generateSlug(doc.theme.brandName || doc.title, parsed.data.slug);
+    let slug =
+      existingSite?.slug ??
+      generateSlug(sitePayload.sharedTheme.brandName || sitePayload.name || doc.title, parsed.data.slug);
     if (!existingSite && parsed.data.slug?.trim()) {
       const slugConflict = await findSiteBySlug(slug);
       if (slugConflict) {
@@ -113,7 +136,7 @@ deployApiRoutes.post('/deploy/publish', async (c) => {
       }
     } else if (!existingSite) {
       while (await findSiteBySlug(slug)) {
-        slug = generateSlug(doc.theme.brandName || doc.title);
+        slug = generateSlug(sitePayload.sharedTheme.brandName || sitePayload.name || doc.title);
       }
     }
     const shortCode = existingSite?.shortCode ?? generateShortCode();
@@ -123,8 +146,12 @@ deployApiRoutes.post('/deploy/publish', async (c) => {
     const versionId = `v${nextVersionNumber}`;
 
     const outputDir = getVersionOutputDir(siteId, versionId);
-    const assembled = await assembleStaticSite({ document: doc, outputDir, siteId });
-    await saveDeploymentVersionSchema(siteId, versionId, doc);
+    const assembled = await assembleStaticSite({ site: sitePayload, outputDir, siteId });
+    await saveDeploymentVersionSchema(
+      siteId,
+      versionId,
+      sitePayload.pages.length > 1 || parsed.data.site ? sitePayload : doc,
+    );
 
     const reqOrigin = new URL(c.req.url).origin;
     const deployed = await provider.deploy({
@@ -135,6 +162,12 @@ deployApiRoutes.post('/deploy/publish', async (c) => {
       requestOrigin: reqOrigin,
       assembled,
     });
+
+    const totalBlocks = sitePayload.pages.reduce((sum, p) => sum + p.document.blocks.length, 0);
+    const siteTitle =
+      sitePayload.pages.length > 1
+        ? `${sitePayload.name} (${sitePayload.pages.length}页)`
+        : doc.title;
 
     const versionRecord = DeploymentVersionSchema.parse({
       versionId,
@@ -149,8 +182,8 @@ deployApiRoutes.post('/deploy/publish', async (c) => {
       qrUrl: deployed.qrUrl,
       versionUrl: deployed.versionUrl,
       note: note?.trim() || (nextVersionNumber === 1 ? '首次上线发布' : `迭代发布 ${versionId}`),
-      pageTitle: doc.title,
-      blockCount: doc.blocks.length,
+      pageTitle: siteTitle,
+      blockCount: totalBlocks,
       customBricksUsed: assembled.customBricksUsed,
       preflightSummary: {
         passed: preflight.passed,
@@ -167,7 +200,7 @@ deployApiRoutes.post('/deploy/publish', async (c) => {
       siteId,
       slug,
       shortCode,
-      title: doc.title,
+      title: siteTitle,
       version: versionRecord,
     });
 
@@ -187,7 +220,8 @@ deployApiRoutes.get('/deploy/sites/:siteId/versions/:versionId/schema', async (c
   const versionId = c.req.param('versionId');
   const doc = await readDeploymentVersionSchema(siteId, versionId);
   if (!doc) return c.json({ error: '未找到该版本的页面 Schema 快照' }, 404);
-  return c.json({ document: doc });
+  const { site: archivedSite, ...plainDoc } = doc;
+  return c.json({ document: plainDoc, ...(archivedSite ? { site: archivedSite } : {}) });
 });
 
 deployApiRoutes.post('/deploy/sites/:siteId/rollback', async (c) => {

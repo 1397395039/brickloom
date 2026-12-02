@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const PreflightStatusSchema = z.enum(['passed', 'warning', 'blocker']);
 export type PreflightStatus = z.infer<typeof PreflightStatusSchema>;
 
-export const PreflightCategorySchema = z.enum(['schema', 'assets', 'api', 'h5-wcag']);
+export const PreflightCategorySchema = z.enum(['schema', 'routing', 'assets', 'api', 'h5-wcag']);
 export type PreflightCategory = z.infer<typeof PreflightCategorySchema>;
 
 export const PreflightCheckItemSchema = z.object({
@@ -12,6 +12,7 @@ export const PreflightCheckItemSchema = z.object({
   title: z.string(),
   status: PreflightStatusSchema,
   detail: z.string(),
+  pageId: z.string().optional(),
   blockId: z.string().optional(),
   fixHint: z.string().optional(),
 });

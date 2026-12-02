@@ -11,6 +11,7 @@ import {
   Circle,
   Clock,
   Compass,
+  Files,
   Image as ImageIcon,
   ImagePlus,
   Layers,
@@ -72,13 +73,36 @@ function renderFormattedText(text: string): React.ReactNode {
 }
 
 function renderTurnStepsLight(turn: ChatTurn, compact = false) {
+  const hasPageSteps = (turn.pageSteps?.length ?? 0) > 0;
   const hasBlockSteps = (turn.blockSteps?.length ?? 0) > 0;
   const hasToolSteps = (turn.toolSteps?.length ?? 0) > 0;
-  if (!hasBlockSteps && !hasToolSteps) return null;
+  if (!hasPageSteps && !hasBlockSteps && !hasToolSteps) return null;
 
   if (compact) {
     return (
       <div className="mt-2 flex flex-wrap gap-1.5">
+        {turn.pageSteps?.map((ps) => (
+          <span
+            key={ps.pageId}
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+              ps.status === 'running'
+                ? 'bg-[#0071e3]/12 text-[#0071e3]'
+                : ps.status === 'done'
+                  ? 'bg-[#34c759]/14 text-[#1b7f3a]'
+                  : 'bg-black/[0.05] text-[#86868b]'
+            }`}
+          >
+            {ps.status === 'running' ? (
+              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+            ) : ps.status === 'done' ? (
+              <Check className="h-2.5 w-2.5" />
+            ) : (
+              <Circle className="h-2.5 w-2.5 opacity-50" />
+            )}
+            <span>{ps.title}</span>
+            <span className="font-mono text-[9.5px] opacity-70">{ps.slug}</span>
+          </span>
+        ))}
         {turn.blockSteps?.map((step) => (
           <span
             key={`${step.index}-${step.type}`}
@@ -127,6 +151,31 @@ function renderTurnStepsLight(turn: ChatTurn, compact = false) {
 
   return (
     <div className="mb-2 space-y-1 rounded-xl bg-black/[0.035] p-2.5 ring-1 ring-black/[0.05]">
+      {turn.pageSteps?.map((ps) => (
+        <div key={ps.pageId} className="flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-2">
+            {ps.status === 'running' ? (
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#0071e3]" />
+            ) : ps.status === 'done' ? (
+              <Check className="h-3 w-3 shrink-0 text-[#1b7f3a]" />
+            ) : (
+              <Circle className="h-3 w-3 shrink-0 text-[#c7c7cc]" />
+            )}
+            <span
+              className={
+                ps.status === 'pending'
+                  ? 'text-[#86868b]'
+                  : ps.status === 'running'
+                    ? 'font-semibold text-[#0071e3]'
+                    : 'font-medium text-[#1d1d1f]'
+              }
+            >
+              {ps.title}
+            </span>
+          </div>
+          <span className="font-mono text-[10px] text-[#86868b]">{ps.slug}</span>
+        </div>
+      ))}
       {turn.blockSteps?.map((step) => (
         <div key={`${step.index}-${step.type}`} className="flex items-center gap-2 text-[11px]">
           {step.status === 'running' ? (
@@ -199,6 +248,8 @@ export const BottomAiDock: React.FC = () => {
     running,
     forceRebuild,
     setForceRebuild,
+    generationScope,
+    setGenerationScope,
     selectedBlock,
     resolveBrickLabel,
     patchTurn,
@@ -303,9 +354,11 @@ export const BottomAiDock: React.FC = () => {
 
   const scopeLabel = selectedBlock
     ? `@ ${resolveBrickLabel(selectedBlock.type)}`
-    : forceRebuild
-      ? '整页重搭'
-      : '智能整页';
+    : generationScope === 'multi-page'
+      ? '多页应用'
+      : forceRebuild || generationScope === 'single-page'
+        ? '整页重搭'
+        : '智能整页';
 
   return (
     <div
@@ -427,12 +480,13 @@ export const BottomAiDock: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
+                    setGenerationScope('auto');
                     setForceRebuild(false);
                     dispatch({ type: 'setUi', ui: { itemSelector: null }, recordHistory: false });
                     setMiniMenu('none');
                   }}
                   className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-left text-[12px] transition ${
-                    !selectedBlock && !forceRebuild
+                    !selectedBlock && !forceRebuild && generationScope === 'auto'
                       ? 'bg-[#0071e3]/10 font-semibold text-[#0071e3]'
                       : 'text-[#1d1d1f] hover:bg-black/[0.05]'
                   }`}
@@ -441,26 +495,54 @@ export const BottomAiDock: React.FC = () => {
                     <Sparkles className="h-3.5 w-3.5 text-[#0071e3]" />
                     <span>智能整页（自动判断搭建/微调）</span>
                   </span>
-                  {!selectedBlock && !forceRebuild && <Check className="h-3.5 w-3.5 text-[#0071e3]" />}
+                  {!selectedBlock && !forceRebuild && generationScope === 'auto' && (
+                    <Check className="h-3.5 w-3.5 text-[#0071e3]" />
+                  )}
                 </button>
 
                 <button
                   type="button"
                   onClick={() => {
+                    setGenerationScope('multi-page');
+                    setForceRebuild(false);
+                    dispatch({ type: 'setUi', ui: { itemSelector: null }, recordHistory: false });
+                    setMiniMenu('none');
+                  }}
+                  className={`mt-0.5 flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-left text-[12px] transition ${
+                    !selectedBlock && generationScope === 'multi-page'
+                      ? 'bg-[#0071e3]/10 font-semibold text-[#0071e3]'
+                      : 'text-[#1d1d1f] hover:bg-black/[0.05]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Files className="h-3.5 w-3.5 text-[#0071e3]" />
+                    <span>多页应用（3~4页站点+路由）</span>
+                  </span>
+                  {!selectedBlock && generationScope === 'multi-page' && (
+                    <Check className="h-3.5 w-3.5 text-[#0071e3]" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGenerationScope('single-page');
                     setForceRebuild(true);
                     setMiniMenu('none');
                   }}
                   className={`mt-0.5 flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-left text-[12px] transition ${
-                    forceRebuild
+                    forceRebuild || generationScope === 'single-page'
                       ? 'bg-[#0071e3]/10 font-semibold text-[#0071e3]'
                       : 'text-[#1d1d1f] hover:bg-black/[0.05]'
                   }`}
                 >
                   <span className="inline-flex items-center gap-2">
                     <Wand2 className="h-3.5 w-3.5 text-[#5856d6]" />
-                    <span>强制重搭整页</span>
+                    <span>强制重搭当前页</span>
                   </span>
-                  {forceRebuild && <Check className="h-3.5 w-3.5 text-[#0071e3]" />}
+                  {(forceRebuild || generationScope === 'single-page') && (
+                    <Check className="h-3.5 w-3.5 text-[#0071e3]" />
+                  )}
                 </button>
 
                 {pageBlocks.length > 0 && (
@@ -702,10 +784,15 @@ export const BottomAiDock: React.FC = () => {
                   }
 
                   const hasSteps =
-                    (turn.blockSteps?.length ?? 0) > 0 || (turn.toolSteps?.length ?? 0) > 0;
+                    (turn.pageSteps?.length ?? 0) > 0 ||
+                    (turn.blockSteps?.length ?? 0) > 0 ||
+                    (turn.toolSteps?.length ?? 0) > 0;
                   const isStreaming = turn.status === 'streaming';
                   const completedBlocks = (turn.blockSteps ?? []).filter(
                     (s) => s.status === 'done' || s.status === 'fallback',
+                  ).length;
+                  const completedPages = (turn.pageSteps ?? []).filter(
+                    (s) => s.status === 'done',
                   ).length;
 
                   return (
@@ -729,7 +816,9 @@ export const BottomAiDock: React.FC = () => {
                                 : turn.status === 'error'
                                   ? '执行受阻'
                                   : turn.mode === 'build'
-                                    ? `已装配 ${completedBlocks} 个积木`
+                                    ? completedPages > 0
+                                      ? `已构建 ${completedPages} 个页面`
+                                      : `已装配 ${completedBlocks} 个积木`
                                     : (turn.toolSteps?.length ?? 0) > 0
                                       ? `已执行 ${turn.toolSteps!.length} 项改动`
                                       : '已完成'}

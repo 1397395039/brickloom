@@ -7,8 +7,12 @@ import {
   Compass,
   Database,
   Eye,
+  Files,
+  Home,
   Keyboard,
   Layers,
+  LayoutGrid,
+  LayoutList,
   Maximize2,
   Monitor,
   PackagePlus,
@@ -33,6 +37,9 @@ const usePuckCmdk = createUsePuck();
  */
 export const CommandPalette: React.FC = () => {
   const {
+    site,
+    activePageId,
+    onSelectPage,
     customBricks,
     onOpenApiConfig,
     onOpenBrickWorkbench,
@@ -48,10 +55,11 @@ export const CommandPalette: React.FC = () => {
   const toggleDualArtboard = useCanvasStore((s) => s.toggleDualArtboard);
   const dualArtboard = useCanvasStore((s) => s.dualArtboard);
   const requestFitView = useCanvasStore((s) => s.requestFitView);
-  const requestResetLayout = useCanvasStore((s) => s.requestResetLayout);
+  const requestTidyLayout = useCanvasStore((s) => s.requestTidyLayout);
   const requestAiFocus = useCanvasStore((s) => s.requestAiFocus);
   const setAiDockView = useCanvasStore((s) => s.setAiDockView);
   const requestFocusBlock = useCanvasStore((s) => s.requestFocusBlock);
+  const requestFocusPage = useCanvasStore((s) => s.requestFocusPage);
 
   const config = usePuckCmdk((s) => s.config);
   const dispatch = usePuckCmdk((s) => s.dispatch);
@@ -155,6 +163,41 @@ export const CommandPalette: React.FC = () => {
                   没有找到匹配项，试试搜索「首屏」「商品」「双端」或「发布」
                 </Command.Empty>
 
+                {site.pages.length > 0 && (
+                  <Command.Group heading="站点页面跳转（飞镜定位）">
+                    {site.pages.map((page) => {
+                      const isHome = page.id === site.homePageId || page.isHome;
+                      const isActive = page.id === activePageId;
+                      return (
+                        <Command.Item
+                          key={page.id}
+                          value={`page 页面 跳转 ${page.title} ${page.slug}`}
+                          onSelect={() => {
+                            setOpen(false);
+                            if (!isActive) onSelectPage(page.id);
+                            window.setTimeout(() => requestFocusPage(page.id), 40);
+                          }}
+                        >
+                          {isHome ? (
+                            <Home className="h-3.5 w-3.5 text-[#0071e3]" />
+                          ) : (
+                            <Files className="h-3.5 w-3.5 text-[#6e6e73]" />
+                          )}
+                          <span className="font-medium text-[#1d1d1f]">{page.title}</span>
+                          <span className="ml-auto flex items-center gap-1.5">
+                            <span className="font-mono text-[10.5px] text-[#86868b]">{page.slug}</span>
+                            {isActive && (
+                              <span className="rounded bg-[#0071e3]/10 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#0071e3]">
+                                当前
+                              </span>
+                            )}
+                          </span>
+                        </Command.Item>
+                      );
+                    })}
+                  </Command.Group>
+                )}
+
                 {content.length > 0 && (
                   <Command.Group heading="跳转到画布区块">
                     {content.map((item, idx) => {
@@ -225,17 +268,24 @@ export const CommandPalette: React.FC = () => {
                     onSelect={() => runAndClose(requestFitView)}
                   >
                     <Maximize2 className="h-3.5 w-3.5 text-[#6e6e73]" />
-                    <span>适配画板居中视野</span>
+                    <span>适应全部画板视野</span>
                     <kbd className="ml-auto rounded bg-black/[0.05] px-1.5 py-0.5 text-[10px] text-[#6e6e73]">
-                      ⌘0
+                      ⇧1 / ⌘0
                     </kbd>
                   </Command.Item>
                   <Command.Item
-                    value="reset layout 重置画板对齐排布"
-                    onSelect={() => runAndClose(requestResetLayout)}
+                    value="tidy horizontal 横向整理画板"
+                    onSelect={() => runAndClose(() => requestTidyLayout('horizontal'))}
                   >
-                    <Columns2 className="h-3.5 w-3.5 text-[#6e6e73]" />
-                    <span>重置画板对齐排布</span>
+                    <LayoutList className="h-3.5 w-3.5 text-[#6e6e73]" />
+                    <span>一键横向整理画板</span>
+                  </Command.Item>
+                  <Command.Item
+                    value="tidy grid 网格排布画板"
+                    onSelect={() => runAndClose(() => requestTidyLayout('grid'))}
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5 text-[#6e6e73]" />
+                    <span>一键网格排布画板</span>
                   </Command.Item>
                   <Command.Item
                     value="dual 双端画板 PC H5 对照"

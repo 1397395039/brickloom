@@ -35,6 +35,10 @@ export interface BridgeIframeOptions {
   onMiddlePanStart?: (screenX: number, screenY: number) => void;
   /** Optional Escape handler (e.g. clear Puck selection) */
   onEscape?: () => void;
+  /** Optional right-click context menu handler inside iframe (coordinates mapped to host viewport) */
+  onContextMenu?: (event: MouseEvent, hostPos: { clientX: number; clientY: number }) => void;
+  /** Optional custom keyboard shortcut handler inside iframe; return true if handled */
+  onKeyShortcut?: (event: KeyboardEvent) => boolean | void;
   /** Inject artboard full-height flattening styles */
   injectArtboardStyles?: boolean;
 }
@@ -54,6 +58,8 @@ export function useIframeCanvasBridge({
   onIframeClick,
   onMiddlePanStart,
   onEscape,
+  onContextMenu,
+  onKeyShortcut,
   injectArtboardStyles = true,
 }: BridgeIframeOptions) {
   const reactFlow = useReactFlow();
@@ -64,6 +70,8 @@ export function useIframeCanvasBridge({
     onIframeClick,
     onMiddlePanStart,
     onEscape,
+    onContextMenu,
+    onKeyShortcut,
   });
 
   useEffect(() => {
@@ -74,8 +82,19 @@ export function useIframeCanvasBridge({
       onIframeClick,
       onMiddlePanStart,
       onEscape,
+      onContextMenu,
+      onKeyShortcut,
     };
-  }, [reactFlow, getIframe, onHeightChange, onIframeClick, onMiddlePanStart, onEscape]);
+  }, [
+    reactFlow,
+    getIframe,
+    onHeightChange,
+    onIframeClick,
+    onMiddlePanStart,
+    onEscape,
+    onContextMenu,
+    onKeyShortcut,
+  ]);
 
   useEffect(() => {
     let cleanupDoc: (() => void) | null = null;
@@ -98,6 +117,10 @@ export function useIframeCanvasBridge({
       if (e.key === 'Escape') {
         store.closeTransientOverlays();
         callbacksRef.current.onEscape?.();
+        return;
+      }
+
+      if (callbacksRef.current.onKeyShortcut?.(e)) {
         return;
       }
 
@@ -268,9 +291,20 @@ export function useIframeCanvasBridge({
         }
       };
 
+      const onFrameContextMenu = (e: MouseEvent) => {
+        if (!callbacksRef.current.onContextMenu) return;
+        const iframeRect = iframe.getBoundingClientRect();
+        const innerW = iframe.contentWindow?.innerWidth || iframeRect.width || 1;
+        const scale = iframeRect.width / innerW;
+        const clientX = iframeRect.left + e.clientX * scale;
+        const clientY = iframeRect.top + e.clientY * scale;
+        callbacksRef.current.onContextMenu(e, { clientX, clientY });
+      };
+
       doc.addEventListener('wheel', onWheel, { passive: false });
       doc.addEventListener('mousedown', onMouseDown, { capture: true });
       doc.addEventListener('click', onClick, { capture: true });
+      doc.addEventListener('contextmenu', onFrameContextMenu);
       doc.addEventListener('keydown', onKeyDown);
       doc.addEventListener('keyup', handleIframeKeyUp);
 
@@ -286,6 +320,7 @@ export function useIframeCanvasBridge({
         doc.removeEventListener('wheel', onWheel);
         doc.removeEventListener('mousedown', onMouseDown, { capture: true });
         doc.removeEventListener('click', onClick, { capture: true });
+        doc.removeEventListener('contextmenu', onFrameContextMenu);
         doc.removeEventListener('keydown', onKeyDown);
         doc.removeEventListener('keyup', handleIframeKeyUp);
       };

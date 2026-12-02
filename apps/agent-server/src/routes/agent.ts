@@ -11,6 +11,7 @@ import {
 } from '@brick/spec';
 import { getGatewayStatus, resolveModel } from '../llm/gateway.js';
 import { runBuildPagePipeline } from '../orchestrator/build-page.js';
+import { runBuildSitePipeline } from '../orchestrator/build-site.js';
 import {
   designCustomBrickWithAgent,
   DesignCustomBrickRequestSchema,
@@ -158,26 +159,59 @@ agentRoutes.delete('/custom-bricks/:id', async (c) => {
   return c.json({ items });
 });
 
+const MULTI_PAGE_BUILD_RE =
+  /多页|多页面|官网|品牌站|几个页面|详情页.*预约|首页.*详情|活动主会场.*子页|3页|4页|multi-page/i;
+const CROSS_PAGE_PATCH_RE =
+  /新增.{0,6}(子页|页面)|加一?个.{0,8}(子页|页面)|添加.{0,8}(子页|页面)|把.{0,12}(按钮|跳转|链接).{0,12}(改|换|指|跳)|全站.{0,8}(主题|换肤|风格|颜色)/;
+
 // --- Main Agent Streaming Endpoint ---
 function decideMode(req: {
   mode: 'auto' | 'build' | 'patch';
+  generationScope: 'auto' | 'single-page' | 'multi-page';
   prompt: string;
   pageOutline: unknown[];
   selectedBlock: unknown | null;
   lockedBrickTypes: string[];
-}): 'build' | 'patch' {
-  if (req.mode === 'build' || req.mode === 'patch') return req.mode;
-  if (req.lockedBrickTypes.length > 0) return 'build';
-  if (req.pageOutline.length === 0) return 'build';
-  if (req.selectedBlock) return 'patch';
+}): { mode: 'build' | 'patch'; isMultiPage: boolean } {
+  const isCrossPagePatch = CROSS_PAGE_PATCH_RE.test(req.prompt);
+
+  if (req.mode === 'patch') {
+    return { mode: 'patch', isMultiPage: false };
+  }
+  if (req.mode === 'build') {
+    const multi =
+      req.lockedBrickTypes.length === 0 &&
+      (req.generationScope === 'multi-page' ||
+        (req.generationScope === 'auto' && MULTI_PAGE_BUILD_RE.test(req.prompt)));
+    return { mode: 'build', isMultiPage: multi };
+  }
+
+  if (req.lockedBrickTypes.length > 0) {
+    return { mode: 'build', isMultiPage: false };
+  }
+  if (req.selectedBlock || isCrossPagePatch) {
+    return { mode: 'patch', isMultiPage: false };
+  }
+  if (req.generationScope === 'multi-page') {
+    return { mode: 'build', isMultiPage: true };
+  }
+  if (req.pageOutline.length === 0) {
+    return {
+      mode: 'build',
+      isMultiPage: req.generationScope === 'auto' && MULTI_PAGE_BUILD_RE.test(req.prompt),
+    };
+  }
   if (
     /重新生成|重做|从头|搭建|搭一?个|打一?个|新建|生成一?个|帮我.{0,6}(做|搭|打|建|写|生成).{0,10}(页|页面|官网|站点|活动)|做一?个.{0,12}(宣传页|营销页|活动页|落地页|专题页|官网|页面)/.test(
       req.prompt,
     )
   ) {
-    return 'build';
+    return {
+      mode: 'build',
+      isMultiPage: req.generationScope === 'auto' && MULTI_PAGE_BUILD_RE.test(req.prompt),
+    };
   }
-  return 'patch';
+  return { mode: 'patch', isMultiPage: false };
 }
 
 agentRoutes.post('/agent/run', async (c) => {
@@ -194,7 +228,7 @@ agentRoutes.post('/agent/run', async (c) => {
   }
 
   const req = parsed.data;
-  const resolvedMode = decideMode(req);
+  const { mode: resolvedMode, isMultiPage } = decideMode(req);
 
   return streamSSE(c, async (stream) => {
     const controller = new AbortController();
@@ -215,7 +249,11 @@ agentRoutes.post('/agent/run', async (c) => {
 
     try {
       if (resolvedMode === 'build') {
-        await runBuildPagePipeline(req, emit, controller.signal);
+        if (isMultiPage) {
+          await runBuildSitePipeline(req, emit, controller.signal);
+        } else {
+          await runBuildPagePipeline(req, emit, controller.signal);
+        }
       } else {
         await runPatchPageAgent(req, emit, controller.signal);
       }

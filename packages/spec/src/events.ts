@@ -6,6 +6,7 @@ import {
 import { ViewportKindSchema } from './brick.js';
 import { CustomBrickSpecSchema } from './custom-brick.js';
 import { BrickNodeSchema, MerchantLinkSchema, UploadedAssetSchema } from './page.js';
+import { SitePageSchema } from './site.js';
 import { BrandThemeTokensSchema, ThemePresetIdSchema } from './theme.js';
 
 export const CanvasPatchActionSchema = z.discriminatedUnion('kind', [
@@ -67,11 +68,33 @@ export const PageOutlineItemSchema = z.object({
 });
 export type PageOutlineItem = z.infer<typeof PageOutlineItemSchema>;
 
+export const AgentGenerationScopeSchema = z.enum(['auto', 'single-page', 'multi-page']);
+export type AgentGenerationScope = z.infer<typeof AgentGenerationScopeSchema>;
+
+export const AgentSitePageBlockSummarySchema = z.object({
+  id: z.string(),
+  type: z.string(),
+  summary: z.string().default(''),
+});
+
+export const AgentSitePageSummarySchema = z.object({
+  id: z.string(),
+  slug: z.string(),
+  title: z.string(),
+  isHome: z.boolean().default(false),
+  blockCount: z.number().int().nonnegative().default(0),
+  blocks: z.array(AgentSitePageBlockSummarySchema).default([]),
+});
+export type AgentSitePageSummary = z.infer<typeof AgentSitePageSummarySchema>;
+
 export const AgentRunRequestSchema = z.object({
   prompt: z.string().min(1, '请输入想要搭建或修改的营销需求'),
   mode: z.enum(['auto', 'build', 'patch']).default('auto'),
+  generationScope: AgentGenerationScopeSchema.default('auto'),
   activeViewport: ViewportKindSchema.default('h5'),
   brandTheme: BrandThemeTokensSchema,
+  activePageId: z.string().optional(),
+  sitePages: z.array(AgentSitePageSummarySchema).default([]),
   pageTitle: z.string().default('品牌营销活动页'),
   pageDescription: z.string().default(''),
   pageOutline: z.array(PageOutlineItemSchema).default([]),
@@ -100,6 +123,17 @@ export const AgentRunRequestSchema = z.object({
 });
 export type AgentRunRequest = z.infer<typeof AgentRunRequestSchema>;
 
+export type SitePatchAction =
+  | { kind: 'add_subpage'; page: z.infer<typeof SitePageSchema> }
+  | { kind: 'update_page_block_props'; pageId: string; blockId: string; patch: Record<string, unknown> }
+  | {
+      kind: 'update_site_theme';
+      seedHex?: string;
+      preset?: z.infer<typeof ThemePresetIdSchema>;
+      brandName?: string;
+      mode?: 'light' | 'dark';
+    };
+
 export type AgentStage =
   | 'analyzing_brand'
   | 'planning_outline'
@@ -116,7 +150,37 @@ export type AgentStreamEvent =
       blocks: Array<{ index: number; type: string; label: string; goal: string }>;
     }
   | {
+      type: 'site_outline_ready';
+      siteName: string;
+      homePageId: string;
+      theme: z.infer<typeof BrandThemeTokensSchema>;
+      pages: Array<{
+        id: string;
+        slug: string;
+        title: string;
+        isHome: boolean;
+        goal: string;
+        blocks: Array<{ index: number; type: string; label: string; goal: string }>;
+      }>;
+    }
+  | {
+      type: 'page_created';
+      pageId: string;
+      slug: string;
+      title: string;
+      isHome: boolean;
+      description: string;
+      canvasPosition: { x: number; y: number };
+    }
+  | {
+      type: 'page_done';
+      pageId: string;
+      title: string;
+      blockCount: number;
+    }
+  | {
       type: 'block_progress';
+      pageId?: string;
       index: number;
       typeName: string;
       label: string;
@@ -137,8 +201,9 @@ export type AgentStreamEvent =
       latestResponse?: z.infer<typeof GoogleApiResponseSchema> | null;
     }
   | { type: 'custom_brick_created'; spec: z.infer<typeof CustomBrickSpecSchema> }
-  | { type: 'block_append'; block: z.infer<typeof BrickNodeSchema> }
+  | { type: 'block_append'; pageId?: string; block: z.infer<typeof BrickNodeSchema> }
   | { type: 'canvas_patch'; action: CanvasPatchAction }
+  | { type: 'site_patch'; action: SitePatchAction }
   | { type: 'assistant_text'; delta: string }
   | { type: 'error'; message: string; recoverable: boolean }
   | {

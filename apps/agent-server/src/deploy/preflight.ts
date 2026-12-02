@@ -1,9 +1,13 @@
 import {
   BUILTIN_ART_TOKENS,
   contrastRatio,
+  extractSiteRouteEdges,
   getApiProtocolMeta,
+  getSiteHomePage,
   getValueByPath,
   isCodeCustomBrick,
+  migratePageToSiteDocument,
+  normalizePageSlug,
   resolveBrickColors,
   validatePageDocument,
   walkPageBlocks,
@@ -14,6 +18,7 @@ import {
   type PageDocument,
   type PreflightCheckItem,
   type PreflightReport,
+  type SiteDocument,
 } from '@brick/spec';
 import { fetchAndValidateGoogleEndpoint } from '../routes/google-api.js';
 import { isBlockedHostnameString, safeFetch, SsrfBlockedError } from '../security/safe-fetch.js';
@@ -53,7 +58,10 @@ async function probeExternalUrl(url: string): Promise<{
     if (err instanceof SsrfBlockedError) {
       return { ok: false, networkError: err.message };
     }
-    return { ok: false, networkError: err?.name === 'AbortError' ? '请求超时 (4s)' : err?.message || '网络不可达' };
+    return {
+      ok: false,
+      networkError: err?.name === 'AbortError' ? '请求超时 (4s)' : err?.message || '网络不可达',
+    };
   }
 }
 
@@ -64,7 +72,7 @@ interface CollectedUrls {
   totalDataUrlBytes: number;
 }
 
-function collectDocumentUrls(doc: PageDocument): CollectedUrls {
+function collectSiteUrls(site: SiteDocument): CollectedUrls {
   const out: CollectedUrls = {
     imageUrls: [],
     actionUrls: [],
@@ -107,89 +115,135 @@ function collectDocumentUrls(doc: PageDocument): CollectedUrls {
     }
   };
 
-  inspectString(doc.theme.logoUrl, 'logoUrl');
-  for (const asset of doc.assets) {
+  inspectString(site.sharedTheme.logoUrl, 'logoUrl');
+  for (const asset of site.sharedAssets ?? []) {
     inspectString(asset.dataUrl, 'imageUrl');
   }
-  walkPageBlocks(doc, (block) => {
-    walk(block.props, 'props', block.id);
-  });
+  for (const page of site.pages) {
+    inspectString(page.document.theme.logoUrl, 'logoUrl');
+    for (const asset of page.document.assets ?? []) {
+      inspectString(asset.dataUrl, 'imageUrl');
+    }
+    walkPageBlocks(page.document, (block) => {
+      walk(block.props, 'props', block.id);
+    });
+  }
 
   return out;
 }
 
 export async function runPreflightAudit(params: {
-  document: PageDocument;
+  document?: PageDocument;
+  site?: SiteDocument;
   provider?: DeployProviderId;
   skipNetworkProbe?: boolean;
 }): Promise<PreflightReport> {
-  const { document: doc, provider = 'local', skipNetworkProbe = false } = params;
+  const { provider = 'local', skipNetworkProbe = false } = params;
+  const site: SiteDocument = params.site
+    ? params.site
+    : params.document
+      ? migratePageToSiteDocument(params.document)
+      : (() => {
+          throw new Error('runPreflightAudit 需要提供 document 或 site');
+        })();
+  const homePage = getSiteHomePage(site);
+  const doc = homePage.document;
+
   const checks: PreflightCheckItem[] = [];
   const { entries, customSpecs } = await getMergedCatalog();
   const customSpecMap = new Map(customSpecs.map((s) => [s.name, s]));
 
   // -------------------------------------------------------------------------
-  // 1. Schema & Component Integrity Checks
+  // 1. Schema & Component Integrity Checks (across all pages)
   // -------------------------------------------------------------------------
-  if (doc.blocks.length === 0) {
+  const totalBlockCount = site.pages.reduce((sum, p) => sum + p.document.blocks.length, 0);
+  if (totalBlockCount === 0) {
     checks.push({
       id: 'schema-non-empty',
       category: 'schema',
       title: '页面内容完整性',
       status: 'blocker',
-      detail: '当前页面不包含任何积木区块，无法发布空站点。',
+      detail: '当前站点不包含任何积木区块，无法发布空站点。',
       fixHint: '请先在工作台拖入或通过 AI 生成至少 1 个营销区块。',
     });
   } else {
-    const validation = validatePageDocument(doc, entries);
-    if (validation.errors.length > 0) {
-      for (let i = 0; i < validation.errors.length; i++) {
-        const err = validation.errors[i]!;
+    let schemaErrors = 0;
+    for (const page of site.pages) {
+      if (page.document.blocks.length === 0) {
         checks.push({
-          id: `schema-err-${i}`,
+          id: `schema-empty-page-${page.id}`,
           category: 'schema',
-          title: `结构契约错误 (${err.blockType || 'Page'})`,
-          status: 'blocker',
-          detail: err.message,
-          blockId: err.blockId,
-          fixHint: '请修复组件属性或调整积木位置（如吸底栏需置于末尾）。',
+          title: `空白子页提醒 (${page.title})`,
+          status: 'warning',
+          pageId: page.id,
+          detail: `页面「${page.title}」(${page.slug}) 暂未放入任何积木区块。`,
+          fixHint: '建议为该页面补充内容或删除无用空白页。',
+        });
+        continue;
+      }
+
+      const validation = validatePageDocument(page.document, entries);
+      if (validation.errors.length > 0) {
+        for (let i = 0; i < validation.errors.length; i++) {
+          const err = validation.errors[i]!;
+          schemaErrors += 1;
+          checks.push({
+            id: `schema-err-${page.id}-${i}`,
+            category: 'schema',
+            title: `结构契约错误 (${page.title} · ${err.blockType || 'Page'})`,
+            status: 'blocker',
+            detail: err.message,
+            pageId: page.id,
+            blockId: err.blockId,
+            fixHint: '请修复组件属性或调整积木位置（如吸底栏需置于末尾）。',
+          });
+        }
+      }
+
+      for (let i = 0; i < validation.warnings.length; i++) {
+        const warn = validation.warnings[i]!;
+        checks.push({
+          id: `schema-warn-${page.id}-${i}`,
+          category: 'schema',
+          title: `营销体验建议 (${page.title} · ${warn.blockType || 'Page'})`,
+          status: 'warning',
+          pageId: page.id,
+          detail: warn.message,
+          blockId: warn.blockId,
         });
       }
-    } else {
+    }
+
+    if (schemaErrors === 0) {
       checks.push({
         id: 'schema-valid',
         category: 'schema',
-        title: 'PageDocument Schema 与营销语义校验',
+        title: 'Schema 与营销语义校验',
         status: 'passed',
-        detail: `全部 ${doc.blocks.length} 个积木区块均通过 Layer 1 结构校验与 Layer 2 营销语义守卫。`,
-      });
-    }
-
-    for (let i = 0; i < validation.warnings.length; i++) {
-      const warn = validation.warnings[i]!;
-      checks.push({
-        id: `schema-warn-${i}`,
-        category: 'schema',
-        title: `营销体验建议 (${warn.blockType || 'Page'})`,
-        status: 'warning',
-        detail: warn.message,
-        blockId: warn.blockId,
+        detail:
+          site.pages.length > 1
+            ? `全部 ${site.pages.length} 个页面共 ${totalBlockCount} 个积木区块均通过 Layer 1 结构校验与 Layer 2 营销语义守卫。`
+            : `全部 ${doc.blocks.length} 个积木区块均通过 Layer 1 结构校验与 Layer 2 营销语义守卫。`,
       });
     }
   }
 
-  // Verify referenced code-backed custom brick bundles exist on disk (including inside SectionSplit slots/zones)
-  const usedCodeBricks = new Set<string>();
-  walkPageBlocks(doc, (block) => {
-    const spec = customSpecMap.get(block.type);
-    if (spec && isCodeCustomBrick(spec)) {
-      usedCodeBricks.add(spec.name);
-    }
-  });
+  // Verify referenced code-backed custom brick bundles exist on disk
+  const usedCodeBricks = new Map<string, string | undefined>();
+  for (const page of site.pages) {
+    walkPageBlocks(page.document, (block) => {
+      const spec = customSpecMap.get(block.type);
+      if (spec && isCodeCustomBrick(spec) && !usedCodeBricks.has(spec.name)) {
+        usedCodeBricks.set(
+          spec.name,
+          page.document.brickVersions?.[spec.name] || spec.codeMeta?.activeVersion || '1.0.0',
+        );
+      }
+    });
+  }
 
-  for (const brickName of usedCodeBricks) {
-    const spec = customSpecMap.get(brickName)!;
-    const lockedVer = doc.brickVersions?.[brickName] || spec.codeMeta?.activeVersion || '1.0.0';
+  for (const [brickName, lockedVerRaw] of usedCodeBricks.entries()) {
+    const lockedVer = lockedVerRaw || '1.0.0';
     const bundle = await getCodeBrickArtifact(brickName, lockedVer, 'bundle.mjs');
     if (!bundle) {
       checks.push({
@@ -212,9 +266,89 @@ export async function runPreflightAudit(params: {
   }
 
   // -------------------------------------------------------------------------
-  // 2. Assets & External Links Checks
+  // 2. Multi-Page Routing, Dead Links, Duplicate Slugs & Orphan Pages
   // -------------------------------------------------------------------------
-  const urls = collectDocumentUrls(doc);
+  const pageById = new Map(site.pages.map((p) => [p.id, p]));
+  const slugCount = new Map<string, string[]>();
+  for (const p of site.pages) {
+    const isHome = p.id === site.homePageId || p.isHome;
+    const norm = normalizePageSlug(p.slug, isHome).toLowerCase();
+    const list = slugCount.get(norm) ?? [];
+    list.push(p.title);
+    slugCount.set(norm, list);
+  }
+  let duplicateSlugCount = 0;
+  for (const [slug, titles] of slugCount.entries()) {
+    if (titles.length > 1) {
+      duplicateSlugCount += 1;
+      checks.push({
+        id: `route-dup-slug-${slug}`,
+        category: 'routing',
+        title: `重复页面路由路径 (${slug})`,
+        status: 'blocker',
+        detail: `页面「${titles.join('」「')}」使用了相同的路径 ${slug}，会导致 C 端 Hash 路由访问冲突。`,
+        fixHint: '请在左侧「多页面管理」面板中为每个子页设置唯一的 slug 路径。',
+      });
+    }
+  }
+
+  const routeEdges = extractSiteRouteEdges(site);
+  const brokenEdges = routeEdges.filter((e) => e.broken);
+  const validEdges = routeEdges.filter((e) => !e.broken);
+
+  for (let i = 0; i < brokenEdges.length; i++) {
+    const edge = brokenEdges[i]!;
+    const srcTitle = pageById.get(edge.sourcePageId)?.title ?? edge.sourcePageId;
+    checks.push({
+      id: `route-dead-${i}`,
+      category: 'routing',
+      title: `站内死链：按钮「${edge.label}」目标页不存在`,
+      status: 'blocker',
+      pageId: edge.sourcePageId,
+      blockId: edge.blockId,
+      detail: `页面「${srcTitle}」中的 ${edge.blockType} 组件（${edge.fieldPath}）指向了已删除页面 page://${edge.targetPageId}。`,
+      fixHint: '请在右侧属性栏「跳转目标」重新选择有效的站内页面或改为页内锚点。',
+    });
+  }
+
+  let orphanCount = 0;
+  if (site.pages.length > 1) {
+    const incomingTargets = new Set(validEdges.map((e) => e.targetPageId));
+    for (const p of site.pages) {
+      const isHome = p.id === site.homePageId || p.isHome;
+      if (isHome) continue;
+      if (!incomingTargets.has(p.id)) {
+        orphanCount += 1;
+        checks.push({
+          id: `route-orphan-${p.id}`,
+          category: 'routing',
+          title: `孤儿页面提醒：「${p.title}」(${p.slug})`,
+          status: 'warning',
+          pageId: p.id,
+          detail: `当前站点没有任何其他页面的导航栏或按钮跳转到「${p.title}」，访客可能无法触达此页。`,
+          fixHint: `建议在「SiteNavbar」导航栏或首页 CTA 按钮中增加指向「${p.title}」的链接。`,
+        });
+      }
+    }
+  }
+
+  if (brokenEdges.length === 0 && duplicateSlugCount === 0 && orphanCount === 0) {
+    checks.push({
+      id: 'route-all-ok',
+      category: 'routing',
+      title: site.pages.length > 1 ? '多页路由与导航拓扑体检通过' : '页面路由链接检查通过',
+      status: 'passed',
+      detail:
+        site.pages.length > 1
+          ? `已校验 ${site.pages.length} 个页面与 ${validEdges.length} 条站内路由跳转，无死链、无重复路径、无孤儿页。`
+          : '单页站内链接与锚点配置正常，无失效页面引用。',
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. Assets & External Links Checks
+  // -------------------------------------------------------------------------
+  const urls = collectSiteUrls(site);
 
   if (urls.invalidArtTokens.length > 0) {
     checks.push({
@@ -240,7 +374,7 @@ export async function runPreflightAudit(params: {
       category: 'assets',
       title: '内嵌图片体积优化提示',
       status: 'warning',
-      detail: `页面上传图片总大小约 ${(urls.totalDataUrlBytes / 1024 / 1024).toFixed(2)} MB，发布装配器将自动拆分为独立静态文件并启用长缓存。`,
+      detail: `站点上传图片总大小约 ${(urls.totalDataUrlBytes / 1024 / 1024).toFixed(2)} MB，发布装配器将自动拆分为独立静态文件并启用长缓存。`,
     });
   }
 
@@ -306,7 +440,7 @@ export async function runPreflightAudit(params: {
   }
 
   // -------------------------------------------------------------------------
-  // 3. Multi-Protocol API Specification & Connectivity Checks
+  // 4. Multi-Protocol API Specification & Connectivity Checks
   // -------------------------------------------------------------------------
   const apiTargets: Array<{
     label: string;
@@ -316,36 +450,42 @@ export async function runPreflightAudit(params: {
     customAdapter?: CustomApiAdapter;
     hasFallback: boolean;
     requiredPaths: string[];
+    pageId: string;
     blockId?: string;
   }> = [];
 
-  if (doc.dataSource?.enabled && doc.dataSource.endpoint.trim()) {
-    apiTargets.push({
-      label: '页面级数据 API',
-      endpoint: doc.dataSource.endpoint.trim(),
-      method: doc.dataSource.method,
-      protocol: doc.dataSource.responseProtocol ?? 'auto',
-      customAdapter: doc.dataSource.customAdapter,
-      hasFallback: Boolean(doc.dataSource.fallbackResponse?.data),
-      requiredPaths: doc.dataSource.fieldBindings.map((b) => b.sourcePath),
-    });
-  }
-
-  walkPageBlocks(doc, (block) => {
-    const binding = (block.props as Record<string, unknown>)?.apiBinding as BrickApiBinding | undefined;
-    if (binding?.enabled && binding.sourceMode === 'custom' && binding.endpoint.trim()) {
+  for (const page of site.pages) {
+    const pDoc = page.document;
+    if (pDoc.dataSource?.enabled && pDoc.dataSource.endpoint.trim()) {
       apiTargets.push({
-        label: `组件级 API (${block.type})`,
-        endpoint: binding.endpoint.trim(),
-        method: binding.method,
-        protocol: binding.responseProtocol ?? 'auto',
-        customAdapter: binding.customAdapter,
-        hasFallback: Boolean(binding.fallbackResponse?.data),
-        requiredPaths: binding.propMappings.map((m) => m.sourcePath),
-        blockId: block.id,
+        label: site.pages.length > 1 ? `页面 API (${page.title})` : '页面级数据 API',
+        endpoint: pDoc.dataSource.endpoint.trim(),
+        method: pDoc.dataSource.method,
+        protocol: pDoc.dataSource.responseProtocol ?? 'auto',
+        customAdapter: pDoc.dataSource.customAdapter,
+        hasFallback: Boolean(pDoc.dataSource.fallbackResponse?.data),
+        requiredPaths: pDoc.dataSource.fieldBindings.map((b) => b.sourcePath),
+        pageId: page.id,
       });
     }
-  });
+
+    walkPageBlocks(pDoc, (block) => {
+      const binding = (block.props as Record<string, unknown>)?.apiBinding as BrickApiBinding | undefined;
+      if (binding?.enabled && binding.sourceMode === 'custom' && binding.endpoint.trim()) {
+        apiTargets.push({
+          label: `组件级 API (${block.type})`,
+          endpoint: binding.endpoint.trim(),
+          method: binding.method,
+          protocol: binding.responseProtocol ?? 'auto',
+          customAdapter: binding.customAdapter,
+          hasFallback: Boolean(binding.fallbackResponse?.data),
+          requiredPaths: binding.propMappings.map((m) => m.sourcePath),
+          pageId: page.id,
+          blockId: block.id,
+        });
+      }
+    });
+  }
 
   if (apiTargets.length === 0) {
     checks.push({
@@ -353,7 +493,7 @@ export async function runPreflightAudit(params: {
       category: 'api',
       title: '动态 API 协议配置',
       status: 'passed',
-      detail: '当前为纯静态渲染活动页（未启用外部动态 API 数据源），零外部接口故障风险。',
+      detail: '当前为纯静态渲染站点（未启用外部动态 API 数据源），零外部接口故障风险。',
     });
   } else {
     for (let i = 0; i < apiTargets.length; i++) {
@@ -367,6 +507,7 @@ export async function runPreflightAudit(params: {
           title: `${target.label} 云端路径兼容性提醒`,
           status: 'warning',
           detail: `目标渠道为 ${provider}，但接口使用相对路径 "${target.endpoint}"。发布包将内联 fallbackResponse 保障首屏展示，建议上线云端时替换为公网 HTTPS 接口。`,
+          pageId: target.pageId,
           blockId: target.blockId,
         });
       }
@@ -380,6 +521,7 @@ export async function runPreflightAudit(params: {
           detail: target.hasFallback
             ? `已配置 fallbackResponse 兜底快照（协议：${getApiProtocolMeta(target.protocol).shortLabel}）。`
             : '建议先在 API 工作台拉取一次接口以缓存 fallbackResponse 兜底数据。',
+          pageId: target.pageId,
           blockId: target.blockId,
         });
         continue;
@@ -399,6 +541,7 @@ export async function runPreflightAudit(params: {
             title: `${target.label} 协议校验失败`,
             status: target.hasFallback ? 'warning' : 'blocker',
             detail: `接口 ${target.endpoint} 未返回有效业务数据（HTTP ${res.status}）：${res.parsed.error?.message || res.parsed.issues.join('；')}`,
+            pageId: target.pageId,
             blockId: target.blockId,
             fixHint: '请检查所选 API 协议规范（可切为「智能自动识别」或「自定义映射」）或先拉取生成兜底快照。',
           });
@@ -414,6 +557,7 @@ export async function runPreflightAudit(params: {
               title: `${target.label} 字段映射缺失`,
               status: 'warning',
               detail: `接口返回正常（${protoMeta.shortLabel}），但以下绑定路径未取到值：${missingPaths.join(', ')}`,
+              pageId: target.pageId,
               blockId: target.blockId,
             });
           } else {
@@ -423,6 +567,7 @@ export async function runPreflightAudit(params: {
               title: `${target.label} 连通性与协议通过`,
               status: 'passed',
               detail: `${protoMeta.shortLabel} 实时校验通过（${Object.keys(res.parsed.data.fields).length} 字段，${res.parsed.data.items.length} 条列表）。`,
+              pageId: target.pageId,
               blockId: target.blockId,
             });
           }
@@ -434,6 +579,7 @@ export async function runPreflightAudit(params: {
           title: `${target.label} 探测不可达`,
           status: target.hasFallback ? 'warning' : 'blocker',
           detail: `请求 ${target.endpoint} 失败：${err?.message || '网络异常'}`,
+          pageId: target.pageId,
           blockId: target.blockId,
         });
       }
@@ -441,10 +587,10 @@ export async function runPreflightAudit(params: {
   }
 
   // -------------------------------------------------------------------------
-  // 4. H5 Mobile Adaptation & WCAG Contrast Audit
+  // 5. H5 Mobile Adaptation & WCAG Contrast Audit
   // -------------------------------------------------------------------------
-  const primaryContrast = contrastRatio(doc.theme.primaryColor, doc.theme.onPrimaryColor);
-  const textContrast = contrastRatio(doc.theme.surfaceColor, doc.theme.textPrimary);
+  const primaryContrast = contrastRatio(site.sharedTheme.primaryColor, site.sharedTheme.onPrimaryColor);
+  const textContrast = contrastRatio(site.sharedTheme.surfaceColor, site.sharedTheme.textPrimary);
 
   if (primaryContrast < 3 || textContrast < 3) {
     checks.push({
@@ -473,12 +619,13 @@ export async function runPreflightAudit(params: {
     });
   }
 
-  // Check per-block custom buttonBgColor vs buttonTextColor (recursively across nested slots/zones)
   let customContrastIssues = 0;
-  const allBlocks: Array<{ id: string; type: string; props: Record<string, unknown> }> = [];
-  walkPageBlocks(doc, (block) => {
-    allBlocks.push(block);
-  });
+  const allBlocks: Array<{ pageId: string; id: string; type: string; props: Record<string, unknown> }> = [];
+  for (const page of site.pages) {
+    walkPageBlocks(page.document, (block) => {
+      allBlocks.push({ pageId: page.id, ...block });
+    });
+  }
 
   for (const block of allBlocks) {
     const p = block.props as Record<string, unknown>;
@@ -491,11 +638,12 @@ export async function runPreflightAudit(params: {
         if (ratio < 4.5) {
           customContrastIssues += 1;
           checks.push({
-            id: `wcag-block-${block.id}`,
+            id: `wcag-block-${block.pageId}-${block.id}`,
             category: 'h5-wcag',
             title: `区块按钮对比度偏低 (${block.type})`,
             status: ratio < 3 ? 'blocker' : 'warning',
             detail: `自定义按钮色 ${resolved.buttonBg} / ${resolved.buttonText} 对比度仅 ${ratio.toFixed(2)}:1。`,
+            pageId: block.pageId,
             blockId: block.id,
             fixHint: '清空「按钮文字色」可自动恢复 WCAG 高对比度字色。',
           });
@@ -507,13 +655,12 @@ export async function runPreflightAudit(params: {
     checks.push({
       id: 'wcag-blocks-ok',
       category: 'h5-wcag',
-      title: '全页单块按钮与数字色板检查',
+      title: '全站单块按钮与数字色板检查',
       status: 'passed',
       detail: '所有自定义按钮背景/文字色均满足清晰可读要求。',
     });
   }
 
-  // Check H5 visibility & mobile readiness
   const h5VisibleBlocks = allBlocks.filter((b) => (b.props as any)?.visibility !== 'pc-only');
   if (allBlocks.length > 0 && h5VisibleBlocks.length === 0) {
     checks.push({
@@ -521,7 +668,7 @@ export async function runPreflightAudit(params: {
       category: 'h5-wcag',
       title: 'H5 移动端可见性检查',
       status: 'blocker',
-      detail: '当前页面所有区块都被设为 pc-only，手机扫码打开将呈现空白页面。',
+      detail: '当前站点所有区块都被设为 pc-only，手机扫码打开将呈现空白页面。',
       fixHint: '请至少保留核心首屏与转化区块在 H5 端可见（all 或 h5-only）。',
     });
   } else if (allBlocks.length > 0) {

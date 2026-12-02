@@ -6,12 +6,16 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { getSandboxRuntimeBundle } from '@brick/compiler';
 import {
+  getSiteHomePage,
   isCodeCustomBrick,
   isExternalCustomBrick,
+  migratePageToSiteDocument,
+  normalizeSiteDocument,
   themeToCssVariables,
   walkPageBlocks,
   type CustomBrickSpec,
   type PageDocument,
+  type SiteDocument,
 } from '@brick/spec';
 import { encodePackageCacheKey, readExternalPoolArtifact } from '../npm-pool/manager.js';
 import { getCodeBrickArtifact, listCustomBricks } from '../store/custom-bricks.js';
@@ -139,12 +143,30 @@ function sanitizeDocForPublicClient(doc: PageDocument): PageDocument {
   return clean;
 }
 
+function sanitizeSiteForPublicClient(site: SiteDocument): SiteDocument {
+  const clean = structuredClone(site);
+  clean.sharedAssets = [];
+  clean.pages = clean.pages.map((p) => ({
+    ...p,
+    document: sanitizeDocForPublicClient(p.document),
+  }));
+  return clean;
+}
+
 export async function assembleStaticSite(params: {
-  document: PageDocument;
+  document?: PageDocument;
+  site?: SiteDocument;
   outputDir: string;
   siteId?: string;
 }): Promise<AssembledSiteResult> {
-  const { document: originalDoc, outputDir, siteId } = params;
+  const { outputDir, siteId } = params;
+  const originalSite: SiteDocument = params.site
+    ? normalizeSiteDocument(params.site)
+    : params.document
+      ? migratePageToSiteDocument(params.document)
+      : (() => {
+          throw new Error('assembleStaticSite 需要提供 document 或 site');
+        })();
   await ensureRuntimeShellBuilt();
   await mkdir(outputDir, { recursive: true });
 
@@ -179,7 +201,15 @@ export async function assembleStaticSite(params: {
     return relPath;
   };
 
-  const assetById = new Map(originalDoc.assets.map((a) => [a.id, a.dataUrl]));
+  const assetById = new Map<string, string>();
+  for (const a of originalSite.sharedAssets ?? []) {
+    assetById.set(a.id, a.dataUrl);
+  }
+  for (const p of originalSite.pages) {
+    for (const a of p.document.assets ?? []) {
+      if (!assetById.has(a.id)) assetById.set(a.id, a.dataUrl);
+    }
+  }
 
   const rewriteValue = async (val: unknown): Promise<unknown> => {
     if (typeof val === 'string') {
@@ -215,15 +245,20 @@ export async function assembleStaticSite(params: {
     return val;
   };
 
-  const deployDoc = (await rewriteValue(structuredClone(originalDoc))) as PageDocument;
+  const deploySite = (await rewriteValue(structuredClone(originalSite))) as SiteDocument;
+  const deployHomeDoc = getSiteHomePage(deploySite).document;
 
-  // 4. Collect & package referenced custom bricks (including inside SectionSplit slots & zones)
+  // 4. Collect & package referenced custom bricks across all pages
   const allCustomBricks = await listCustomBricks();
   const customMap = new Map(allCustomBricks.map((b) => [b.name, b]));
   const usedBlockTypes = new Set<string>();
-  walkPageBlocks(deployDoc, (block) => {
-    usedBlockTypes.add(block.type);
-  });
+  const lockedVersions: Record<string, string> = {};
+  for (const page of deploySite.pages) {
+    Object.assign(lockedVersions, page.document.brickVersions ?? {});
+    walkPageBlocks(page.document, (block) => {
+      usedBlockTypes.add(block.type);
+    });
+  }
   const usedCustomBricks: CustomBrickSpec[] = [];
   const customBricksUsedLabels: string[] = [];
 
@@ -237,7 +272,7 @@ export async function assembleStaticSite(params: {
 
     if (isCodeCustomBrick(spec) && spec.codeMeta) {
       needsSandboxCore = true;
-      const lockedVer = deployDoc.brickVersions?.[spec.name] || spec.codeMeta.activeVersion || '1.0.0';
+      const lockedVer = lockedVersions[spec.name] || spec.codeMeta.activeVersion || '1.0.0';
       const [bundleCode, styleCss, manifestRaw] = await Promise.all([
         getCodeBrickArtifact(spec.name, lockedVer, 'bundle.mjs'),
         getCodeBrickArtifact(spec.name, lockedVer, 'style.css'),
@@ -332,8 +367,9 @@ export async function assembleStaticSite(params: {
 
   // 6. Generate index.html from pre-built runtime.html template with SSR theme tokens & sanitized boot payload
   const templateHtml = await readFile(resolve(DIST_RUNTIME_DIR, 'runtime.html'), 'utf8');
-  const publicClientDoc = sanitizeDocForPublicClient(deployDoc);
-  const cssVars = themeToCssVariables(publicClientDoc.theme);
+  const publicClientSite = sanitizeSiteForPublicClient(deploySite);
+  const publicClientDoc = sanitizeDocForPublicClient(deployHomeDoc);
+  const cssVars = themeToCssVariables(publicClientSite.sharedTheme);
   const cssVarsStr = Object.entries(cssVars)
     .map(([k, v]) => `${k}: ${v};`)
     .join('\n      ')
@@ -341,6 +377,7 @@ export async function assembleStaticSite(params: {
 
   const ssrHead = `<style id="brick-ssr-theme">:root {\n      ${cssVarsStr}\n    }\n    body { background-color: var(--brick-surface); color: var(--brick-text); font-family: var(--brick-font-body); }</style>`;
   const bootJson = JSON.stringify({
+    site: publicClientSite,
     doc: publicClientDoc,
     customBricks: usedCustomBricks,
     sandboxRuntimeBase: './assets/sandbox',

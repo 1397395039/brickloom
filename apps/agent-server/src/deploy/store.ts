@@ -4,10 +4,13 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   DeployedSiteSchema,
+  getSiteHomePage,
+  normalizeSiteDocument,
   PageDocumentSchema,
   type DeployedSite,
   type DeploymentVersion,
   type PageDocument,
+  type SiteDocument,
 } from '@brick/spec';
 import { withFileLock, writeJsonAtomic } from '../store/atomic-json.js';
 
@@ -258,26 +261,34 @@ export function incrementSiteVisits(siteId: string): void {
 export async function saveDeploymentVersionSchema(
   siteId: string,
   versionId: string,
-  document: PageDocument,
+  schema: PageDocument | SiteDocument,
 ): Promise<void> {
   const snapPath = getVersionSnapshotPath(siteId, versionId);
-  await writeJsonAtomic(snapPath, document);
+  await writeJsonAtomic(snapPath, schema);
+}
+
+function parseStoredVersionSchema(parsed: unknown): (PageDocument & { site?: SiteDocument }) | null {
+  if (parsed && typeof parsed === 'object' && (parsed as any).version === '2.0') {
+    const site = normalizeSiteDocument(parsed);
+    return Object.assign(getSiteHomePage(site).document, { site });
+  }
+  return PageDocumentSchema.parse(parsed);
 }
 
 export async function readDeploymentVersionSchema(
   siteId: string,
   versionId: string,
-): Promise<PageDocument | null> {
+): Promise<(PageDocument & { site?: SiteDocument }) | null> {
   try {
     const snapPath = getVersionSnapshotPath(siteId, versionId);
     const raw = await readFile(snapPath, 'utf8');
-    return PageDocumentSchema.parse(JSON.parse(raw));
+    return parseStoredVersionSchema(JSON.parse(raw));
   } catch {
     // Fallback for legacy releases that stored page.schema.json inside versions/<versionId>/
     try {
       const dir = getVersionOutputDir(siteId, versionId);
       const raw = await readFile(resolve(dir, 'page.schema.json'), 'utf8');
-      return PageDocumentSchema.parse(JSON.parse(raw));
+      return parseStoredVersionSchema(JSON.parse(raw));
     } catch {
       return null;
     }

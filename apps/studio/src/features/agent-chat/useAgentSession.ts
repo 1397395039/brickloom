@@ -2,11 +2,13 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { createUsePuck } from '@puckeditor/core';
 import { BRICK_CATALOG_MAP } from '@brick/bricks/catalog';
 import {
+  createEmptyPageDocument,
   generateSafeThemeFromSeed,
   matchesBlockTarget,
   pageDocumentToPuckData,
   puckDataToPageDocument,
   THEME_PRESETS,
+  type AgentGenerationScope,
   type AgentStreamEvent,
   type BrandThemeTokens,
   type BrickNode,
@@ -14,6 +16,7 @@ import {
   type PageApiConfig,
   type PageDocument,
   type PuckCompatibleData,
+  type SiteDocument,
   type ThemePresetId,
   type UploadedAsset,
 } from '@brick/spec';
@@ -38,6 +41,15 @@ export interface ToolStepItem {
   status: 'running' | 'done' | 'error';
 }
 
+export interface PageStepItem {
+  pageId: string;
+  slug: string;
+  title: string;
+  isHome: boolean;
+  status: 'pending' | 'running' | 'done';
+  blockCount?: number;
+}
+
 export interface ChatTurn {
   id: string;
   role: 'user' | 'assistant';
@@ -48,10 +60,17 @@ export interface ChatTurn {
   stageText?: string;
   planTitle?: string;
   blockSteps?: BlockStepItem[];
+  pageSteps?: PageStepItem[];
   toolSteps?: ToolStepItem[];
   stepsExpanded?: boolean;
   meta?: string;
-  undoSnapshot?: { data: any; theme: BrandThemeTokens; dataSource: PageApiConfig };
+  undoSnapshot?: {
+    data: any;
+    theme: BrandThemeTokens;
+    dataSource: PageApiConfig;
+    site?: SiteDocument;
+    activePageId?: string;
+  };
 }
 
 export const QUICK_PROMPTS = [
@@ -114,6 +133,9 @@ function summarizeBlock(block: BrickNode): string {
  */
 export function useAgentSession() {
   const {
+    site,
+    activePageId,
+    onReplaceSite,
     brandTheme,
     onBrandThemeChange,
     uploadedAssets,
@@ -138,11 +160,12 @@ export function useAgentSession() {
       role: 'assistant',
       status: 'done',
       content:
-        '我可以直接操作整张画布：一句话整页搭建、增删重排积木、批量换色、按规范定制新组件，或绑定动态 API 数据。点击画布任意区块即可自动切为局部微调。',
+        '我可以直接操作整张画布：一句话生成单页或多页应用（自动配置导航与跨页按钮路由）、增删重排积木、批量换色或绑定动态 API 数据。点击画布任意区块即可自动切为局部微调。',
     },
   ]);
   const [running, setRunning] = useState(false);
   const [forceRebuild, setForceRebuild] = useState(false);
+  const [generationScope, setGenerationScope] = useState<AgentGenerationScope>('auto');
   const [activeRibbonTurnId, setActiveRibbonTurnId] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -291,33 +314,58 @@ export function useAgentSession() {
   }, []);
 
   const handleRestoreSnapshot = useCallback(
-    (snapshot: { data: any; theme: BrandThemeTokens; dataSource: PageApiConfig }) => {
+    (snapshot: {
+      data: any;
+      theme: BrandThemeTokens;
+      dataSource: PageApiConfig;
+      site?: SiteDocument;
+      activePageId?: string;
+    }) => {
+      if (snapshot.site) {
+        onReplaceSite(snapshot.site, snapshot.activePageId, { remountCanvas: true, persist: true });
+        return;
+      }
       onBrandThemeChange(snapshot.theme);
       onPageDataSourceChange(snapshot.dataSource, snapshot.dataSource.fallbackResponse ?? null);
       dispatch({ type: 'setData', data: snapshot.data });
     },
-    [dispatch, onBrandThemeChange, onPageDataSourceChange],
+    [dispatch, onBrandThemeChange, onPageDataSourceChange, onReplaceSite],
   );
 
   const runAgent = useCallback(
     async (
       overridePrompt?: string,
       modeOverride?: 'auto' | 'build' | 'patch',
-      extra?: { lockedBrickTypes?: string[]; campaignGoal?: string },
+      extra?: {
+        lockedBrickTypes?: string[];
+        campaignGoal?: string;
+        generationScope?: AgentGenerationScope;
+      },
     ) => {
       const text = (overridePrompt ?? prompt).trim();
       if (!text || running) return;
-      const effectiveMode = modeOverride ?? (forceRebuild ? 'build' : 'auto');
+      const effectiveScope = extra?.generationScope ?? generationScope;
+      const effectiveMode =
+        modeOverride ??
+        (effectiveScope === 'multi-page' && !selectedBlock
+          ? 'auto'
+          : forceRebuild
+            ? 'build'
+            : 'auto');
 
       setPrompt('');
       setRunning(true);
       useCanvasStore.getState().setAiDockView('none');
 
       const snapshotData = structuredClone(appState.data);
+      const snapshotSite = structuredClone(site);
+      const snapshotActivePageId = activePageId;
       const snapshot = {
         data: snapshotData,
         theme: brandTheme,
         dataSource: structuredClone(pageDataSource),
+        site: snapshotSite,
+        activePageId: snapshotActivePageId,
       };
 
       const userMsgId = `u-${Date.now()}`;
@@ -325,11 +373,13 @@ export function useAgentSession() {
       const activeScope =
         extra?.lockedBrickTypes && extra.lockedBrickTypes.length > 0
           ? `工作流搭建 · 锁定 ${extra.lockedBrickTypes.length} 块`
-          : effectiveMode !== 'build' && selectedBlock
-            ? `局部微调：${resolveBrickLabel(selectedBlock.type)}`
-            : effectiveMode === 'build'
-              ? '整页搭建'
-              : undefined;
+          : effectiveScope === 'multi-page'
+            ? '多页应用构建'
+            : effectiveMode !== 'build' && selectedBlock
+              ? `局部微调：${resolveBrickLabel(selectedBlock.type)}`
+              : effectiveMode === 'build'
+                ? '整页搭建'
+                : undefined;
 
       setTurns((prev) => [
         ...prev,
@@ -341,6 +391,7 @@ export function useAgentSession() {
           status: 'streaming',
           stageText: '正在连接 Brick Agent…',
           blockSteps: [],
+          pageSteps: [],
           toolSteps: [],
           stepsExpanded: true,
           undoSnapshot: snapshot,
@@ -354,6 +405,11 @@ export function useAgentSession() {
         links: merchantLinks,
         dataSource: pageDataSource,
       });
+      let workingSite: SiteDocument = structuredClone(snapshotSite);
+      let workingActivePageId = snapshotActivePageId;
+      let multiPageStarted = false;
+      let plannedSiteName = workingSite.name;
+      let plannedHomeId = workingSite.homePageId;
 
       const pageOutline = workingDoc.blocks.map((b) => ({
         id: b.id,
@@ -362,10 +418,34 @@ export function useAgentSession() {
         summary: summarizeBlock(b),
       }));
 
+      const sitePagesPayload = workingSite.pages.map((p) => ({
+        id: p.id,
+        slug: p.slug,
+        title: p.title,
+        isHome: p.id === workingSite.homePageId || p.isHome,
+        blockCount: p.document.blocks.length,
+        blocks: p.document.blocks.map((b) => ({
+          id: b.id,
+          type: b.type,
+          summary: summarizeBlock(b),
+        })),
+      }));
+
       const controller = new AbortController();
       abortRef.current = controller;
 
       let receivedDone = false;
+
+      const syncWorkingDocIntoSite = (targetPageId: string, nextDoc: PageDocument) => {
+        workingSite = {
+          ...workingSite,
+          pages: workingSite.pages.map((p) =>
+            p.id === targetPageId
+              ? { ...p, title: nextDoc.title || p.title, document: nextDoc }
+              : p,
+          ),
+        };
+      };
 
       const handleEvent = (ev: AgentStreamEvent) => {
         switch (ev.type) {
@@ -386,6 +466,87 @@ export function useAgentSession() {
                 status: 'pending',
               })),
             }));
+            break;
+
+          case 'site_outline_ready':
+            plannedSiteName = ev.siteName;
+            plannedHomeId = ev.homePageId;
+            workingSite = {
+              ...workingSite,
+              name: ev.siteName,
+              homePageId: ev.homePageId,
+              sharedTheme: ev.theme,
+            };
+            useCanvasStore.getState().setShowRouteEdges(true);
+            patchTurn(aiMsgId, (t) => ({
+              ...t,
+              mode: 'build',
+              planTitle: `${ev.siteName}（${ev.pages.length} 页多端应用）`,
+              pageSteps: ev.pages.map((p) => ({
+                pageId: p.id,
+                slug: p.slug,
+                title: p.title,
+                isHome: p.isHome,
+                status: 'pending',
+                blockCount: p.blocks.length,
+              })),
+            }));
+            break;
+
+          case 'page_created': {
+            const blankPageDoc = createEmptyPageDocument({
+              title: ev.title,
+              description: ev.description,
+              theme: workingSite.sharedTheme,
+              assets: workingSite.sharedAssets,
+              blocks: [],
+            });
+            const newSitePage = {
+              id: ev.pageId,
+              slug: ev.slug,
+              title: ev.title,
+              isHome: ev.isHome,
+              document: blankPageDoc,
+              canvasPosition: ev.canvasPosition,
+            };
+            if (!multiPageStarted) {
+              multiPageStarted = true;
+              workingActivePageId = ev.pageId;
+              workingDoc = blankPageDoc;
+              workingSite = {
+                ...workingSite,
+                name: plannedSiteName || workingSite.name,
+                homePageId: plannedHomeId || ev.pageId,
+                pages: [newSitePage],
+              };
+              onReplaceSite(workingSite, ev.pageId, { remountCanvas: false, persist: false });
+              applyPuckUpdate(workingDoc);
+            } else {
+              workingSite = {
+                ...workingSite,
+                pages: [...workingSite.pages.filter((p) => p.id !== ev.pageId), newSitePage],
+              };
+              onReplaceSite(workingSite, workingActivePageId, { remountCanvas: false, persist: false });
+            }
+            patchTurn(aiMsgId, (t) => ({
+              ...t,
+              pageSteps: (t.pageSteps ?? []).map((ps) =>
+                ps.pageId === ev.pageId ? { ...ps, status: 'running' } : ps,
+              ),
+            }));
+            break;
+          }
+
+          case 'page_done':
+            patchTurn(aiMsgId, (t) => ({
+              ...t,
+              pageSteps: (t.pageSteps ?? []).map((ps) =>
+                ps.pageId === ev.pageId
+                  ? { ...ps, status: 'done', blockCount: ev.blockCount }
+                  : ps,
+              ),
+            }));
+            useCanvasStore.getState().requestFitView();
             break;
 
           case 'block_progress':
@@ -417,17 +578,27 @@ export function useAgentSession() {
 
           case 'page_reset':
             workingDoc = { ...workingDoc, title: ev.title, description: ev.description, blocks: [] };
+            syncWorkingDocIntoSite(workingActivePageId, workingDoc);
             applyPuckUpdate(workingDoc);
             break;
 
           case 'theme_patch':
             workingDoc = { ...workingDoc, theme: ev.theme };
+            workingSite = {
+              ...workingSite,
+              sharedTheme: ev.theme,
+              pages: workingSite.pages.map((p) => ({
+                ...p,
+                document: { ...p.document, theme: ev.theme },
+              })),
+            };
             onBrandThemeChange(ev.theme);
             applyPuckUpdate(workingDoc);
             break;
 
           case 'data_source_patch':
             workingDoc = { ...workingDoc, dataSource: ev.dataSource };
+            syncWorkingDocIntoSite(workingActivePageId, workingDoc);
             onPageDataSourceChange(ev.dataSource, ev.latestResponse ?? null);
             applyPuckUpdate(workingDoc);
             break;
@@ -436,10 +607,88 @@ export function useAgentSession() {
             onCustomBrickCreated(ev.spec);
             break;
 
-          case 'block_append':
-            workingDoc = { ...workingDoc, blocks: [...workingDoc.blocks, ev.block] };
-            applyPuckUpdate(workingDoc);
+          case 'block_append': {
+            const targetPageId = ev.pageId ?? workingActivePageId;
+            if (targetPageId === workingActivePageId) {
+              workingDoc = { ...workingDoc, blocks: [...workingDoc.blocks, ev.block] };
+              syncWorkingDocIntoSite(workingActivePageId, workingDoc);
+              applyPuckUpdate(workingDoc);
+              if (multiPageStarted) {
+                onReplaceSite(workingSite, workingActivePageId, { remountCanvas: false, persist: false });
+              }
+            } else {
+              workingSite = {
+                ...workingSite,
+                pages: workingSite.pages.map((p) =>
+                  p.id === targetPageId
+                    ? { ...p, document: { ...p.document, blocks: [...p.document.blocks, ev.block] } }
+                    : p,
+                ),
+              };
+              onReplaceSite(workingSite, workingActivePageId, { remountCanvas: false, persist: false });
+            }
             break;
+          }
+
+          case 'site_patch': {
+            const act = ev.action;
+            if (act.kind === 'add_subpage') {
+              workingSite = {
+                ...workingSite,
+                pages: [...workingSite.pages, act.page],
+              };
+              useCanvasStore.getState().setShowRouteEdges(true);
+              onReplaceSite(workingSite, workingActivePageId, { remountCanvas: false, persist: true });
+              window.setTimeout(() => useCanvasStore.getState().requestFitView(), 80);
+            } else if (act.kind === 'update_page_block_props') {
+              workingSite = {
+                ...workingSite,
+                pages: workingSite.pages.map((p) =>
+                  p.id === act.pageId
+                    ? {
+                        ...p,
+                        document: {
+                          ...p.document,
+                          blocks: p.document.blocks.map((b) =>
+                            b.id === act.blockId ? { ...b, props: { ...b.props, ...act.patch } } : b,
+                          ),
+                        },
+                      }
+                    : p,
+                ),
+              };
+              if (act.pageId === workingActivePageId) {
+                workingDoc = {
+                  ...workingDoc,
+                  blocks: workingDoc.blocks.map((b) =>
+                    b.id === act.blockId ? { ...b, props: { ...b.props, ...act.patch } } : b,
+                  ),
+                };
+                applyPuckUpdate(workingDoc);
+              }
+              onReplaceSite(workingSite, workingActivePageId, { remountCanvas: false, persist: true });
+            } else if (act.kind === 'update_site_theme') {
+              const nextTheme = generateSafeThemeFromSeed({
+                seedHex: act.seedHex ?? workingSite.sharedTheme.seedHex,
+                preset: act.preset ?? workingSite.sharedTheme.preset,
+                brandName: act.brandName ?? workingSite.sharedTheme.brandName,
+                logoUrl: workingSite.sharedTheme.logoUrl,
+                modeOverride: act.mode,
+              });
+              workingDoc = { ...workingDoc, theme: nextTheme };
+              workingSite = {
+                ...workingSite,
+                sharedTheme: nextTheme,
+                pages: workingSite.pages.map((p) => ({
+                  ...p,
+                  document: { ...p.document, theme: nextTheme },
+                })),
+              };
+              onBrandThemeChange(nextTheme);
+              applyPuckUpdate(workingDoc);
+            }
+            break;
+          }
 
           case 'canvas_patch': {
             const act = ev.action;
@@ -513,6 +762,7 @@ export function useAgentSession() {
               workingDoc = { ...workingDoc, theme: nextTheme };
               onBrandThemeChange(nextTheme);
             }
+            syncWorkingDocIntoSite(workingActivePageId, workingDoc);
             applyPuckUpdate(workingDoc);
             break;
           }
@@ -532,6 +782,10 @@ export function useAgentSession() {
 
           case 'done': {
             receivedDone = true;
+            if (multiPageStarted) {
+              onReplaceSite(workingSite, workingActivePageId, { remountCanvas: false, persist: true });
+              window.setTimeout(() => useCanvasStore.getState().requestFitView(), 80);
+            }
             const sec = (ev.usage.latencyMs / 1000).toFixed(1);
             const totalTokens = ev.usage.inputTokens + ev.usage.outputTokens;
             const metaText = `${ev.usage.model} · ${sec}s · ${totalTokens.toLocaleString()} tokens`;
@@ -544,7 +798,9 @@ export function useAgentSession() {
               content:
                 t.content.trim() ||
                 (ev.mode === 'build'
-                  ? `已完成页面搭建（共 ${workingDoc.blocks.length} 个积木区块）。`
+                  ? multiPageStarted
+                    ? `已完成多页应用搭建（共 ${workingSite.pages.length} 页）。`
+                    : `已完成页面搭建（共 ${workingDoc.blocks.length} 个积木区块）。`
                   : '画布已按指令完成局部更新。'),
               meta: metaText,
             }));
@@ -576,8 +832,11 @@ export function useAgentSession() {
           body: JSON.stringify({
             prompt: text,
             mode: effectiveMode,
+            generationScope: effectiveScope,
             activeViewport: viewportPreset,
             brandTheme,
+            activePageId: workingActivePageId,
+            sitePages: sitePagesPayload,
             pageTitle: workingDoc.title,
             pageDescription: workingDoc.description,
             pageOutline,
@@ -649,20 +908,24 @@ export function useAgentSession() {
       }
     },
     [
+      activePageId,
       appState.data,
       applyPuckUpdate,
       brandTheme,
       forceRebuild,
+      generationScope,
       merchantLinks,
       onBrandThemeChange,
       onCustomBrickCreated,
       onPageDataSourceChange,
+      onReplaceSite,
       pageDataSource,
       patchTurn,
       prompt,
       resolveBrickLabel,
       running,
       selectedBlock,
+      site,
       turns,
       uploadedAssets,
       viewportPreset,
@@ -681,6 +944,8 @@ export function useAgentSession() {
     running,
     forceRebuild,
     setForceRebuild,
+    generationScope,
+    setGenerationScope,
     selectedBlock,
     resolveBrickLabel,
     patchTurn,

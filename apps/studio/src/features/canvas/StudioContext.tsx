@@ -21,11 +21,16 @@ export interface StudioContextValue {
   sitePages: SitePageSummary[];
   onSelectPage: (pageId: string) => void;
   onCreatePage: (preset?: SubPagePresetId) => void;
-  onDuplicatePage: (pageId: string) => void;
+  onDuplicatePage: (pageId: string, positionOverride?: { x: number; y: number }) => void;
   onUpdatePageMeta: (pageId: string, patch: { title?: string; slug?: string }) => void;
   onSetHomePage: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
   onUpdatePagePositions: (positions: Record<string, { x: number; y: number }>) => void;
+  onReplaceSite: (
+    nextSite: SiteDocument,
+    nextActivePageId?: string,
+    options?: { remountCanvas?: boolean; persist?: boolean },
+  ) => void;
   onNavigateLink: (target: BrickLinkTarget, rawHref: string) => void;
   canGoBackInCanvas: boolean;
   onCanvasGoBack: () => void;

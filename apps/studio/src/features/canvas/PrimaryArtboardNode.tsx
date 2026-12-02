@@ -1,13 +1,25 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createUsePuck, Puck } from '@puckeditor/core';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
-import { ArrowLeft, GripHorizontal, Home, Monitor, Smartphone, Sparkles, Tablet } from 'lucide-react';
+import {
+  ArrowLeft,
+  GripHorizontal,
+  Home,
+  Lock,
+  Monitor,
+  Smartphone,
+  Sparkles,
+  Tablet,
+  Unlock,
+} from 'lucide-react';
 import {
   useCanvasStore,
   VIEWPORT_PRESET_WIDTH,
   type CanvasViewportPreset,
 } from './canvasStore.js';
+import type { ContextMenuState } from './CanvasContextMenu.js';
 import { useStudioContext } from './StudioContext.js';
+import { useCanvasBlockShortcuts } from './useCanvasBlockShortcuts.js';
 import { useIframeCanvasBridge } from './useIframeCanvasBridge.js';
 
 const usePuckPrimary = createUsePuck();
@@ -33,17 +45,55 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
       canGoBackInCanvas,
       onCanvasGoBack,
       onAskAiForSelection,
+      onUpdatePageMeta,
     } = useStudioContext();
+
     const viewportPreset = useCanvasStore((s) => s.viewportPreset);
     const primaryArtboardHeight = useCanvasStore((s) => s.primaryArtboardHeight);
     const setPrimaryArtboardHeight = useCanvasStore((s) => s.setPrimaryArtboardHeight);
     const handActive = useCanvasStore((s) => s.canvasTool === 'hand' || s.isSpacePressed);
     const isCanvasPanning = useCanvasStore((s) => s.isCanvasPanning);
     const requestMiddlePan = useCanvasStore((s) => s.requestMiddlePan);
+    const isLocked = useCanvasStore((s) => Boolean(s.lockedPageIds[activePage.id]));
+    const isMultiSelected = useCanvasStore((s) => s.selectedPageIds.includes(activePage.id));
+    const togglePageLock = useCanvasStore((s) => s.togglePageLock);
+    const toggleSelectedPageId = useCanvasStore((s) => s.toggleSelectedPageId);
+    const renamePageRequest = useCanvasStore((s) => s.renamePageRequest);
 
     const dispatch = usePuckPrimary((s) => s.dispatch);
     const selectedItem = usePuckPrimary((s) => s.selectedItem);
-    const blockCount = usePuckPrimary((s) => s.appState.data.content?.length ?? 0);
+    const content = usePuckPrimary((s) => s.appState.data.content ?? []);
+    const blockCount = content.length;
+
+    const { handleKeyShortcut, resolveLabel } = useCanvasBlockShortcuts();
+
+    const [renaming, setRenaming] = useState(false);
+    const [draftTitle, setDraftTitle] = useState(activePage.title);
+    const renameInputRef = useRef<HTMLInputElement | null>(null);
+
+    useEffect(() => {
+      if (renamePageRequest?.pageId === activePage.id) {
+        setDraftTitle(activePage.title);
+        setRenaming(true);
+      }
+    }, [renamePageRequest, activePage.id, activePage.title]);
+
+    useEffect(() => {
+      if (renaming) {
+        window.requestAnimationFrame(() => {
+          renameInputRef.current?.focus();
+          renameInputRef.current?.select();
+        });
+      }
+    }, [renaming]);
+
+    const commitRename = useCallback(() => {
+      const next = draftTitle.trim();
+      setRenaming(false);
+      if (next && next !== activePage.title) {
+        onUpdatePageMeta(activePage.id, { title: next });
+      }
+    }, [activePage.id, activePage.title, draftTitle, onUpdatePageMeta]);
 
     const width = VIEWPORT_PRESET_WIDTH[viewportPreset];
     const presetMeta = PRESET_LABEL[viewportPreset];
@@ -59,11 +109,56 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
       dispatch({ type: 'setUi', ui: { itemSelector: null }, recordHistory: false });
     }, [dispatch]);
 
+    const handleIframeContextMenu = useCallback(
+      (e: MouseEvent, hostPos: { clientX: number; clientY: number }) => {
+        e.preventDefault();
+        const el = e.target instanceof Element ? e.target.closest('[data-brick-id]') : null;
+        const brickId = el?.getAttribute('data-brick-id') ?? '';
+        if (brickId) {
+          const idx = content.findIndex((item) => String((item.props as any)?.id ?? '') === brickId);
+          if (idx >= 0) {
+            dispatch({
+              type: 'setUi',
+              ui: { itemSelector: { index: idx, zone: 'root:default-zone' } },
+              recordHistory: false,
+            });
+            const typeName = String(content[idx]!.type);
+            window.dispatchEvent(
+              new CustomEvent<ContextMenuState>('brick:canvas-context-menu', {
+                detail: {
+                  kind: 'block',
+                  x: hostPos.clientX,
+                  y: hostPos.clientY,
+                  blockId: brickId,
+                  blockIndex: idx,
+                  blockLabel: resolveLabel(typeName),
+                },
+              }),
+            );
+            return;
+          }
+        }
+        window.dispatchEvent(
+          new CustomEvent<ContextMenuState>('brick:canvas-context-menu', {
+            detail: {
+              kind: 'artboard',
+              x: hostPos.clientX,
+              y: hostPos.clientY,
+              pageId: activePage.id,
+            },
+          }),
+        );
+      },
+      [activePage.id, content, dispatch, resolveLabel],
+    );
+
     useIframeCanvasBridge({
       getIframe: getPrimaryIframe,
       onHeightChange: setPrimaryArtboardHeight,
       onMiddlePanStart: data?.onMiddlePanStart,
       onEscape: handleEscape,
+      onContextMenu: handleIframeContextMenu,
+      onKeyShortcut: handleKeyShortcut,
       injectArtboardStyles: true,
     });
 
@@ -85,22 +180,74 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
           style={{ top: 180 }}
         />
 
-        {/* Drag Handle Header Bar: drag here to reposition the artboard freely on the infinite canvas */}
+        {/* Drag Handle Header Bar */}
         <div
-          className="brick-artboard-drag-handle mb-2.5 flex cursor-grab items-center justify-between gap-2 px-1 select-none active:cursor-grabbing"
-          title="拖动此标题条可在无限画布上自由移动画板位置"
+          className={`brick-artboard-drag-handle mb-2.5 flex items-center justify-between gap-2 px-1 select-none ${
+            isLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+          }`}
+          title={
+            isLocked
+              ? '画板位置已锁定（点击锁图标解锁）'
+              : '拖动此标题条移动画板 · 双击重命名 · Alt+拖拽克隆整页 · Shift+点击多选'
+          }
+          onClick={(e) => {
+            if (e.shiftKey) {
+              e.stopPropagation();
+              toggleSelectedPageId(activePage.id);
+            }
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            window.dispatchEvent(
+              new CustomEvent<ContextMenuState>('brick:canvas-context-menu', {
+                detail: {
+                  kind: 'artboard',
+                  x: e.clientX,
+                  y: e.clientY,
+                  pageId: activePage.id,
+                },
+              }),
+            );
+          }}
         >
           <div className="flex min-w-0 items-center gap-2">
-            <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-white/95 px-2.5 py-1 text-[12px] font-semibold text-[#1d1d1f] shadow-[0_1px_3px_rgba(0,0,0,0.07)] ring-1 ring-[#0071e3]/25">
+            <span
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setDraftTitle(activePage.title);
+                setRenaming(true);
+              }}
+              className={`inline-flex min-w-0 items-center gap-1.5 rounded-full bg-white/95 px-2.5 py-1 text-[12px] font-semibold text-[#1d1d1f] shadow-[0_1px_3px_rgba(0,0,0,0.07)] ring-1 ${
+                isMultiSelected ? 'ring-2 ring-[#0071e3]' : 'ring-[#0071e3]/25'
+              }`}
+            >
               <GripHorizontal className="h-3.5 w-3.5 shrink-0 text-[#a1a1a6]" />
               {isMultiPage && isHome ? (
                 <Home className="h-3.5 w-3.5 shrink-0 text-[#0071e3]" />
               ) : (
                 presetMeta.icon
               )}
-              <span className="max-w-[200px] truncate">
-                {isMultiPage ? activePage.title : presetMeta.title}
-              </span>
+              {renaming ? (
+                <input
+                  ref={renameInputRef}
+                  type="text"
+                  value={draftTitle}
+                  onChange={(e) => setDraftTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') commitRename();
+                    if (e.key === 'Escape') setRenaming(false);
+                  }}
+                  onBlur={commitRename}
+                  onClick={(e) => e.stopPropagation()}
+                  className="nodrag w-[140px] rounded bg-black/[0.05] px-1.5 py-0.5 text-[12px] font-semibold text-[#1d1d1f] outline-none ring-1 ring-[#0071e3]"
+                />
+              ) : (
+                <span className="max-w-[200px] truncate">
+                  {isMultiPage ? activePage.title : presetMeta.title}
+                </span>
+              )}
               {isMultiPage && (
                 <span className="rounded-full bg-black/[0.05] px-1.5 py-[1px] font-mono text-[10px] font-medium text-[#6e6e73]">
                   {activePage.slug}
@@ -143,15 +290,32 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
                 <span>AI 改选中块</span>
               </button>
             )}
+            <button
+              type="button"
+              title={isLocked ? '解锁画板位置' : '锁定画板位置'}
+              onClick={(e) => {
+                e.stopPropagation();
+                togglePageLock(activePage.id);
+              }}
+              className={`inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full ring-1 transition ${
+                isLocked
+                  ? 'bg-[#0071e3]/12 text-[#0071e3] ring-[#0071e3]/30'
+                  : 'bg-white/90 text-[#6e6e73] ring-black/[0.07] hover:text-[#1d1d1f]'
+              }`}
+            >
+              {isLocked ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
+            </button>
             <span className="rounded-full bg-white/80 px-2.5 py-1 text-[11px] font-medium tabular-nums text-[#6e6e73] ring-1 ring-black/[0.06]">
               {blockCount} 个区块
             </span>
           </div>
         </div>
 
-        {/* Artboard Frame: nodrag/nopan/nowheel isolates Puck block drag-and-drop from React Flow */}
+        {/* Artboard Frame */}
         <div
-          className="nodrag nopan nowheel brick-primary-artboard relative overflow-hidden rounded-[20px] bg-white shadow-[0_28px_72px_-16px_rgba(15,23,42,0.16),0_6px_18px_-4px_rgba(15,23,42,0.06),0_0_0_1px_rgba(0,0,0,0.08)]"
+          className={`nodrag nopan nowheel brick-primary-artboard relative overflow-hidden rounded-[20px] bg-white shadow-[0_28px_72px_-16px_rgba(15,23,42,0.16),0_6px_18px_-4px_rgba(15,23,42,0.06),0_0_0_1px_rgba(0,0,0,0.08)] ${
+            isMultiSelected ? 'ring-2 ring-[#0071e3] ring-offset-4 ring-offset-[#e9eaef]' : ''
+          }`}
           style={{ width, height: primaryArtboardHeight }}
         >
           <Puck.Preview />

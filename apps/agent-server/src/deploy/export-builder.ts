@@ -4,12 +4,16 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getSandboxRuntimeBundle } from '@brick/compiler';
 import {
+  getSiteHomePage,
   isCodeCustomBrick,
   isExternalCustomBrick,
+  migratePageToSiteDocument,
+  normalizeSiteDocument,
   themeToCssVariables,
   walkPageBlocks,
   type CustomBrickSpec,
   type PageDocument,
+  type SiteDocument,
 } from '@brick/spec';
 import { encodePackageCacheKey, readExternalPoolArtifact } from '../npm-pool/manager.js';
 import { getCodeBrickArtifact, listCustomBricks } from '../store/custom-bricks.js';
@@ -89,18 +93,31 @@ async function readCampaignPhotoAsDataUrl(fileName: string): Promise<string> {
   }
 }
 
+function toSiteDocInput(input: PageDocument | SiteDocument): SiteDocument {
+  if (input.version === '2.0') {
+    return normalizeSiteDocument(input);
+  }
+  return migratePageToSiteDocument(input);
+}
+
 /**
  * Builds a 100% offline, pixel-faithful single-file HTML export using the compiled
- * `apps/studio/dist-runtime` C-end shell, inlining:
- * - Runtime CSS & JS bundle
- * - Referenced `art://` photography assets as DataURLs (zero `localhost` references)
- * - Referenced `asset://` uploaded assets
- * - Any code-backed custom bricks (bundle.mjs + style.css + sandbox core/base-ui/motion chunks)
+ * `apps/studio/dist-runtime` C-end shell, supporting both single-page PageDocument and
+ * multi-page SiteDocument (with built-in Hash router `#/slug`).
  */
-export async function buildUnifiedStandaloneHtml(originalDoc: PageDocument): Promise<string> {
+export async function buildUnifiedStandaloneHtml(docOrSite: PageDocument | SiteDocument): Promise<string> {
   await ensureRuntimeShellBuilt();
+  const originalSite = toSiteDocInput(docOrSite);
 
-  const assetById = new Map(originalDoc.assets.map((a) => [a.id, a.dataUrl]));
+  const assetById = new Map<string, string>();
+  for (const a of originalSite.sharedAssets ?? []) {
+    assetById.set(a.id, a.dataUrl);
+  }
+  for (const p of originalSite.pages) {
+    for (const a of p.document.assets ?? []) {
+      if (!assetById.has(a.id)) assetById.set(a.id, a.dataUrl);
+    }
+  }
   const artDataUrlCache = new Map<string, string>();
 
   const inlineArt = async (tokenOrPath: string): Promise<string> => {
@@ -140,13 +157,17 @@ export async function buildUnifiedStandaloneHtml(originalDoc: PageDocument): Pro
     return val;
   };
 
-  const offlineDoc = (await rewriteForOffline(structuredClone(originalDoc))) as PageDocument;
+  const offlineSite = (await rewriteForOffline(structuredClone(originalSite))) as SiteDocument;
 
-  // Collect referenced custom bricks (including inside SectionSplit slots/zones)
+  // Collect referenced custom bricks across all pages
   const allCustomBricks = await listCustomBricks();
   const customMap = new Map(allCustomBricks.map((b) => [b.name, b]));
   const usedTypes = new Set<string>();
-  walkPageBlocks(offlineDoc, (b) => usedTypes.add(b.type));
+  const lockedVersions: Record<string, string> = {};
+  for (const page of offlineSite.pages) {
+    Object.assign(lockedVersions, page.document.brickVersions ?? {});
+    walkPageBlocks(page.document, (b) => usedTypes.add(b.type));
+  }
 
   const usedCustomBricks: CustomBrickSpec[] = [];
   const inlineSandboxMap: Record<string, string> = {};
@@ -160,7 +181,7 @@ export async function buildUnifiedStandaloneHtml(originalDoc: PageDocument): Pro
     if (!spec) continue;
     if (isCodeCustomBrick(spec) && spec.codeMeta) {
       needsCore = true;
-      const lockedVer = offlineDoc.brickVersions?.[spec.name] || spec.codeMeta.activeVersion || '1.0.0';
+      const lockedVer = lockedVersions[spec.name] || spec.codeMeta.activeVersion || '1.0.0';
       const [bundleCode, styleCss, manifestRaw] = await Promise.all([
         getCodeBrickArtifact(spec.name, lockedVer, 'bundle.mjs'),
         getCodeBrickArtifact(spec.name, lockedVer, 'style.css'),
@@ -257,24 +278,31 @@ export async function buildUnifiedStandaloneHtml(originalDoc: PageDocument): Pro
     inlinedEntryJs = await readFile(resolve(DIST_RUNTIME_DIR, relJs), 'utf8');
   }
 
-  // Sanitize private merchant credentials from offline export payload
-  if (offlineDoc.dataSource) {
-    offlineDoc.dataSource = { ...offlineDoc.dataSource, headers: [] };
-  }
-  offlineDoc.links = [];
-  walkPageBlocks(offlineDoc, (block) => {
-    if (block.type === 'LeadForm' && block.props && 'webhookUrl' in block.props) {
-      block.props.webhookUrl = '';
+  // Sanitize private merchant credentials from offline export payload across all pages
+  offlineSite.sharedAssets = [];
+  for (const page of offlineSite.pages) {
+    const pDoc = page.document;
+    if (pDoc.dataSource) {
+      pDoc.dataSource = { ...pDoc.dataSource, headers: [] };
     }
-  });
+    pDoc.links = [];
+    pDoc.assets = [];
+    walkPageBlocks(pDoc, (block) => {
+      if (block.type === 'LeadForm' && block.props && 'webhookUrl' in block.props) {
+        block.props.webhookUrl = '';
+      }
+    });
+  }
+  const offlineDoc = getSiteHomePage(offlineSite).document;
 
-  const cssVars = themeToCssVariables(offlineDoc.theme);
+  const cssVars = themeToCssVariables(offlineSite.sharedTheme);
   const cssVarsStr = Object.entries(cssVars)
     .map(([k, v]) => `${k}: ${v};`)
     .join('\n      ')
     .replace(/<\/style/gi, '<\\/style');
 
   const bootJson = JSON.stringify({
+    site: offlineSite,
     doc: offlineDoc,
     customBricks: usedCustomBricks,
     sandboxRuntimeBase: 'inline://sandbox',
@@ -291,7 +319,7 @@ export async function buildUnifiedStandaloneHtml(originalDoc: PageDocument): Pro
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtmlAttr(offlineDoc.title || '品牌营销活动页')}</title>
+  <title>${escapeHtmlAttr(offlineSite.name || offlineDoc.title || '品牌营销活动页')}</title>
   <meta name="description" content="${escapeHtmlAttr(offlineDoc.description || offlineDoc.title)}" />
   <style id="brick-ssr-theme">
     :root {
@@ -322,11 +350,21 @@ export interface ExportedProjectFile {
 
 /**
  * Generates a real, runnable React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + Base UI + Shadcn
- * project directory as a list of files ready to be zipped and downloaded.
+ * project directory as a list of files ready to be zipped and downloaded (supporting both single-page
+ * PageDocument and multi-page SiteDocument with `#/slug` Hash routing).
  */
-export async function buildViteProjectFiles(originalDoc: PageDocument): Promise<ExportedProjectFile[]> {
+export async function buildViteProjectFiles(docOrSite: PageDocument | SiteDocument): Promise<ExportedProjectFile[]> {
   const files: ExportedProjectFile[] = [];
-  const assetById = new Map(originalDoc.assets.map((a) => [a.id, a.dataUrl]));
+  const originalSite = toSiteDocInput(docOrSite);
+  const assetById = new Map<string, string>();
+  for (const a of originalSite.sharedAssets ?? []) {
+    assetById.set(a.id, a.dataUrl);
+  }
+  for (const p of originalSite.pages) {
+    for (const a of p.document.assets ?? []) {
+      if (!assetById.has(a.id)) assetById.set(a.id, a.dataUrl);
+    }
+  }
   const usedCampaignFiles = new Set<string>();
   const extractedMedia = new Map<string, string>();
 
@@ -377,7 +415,8 @@ export async function buildViteProjectFiles(originalDoc: PageDocument): Promise<
     return val;
   };
 
-  const projectDoc = (await rewriteMediaForVite(structuredClone(originalDoc))) as PageDocument;
+  const projectSite = (await rewriteMediaForVite(structuredClone(originalSite))) as SiteDocument;
+  const projectDoc = getSiteHomePage(projectSite).document;
 
   // Include referenced campaign photos in public/assets/campaigns/
   for (const file of usedCampaignFiles) {
@@ -407,18 +446,22 @@ export async function buildViteProjectFiles(originalDoc: PageDocument): Promise<
     // Fallback handled if UI directory unavailable
   }
 
-  // Include archived source files of any code-backed custom bricks used on the page
+  // Include archived source files of any code-backed custom bricks used across all pages
   const allCustomBricks = await listCustomBricks();
   const customMap = new Map(allCustomBricks.map((b) => [b.name, b]));
   const usedTypes = new Set<string>();
-  walkPageBlocks(projectDoc, (b) => usedTypes.add(b.type));
+  const lockedVersions: Record<string, string> = {};
+  for (const page of projectSite.pages) {
+    Object.assign(lockedVersions, page.document.brickVersions ?? {});
+    walkPageBlocks(page.document, (b) => usedTypes.add(b.type));
+  }
 
   const exportedCustomBricks: Array<{ name: string; label: string; kind: 'code' | 'declarative' }> = [];
   for (const typeName of usedTypes) {
     const spec = customMap.get(typeName);
     if (!spec) continue;
     if (isCodeCustomBrick(spec) && spec.codeMeta) {
-      const lockedVer = projectDoc.brickVersions?.[spec.name] || spec.codeMeta.activeVersion || '1.0.0';
+      const lockedVer = lockedVersions[spec.name] || spec.codeMeta.activeVersion || '1.0.0';
       const [schemaSrc, compSrc] = await Promise.all([
         getCodeBrickArtifact(spec.name, lockedVer, 'schema.ts'),
         getCodeBrickArtifact(spec.name, lockedVer, 'index.tsx'),
@@ -605,6 +648,11 @@ export const BrandThemeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   });
 
   files.push({
+    path: 'src/site.schema.json',
+    contentText: JSON.stringify(projectSite, null, 2),
+  });
+
+  files.push({
     path: 'src/page.schema.json',
     contentText: JSON.stringify(projectDoc, null, 2),
   });
@@ -616,15 +664,57 @@ export const BrandThemeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   files.push({
     path: 'src/App.tsx',
-    contentText: `import React from 'react';
-import pageData from './page.schema.json';
+    contentText: `import React, { useEffect, useMemo, useState } from 'react';
+import siteData from './site.schema.json';
 import { BrandThemeProvider } from './theme';
 import { BrickPageRenderer } from './components/BrickRenderer';
 
 export function App() {
+  const [hash, setHash] = useState(() => (typeof window !== 'undefined' ? window.location.hash : ''));
+
+  useEffect(() => {
+    const onHash = () => {
+      setHash(window.location.hash);
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  const pages = siteData.pages as Array<{ id: string; slug: string; title: string; isHome?: boolean; document: any }>;
+  const homePage = pages.find((p) => p.id === siteData.homePageId) ?? pages.find((p) => p.isHome) ?? pages[0]!;
+
+  const activePage = useMemo(() => {
+    const cleaned = hash.replace(/^#/, '').split('?')[0] ?? '';
+    if (!cleaned || cleaned === '/') return homePage;
+    const norm = cleaned.startsWith('/') ? cleaned : '/' + cleaned;
+    return pages.find((p) => p.slug === norm || p.id === cleaned) ?? homePage;
+  }, [hash, homePage, pages]);
+
+  const handleNavigate = (href: string) => {
+    if (href === 'page://__back__') {
+      window.history.back();
+      return;
+    }
+    if (href.startsWith('page://')) {
+      const id = href.slice('page://'.length).trim();
+      const target = pages.find((p) => p.id === id);
+      if (target) {
+        window.location.hash = target.slug === '/' ? '#/' : '#' + target.slug;
+      }
+      return;
+    }
+    if (href.startsWith('/')) {
+      const target = pages.find((p) => p.slug === href);
+      if (target) {
+        window.location.hash = target.slug === '/' ? '#/' : '#' + target.slug;
+      }
+    }
+  };
+
   return (
     <BrandThemeProvider>
-      <BrickPageRenderer doc={pageData as any} />
+      <BrickPageRenderer doc={activePage.document} pages={pages} activePageId={activePage.id} onNavigate={handleNavigate} />
     </BrandThemeProvider>
   );
 }
@@ -990,6 +1080,40 @@ const CouponStripBlock: React.FC<{ p: Record<string, any> }> = ({ p }) => {
 function renderSingleBlock(block: BrickNode, doc: PageDoc): React.ReactNode {
   const p = block.props ?? {};
   switch (block.type) {
+    case 'SiteNavbar': {
+      const links: Array<{ label: string; linkUrl: string }> = Array.isArray(p.links) ? p.links : [];
+      return (
+        <header
+          className={\`\${visClass(p.visibility)} \${p.sticky ? 'sticky top-0 z-40' : ''} border-b px-5 py-3 backdrop-blur-md\`}
+          style={{ backgroundColor: 'var(--brick-surface)', borderColor: 'var(--brick-border)' }}
+        >
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
+            <a href="#/" className="text-base font-bold tracking-tight">
+              {p.brandText || doc.theme?.brandName || doc.title}
+            </a>
+            <nav className="hidden items-center gap-5 text-sm font-medium md:flex">
+              {links.map((lk, idx) => (
+                <a key={\`\${lk.label}-\${idx}\`} href={lk.linkUrl || '#/'} className="hover:opacity-80">
+                  {lk.label}
+                </a>
+              ))}
+            </nav>
+            {p.ctaText && (
+              <a
+                href={p.ctaUrl || '#lead-form'}
+                className="rounded-lg px-4 py-1.5 text-xs font-semibold"
+                style={{
+                  backgroundColor: p.buttonBgColor || 'var(--brick-primary)',
+                  color: p.buttonTextColor || 'var(--brick-on-primary)',
+                }}
+              >
+                {p.ctaText}
+              </a>
+            )}
+          </div>
+        </header>
+      );
+    }
     case 'CountdownBar':
       return <CountdownBlock p={p} />;
     case 'HeroPromo':
@@ -1221,12 +1345,35 @@ function renderSingleBlock(block: BrickNode, doc: PageDoc): React.ReactNode {
   }
 }
 
-export const BrickPageRenderer: React.FC<{ doc: PageDoc }> = ({ doc }) => (
-  <main className="min-h-screen w-full">
-    {(doc.blocks ?? []).map((block) => (
-      <React.Fragment key={block.id}>{renderSingleBlock(block, doc)}</React.Fragment>
-    ))}
-  </main>
-);
+export const BrickPageRenderer: React.FC<{
+  doc: PageDoc;
+  pages?: Array<{ id: string; slug: string; title: string }>;
+  activePageId?: string;
+  onNavigate?: (href: string) => void;
+}> = ({ doc, onNavigate }) => {
+  const handleClick = (e: React.MouseEvent<HTMLElement>) => {
+    const target = e.target instanceof Element ? e.target.closest('a[href]') : null;
+    if (!target) return;
+    const href = target.getAttribute('href') || '';
+    if (href.startsWith('page://') || (href.startsWith('/') && onNavigate)) {
+      e.preventDefault();
+      onNavigate?.(href);
+    } else if (href.startsWith('#') && href.length > 1 && !href.startsWith('#/')) {
+      const el = document.getElementById(href.slice(1));
+      if (el) {
+        e.preventDefault();
+        el.scrollIntoView({ behavior: 'smooth' });
+      }
+    }
+  };
+
+  return (
+    <main className="min-h-screen w-full" onClick={handleClick}>
+      {(doc.blocks ?? []).map((block) => (
+        <React.Fragment key={block.id}>{renderSingleBlock(block, doc)}</React.Fragment>
+      ))}
+    </main>
+  );
+};
 `;
 }

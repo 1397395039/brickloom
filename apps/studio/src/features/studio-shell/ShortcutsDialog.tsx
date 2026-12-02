@@ -9,27 +9,34 @@ interface ShortcutsDialogProps {
 
 const SHORTCUT_GROUPS = [
   {
-    title: '无限画布导航',
+    title: '无限画布导航与排布',
     items: [
       { label: '临时抓手拖动画布', keys: ['Space', '拖拽'] },
       { label: '切换选择 / 抓手工具', keys: ['V', 'H'] },
       { label: '平移画布（支持 X/Y 自由滑动）', keys: ['双指滚动'] },
       { label: '以光标为中心缩放画布', keys: ['⌘', '滚轮 / 捏合'] },
-      { label: '居中适配画板视野', keys: ['⌘', '0'] },
+      { label: '适应全部画板视野', keys: ['⇧1', '⌘0'] },
+      { label: '聚焦当前选中画板 / 区块', keys: ['⇧', '2'] },
       { label: '缩放至 100% / 放大 / 缩小', keys: ['⌘1', '⌘+', '⌘-'] },
+      { label: '多选 / 框选画板批量拖动', keys: ['⇧', '点击 / 拖拽'] },
+      { label: '拖拽画板标题栏克隆整页', keys: ['⌥', '拖拽'] },
     ],
   },
   {
     title: 'AI 与快捷检索',
     items: [
       { label: '聚焦底部 AI 指挥输入框', keys: ['⌘', 'J'] },
-      { label: '打开全局命令与积木搜索面板', keys: ['⌘', 'K'] },
+      { label: '搜页面飞镜跳转 / 搜积木 / 命令', keys: ['⌘', 'K'] },
       { label: '切换画布编辑 / 互动试玩模式', keys: ['⌘', 'I'] },
+      { label: '打开三态画布 / 画板 / 区块右键菜单', keys: ['右键'] },
     ],
   },
   {
-    title: '编辑与历史',
+    title: '跨页剪贴板与区块编辑',
     items: [
+      { label: '复制 / 跨页粘贴 / 创建区块副本', keys: ['⌘C', '⌘V', '⌘D'] },
+      { label: '上下切换选中区块', keys: ['↑', '↓'] },
+      { label: '上下调整区块排序', keys: ['⌥↑', '⌥↓'] },
       { label: '撤销 / 重做操作', keys: ['⌘Z', '⇧⌘Z'] },
       { label: '删除当前选中区块', keys: ['⌫'] },
       { label: '取消选中并收起悬浮面板', keys: ['Esc'] },

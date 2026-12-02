@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { BrickNode } from '@brick/spec';
 import type {
   ProjectArtboardPositions,
   ProjectCanvasLayout,
@@ -39,9 +40,16 @@ interface StudioCanvasState {
   primaryArtboardHeight: number;
   fitViewSeq: number;
   resetLayoutSeq: number;
+  tidyLayoutRequest: { seq: number; mode: 'horizontal' | 'grid' } | null;
   zoomCommand: { seq: number; kind: 'in' | 'out' | 'reset' } | null;
   focusBlockRequest: { seq: number; blockId: string } | null;
+  focusPageRequest: { seq: number; pageId: string } | null;
+  renamePageRequest: { seq: number; pageId: string } | null;
   middlePanRequest: { seq: number; clientX: number; clientY: number } | null;
+  copiedBlock: BrickNode | null;
+  selectedPageIds: string[];
+  lockedPageIds: Record<string, boolean>;
+  canvasToast: { id: number; message: string } | null;
 
   hydrateProjectCanvasState: (projectId: string, layout?: ProjectCanvasLayout) => void;
   setArtboardPositions: (positions: ProjectArtboardPositions) => void;
@@ -67,9 +75,18 @@ interface StudioCanvasState {
   setPrimaryArtboardHeight: (height: number) => void;
   requestFitView: () => void;
   requestResetLayout: () => void;
+  requestTidyLayout: (mode: 'horizontal' | 'grid') => void;
   requestZoom: (kind: 'in' | 'out' | 'reset') => void;
   requestFocusBlock: (blockId: string) => void;
+  requestFocusPage: (pageId: string) => void;
+  requestRenamePage: (pageId: string) => void;
   requestMiddlePan: (clientX: number, clientY: number) => void;
+  setCopiedBlock: (block: BrickNode | null) => void;
+  setSelectedPageIds: (ids: string[]) => void;
+  toggleSelectedPageId: (pageId: string) => void;
+  togglePageLock: (pageId: string) => void;
+  showCanvasToast: (message: string) => void;
+  clearCanvasToast: () => void;
   closeTransientOverlays: () => void;
 }
 
@@ -93,9 +110,16 @@ export const useCanvasStore = create<StudioCanvasState>((set) => ({
   primaryArtboardHeight: 880,
   fitViewSeq: 0,
   resetLayoutSeq: 0,
+  tidyLayoutRequest: null,
   zoomCommand: null,
   focusBlockRequest: null,
+  focusPageRequest: null,
+  renamePageRequest: null,
   middlePanRequest: null,
+  copiedBlock: null,
+  selectedPageIds: [],
+  lockedPageIds: {},
+  canvasToast: null,
 
   hydrateProjectCanvasState: (projectId, layout) =>
     set((s) => ({
@@ -162,17 +186,44 @@ export const useCanvasStore = create<StudioCanvasState>((set) => ({
     ),
   requestFitView: () => set((s) => ({ fitViewSeq: s.fitViewSeq + 1 })),
   requestResetLayout: () => set((s) => ({ resetLayoutSeq: s.resetLayoutSeq + 1 })),
+  requestTidyLayout: (mode) =>
+    set((s) => ({ tidyLayoutRequest: { seq: (s.tidyLayoutRequest?.seq ?? 0) + 1, mode } })),
   requestZoom: (kind) =>
     set((s) => ({ zoomCommand: { seq: (s.zoomCommand?.seq ?? 0) + 1, kind } })),
   requestFocusBlock: (blockId) =>
     set((s) => ({
       focusBlockRequest: { seq: (s.focusBlockRequest?.seq ?? 0) + 1, blockId },
     })),
+  requestFocusPage: (pageId) =>
+    set((s) => ({
+      focusPageRequest: { seq: (s.focusPageRequest?.seq ?? 0) + 1, pageId },
+    })),
+  requestRenamePage: (pageId) =>
+    set((s) => ({
+      renamePageRequest: { seq: (s.renamePageRequest?.seq ?? 0) + 1, pageId },
+    })),
   requestMiddlePan: (clientX, clientY) =>
     set((s) => ({
       middlePanRequest: { seq: (s.middlePanRequest?.seq ?? 0) + 1, clientX, clientY },
       isCanvasPanning: true,
     })),
+  setCopiedBlock: (copiedBlock) => set({ copiedBlock }),
+  setSelectedPageIds: (selectedPageIds) => set({ selectedPageIds }),
+  toggleSelectedPageId: (pageId) =>
+    set((s) => ({
+      selectedPageIds: s.selectedPageIds.includes(pageId)
+        ? s.selectedPageIds.filter((id) => id !== pageId)
+        : [...s.selectedPageIds, pageId],
+    })),
+  togglePageLock: (pageId) =>
+    set((s) => ({
+      lockedPageIds: {
+        ...s.lockedPageIds,
+        [pageId]: !s.lockedPageIds[pageId],
+      },
+    })),
+  showCanvasToast: (message) => set({ canvasToast: { id: Date.now(), message } }),
+  clearCanvasToast: () => set({ canvasToast: null }),
   closeTransientOverlays: () =>
     set({ activeRailPanel: null, aiDockView: 'none', commandPaletteOpen: false }),
 }));
