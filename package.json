@@ -1,6 +1,6 @@
 {
   "name": "brickloom",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "description": "Schema-First AI & Visual Marketing Page Builder with sandboxed React/TSX bricks, dynamic npm UI library reflection, OKLCH theming, one-click deploy, and MCP server.",
   "keywords": [
     "page-builder",
