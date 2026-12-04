@@ -61,6 +61,7 @@ import {
   type SubPagePresetId,
 } from '../features/projects/projectStore.js';
 import { PublishModal } from '../features/publish/PublishModal.js';
+import { AdminAuthModal } from '../features/studio-shell/AdminAuthModal.js';
 import { CanvasActionBar } from '../features/studio-shell/CanvasActionBar.js';
 import { CanvasToolRail } from '../features/studio-shell/CanvasToolRail.js';
 import { CommandPalette } from '../features/studio-shell/CommandPalette.js';
@@ -117,6 +118,8 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   const [apiModalOpen, setApiModalOpen] = useState(false);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [adminAuthOpen, setAdminAuthOpen] = useState(false);
+  const [adminAuthReason, setAdminAuthReason] = useState('');
   const [exportingZip, setExportingZip] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -864,6 +867,16 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     };
   }, [initialDoc]);
 
+  // Listen for 401 auth-required notifications from same-origin `/api/*` requests
+  useEffect(() => {
+    const onAuthRequired = () => {
+      setAdminAuthReason('服务端已启用 BRICK_ADMIN_TOKEN 访问控制，请输入有效令牌后继续操作。');
+      setAdminAuthOpen(true);
+    };
+    window.addEventListener('brick:auth-required', onAuthRequired);
+    return () => window.removeEventListener('brick:auth-required', onAuthRequired);
+  }, []);
+
   // Sync persisted custom components from backend store on mount
   useEffect(() => {
     let active = true;
@@ -1067,6 +1080,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   const openApiConfig = useCallback(() => setApiModalOpen(true), []);
   const openProjectsModal = useCallback(() => setProjectsModalOpen(true), []);
   const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
+  const openAdminAuth = useCallback(() => {
+    setAdminAuthReason('');
+    setAdminAuthOpen(true);
+  }, []);
   const openPreview = useCallback(() => {
     flushPersistNow(currentDocRef.current);
     onOpenPreview();
@@ -1357,6 +1374,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       onOpenPreview: openPreview,
       onOpenPublish: openPublishModal,
       onOpenShortcuts: openShortcuts,
+      onOpenAdminAuth: openAdminAuth,
       onExportHtml: handleExportHtml,
       onExportZip: () => {
         void handleExportZip();
@@ -1411,6 +1429,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       openPreview,
       openPublishModal,
       openShortcuts,
+      openAdminAuth,
       handleExportHtml,
       handleExportZip,
       exportingZip,
@@ -1541,6 +1560,37 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
           document={currentDoc}
           site={site}
           onRestoreDocument={handleRestorePublishedDoc}
+          onLocateIssue={(targetPageId, blockId) => {
+            setPublishModalOpen(false);
+            if (blockId) {
+              handleSelectBlockById(targetPageId, blockId);
+            } else {
+              if (targetPageId !== activePageIdRef.current) {
+                handleSelectPage(targetPageId);
+              }
+              window.setTimeout(() => useCanvasStore.getState().requestFocusPage(targetPageId), 60);
+            }
+          }}
+        />
+      )}
+
+      {adminAuthOpen && (
+        <AdminAuthModal
+          open={adminAuthOpen}
+          reason={adminAuthReason}
+          onClose={() => setAdminAuthOpen(false)}
+          onAuthenticated={() => {
+            useCanvasStore.getState().showCanvasToast('服务端鉴权令牌已生效', { tone: 'success' });
+            void fetch('/api/custom-bricks')
+              .then((r) => (r.ok ? r.json() : null))
+              .then((data) => {
+                if (data?.items && Array.isArray(data.items)) {
+                  setCustomBricks(data.items as CustomBrickSpec[]);
+                  saveCachedCustomBricks(data.items as CustomBrickSpec[]);
+                }
+              })
+              .catch(() => {});
+          }}
         />
       )}
 
@@ -1552,6 +1602,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         projects={projects}
         activeProjectId={activeProjectId}
         currentDocument={currentDoc}
+        currentSite={site}
         onSwitchProject={handleSwitchProject}
         onCreateFromTemplate={handleCreateProjectFromTemplate}
         onDuplicateProject={handleDuplicateProject}

@@ -55,6 +55,7 @@ export interface StudioContextValue {
   onOpenPreview: () => void;
   onOpenPublish: () => void;
   onOpenShortcuts: () => void;
+  onOpenAdminAuth: () => void;
   onExportHtml: () => void;
   onExportZip: () => void;
   exportingZip: boolean;

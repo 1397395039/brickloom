@@ -110,7 +110,11 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
       setActivePageId(matched.id);
     };
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    window.addEventListener('popstate', onHash);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('popstate', onHash);
+    };
   }, [site]);
 
   useEffect(() => {
@@ -171,7 +175,11 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
           ? `${baseHash}?block=${encodeURIComponent(targetBlockId)}`
           : baseHash;
         if (window.location.hash !== nextHash) {
-          window.history.replaceState(null, '', nextHash);
+          if (pushHistory) {
+            window.history.pushState(null, '', nextHash);
+          } else {
+            window.history.replaceState(null, '', nextHash);
+          }
         }
       }
       if (!targetBlockId) {
@@ -333,7 +341,7 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
 
           <button
             type="button"
-            onClick={() => downloadStandaloneHtml(doc, customBricks)}
+            onClick={() => downloadStandaloneHtml(site, customBricks)}
             className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0071e3] px-3.5 text-[12px] font-semibold text-white shadow-[0_1px_2px_rgba(0,113,227,0.3)] transition hover:bg-[#0077ed] active:scale-[0.97]"
           >
             <FileDown className="h-3.5 w-3.5" />

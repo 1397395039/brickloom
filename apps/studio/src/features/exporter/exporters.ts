@@ -141,10 +141,16 @@ function renderBlockHtml(
   if (depth > 6) return '';
   const p = (block.props ?? {}) as Record<string, any>;
   const vc = visClass(p.visibility);
-  const apiBindingAttr =
+  const sanitizedApiBinding =
     p.apiBinding && p.apiBinding.enabled
-      ? ` data-brick-api="${esc(JSON.stringify(p.apiBinding))}"`
-      : '';
+      ? {
+          ...p.apiBinding,
+          headers: Array.isArray(p.apiBinding.headers) ? [] : {},
+        }
+      : null;
+  const apiBindingAttr = sanitizedApiBinding
+    ? ` data-brick-api="${esc(JSON.stringify(sanitizedApiBinding))}"`
+    : '';
   const wrapStart = `<div data-brick-id="${esc(block.id)}" data-brick-type="${esc(block.type)}"${apiBindingAttr}${buildBlockStyleVars(p)}>`;
   const wrapEnd = `</div>`;
 
@@ -321,7 +327,7 @@ function renderBlockHtml(
       case 'LeadForm':
         return `<section id="lead-form" class="brick-section ${vc}">
         <div class="container narrow">
-          <form class="form-card" data-brick-form data-webhook="${esc(p.webhookUrl || '')}" data-success="${esc(p.successMessage || '提交成功')}">
+          <form class="form-card" data-brick-form data-webhook="" data-success="${esc(p.successMessage || '提交成功')}">
             <h2 class="sec-h2" style="text-align:center;" data-prop="title">${esc(p.title)}</h2>
             <p class="sec-sub" style="text-align:center;" data-prop="subtitle">${esc(p.subtitle)}</p>
             <div class="form-row">
@@ -731,7 +737,7 @@ ${bodyHtml}
       }
     });
   };
-  const apiCfg = ${JSON.stringify(doc.dataSource ?? null).replace(/</g, '\\u003c')};
+  const apiCfg = ${JSON.stringify(doc.dataSource ? { ...doc.dataSource, headers: [] } : null).replace(/</g, '\\u003c')};
   const wrappers = Array.from(document.querySelectorAll('[data-brick-type]'));
   const applyPageData = (data) => {
     if (!data) return;
@@ -822,41 +828,82 @@ ${bodyHtml}
       form.reset();
     });
   });
+  const scrollToBlockOrTop = (blockId) => {
+    const clean = String(blockId || '').trim().replace(/^#+/, '');
+    if (clean) {
+      const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(clean) : clean.replace(/["\\\\]/g, '\\\\$&');
+      const targetEl = document.querySelector('[data-brick-id="' + escaped + '"]') || document.getElementById(clean);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return true;
+      }
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    return false;
+  };
+  const parseBlockQuery = (rawHash) => {
+    const qIdx = String(rawHash || '').indexOf('?');
+    if (qIdx < 0) return '';
+    return new URLSearchParams(String(rawHash).slice(qIdx + 1)).get('block') || '';
+  };
   const sitePages = Array.from(document.querySelectorAll('[data-brick-page-id]'));
-  if (sitePages.length > 1) {
-    const showPageBySlug = (rawSlug) => {
-      const cleaned = String(rawSlug || '/').replace(/^#/, '').split('?')[0] || '/';
-      const norm = cleaned === '/' ? '/' : (cleaned.startsWith('/') ? cleaned : '/' + cleaned);
-      let matched = sitePages.find((el) => el.getAttribute('data-brick-page-slug') === norm || el.getAttribute('data-brick-page-id') === cleaned);
-      if (!matched) matched = sitePages[0];
-      sitePages.forEach((el) => {
-        if (el === matched) {
-          el.removeAttribute('hidden');
-          const t = el.getAttribute('data-brick-page-title');
-          if (t) document.title = t;
-        } else {
-          el.setAttribute('hidden', '');
-        }
-      });
-    };
-    const syncHash = () => showPageBySlug(window.location.hash || '/');
-    window.addEventListener('hashchange', () => { syncHash(); window.scrollTo({ top: 0, behavior: 'auto' }); });
-    document.addEventListener('click', (e) => {
-      const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-      if (!a) return;
-      const href = a.getAttribute('href') || '';
-      if (href === 'page://__back__') { e.preventDefault(); window.history.back(); return; }
-      if (href.startsWith('page://')) {
-        e.preventDefault();
-        const pid = href.slice(7).trim();
-        const dest = sitePages.find((el) => el.getAttribute('data-brick-page-id') === pid);
-        if (dest) {
-          const slug = dest.getAttribute('data-brick-page-slug') || '/';
-          window.location.hash = slug === '/' ? '#/' : '#' + slug;
-        }
+  const showPageBySlug = (rawHash) => {
+    if (sitePages.length <= 1) return;
+    const cleaned = String(rawHash || '/').replace(/^#/, '').split('?')[0] || '/';
+    const norm = cleaned === '/' ? '/' : (cleaned.startsWith('/') ? cleaned : '/' + cleaned);
+    let matched = sitePages.find((el) => el.getAttribute('data-brick-page-slug') === norm || el.getAttribute('data-brick-page-id') === cleaned);
+    if (!matched) matched = sitePages[0];
+    sitePages.forEach((el) => {
+      if (el === matched) {
+        el.removeAttribute('hidden');
+        const t = el.getAttribute('data-brick-page-title');
+        if (t) document.title = t;
+      } else {
+        el.setAttribute('hidden', '');
       }
     });
-    syncHash();
+    const blockId = parseBlockQuery(rawHash);
+    if (blockId) {
+      setTimeout(() => scrollToBlockOrTop(blockId), 40);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  };
+  document.addEventListener('click', (e) => {
+    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a) return;
+    const href = (a.getAttribute('href') || '').trim();
+    if (href === 'page://__back__') { e.preventDefault(); window.history.back(); return; }
+    if (href.startsWith('page://')) {
+      e.preventDefault();
+      const rest = href.slice(7).trim();
+      const hashIdx = rest.indexOf('#');
+      const pid = (hashIdx >= 0 ? rest.slice(0, hashIdx) : rest).trim();
+      const targetBlockId = hashIdx >= 0 ? rest.slice(hashIdx + 1).trim().replace(/^#+/, '') : '';
+      const dest = sitePages.find((el) => el.getAttribute('data-brick-page-id') === pid);
+      if (dest) {
+        const slug = dest.getAttribute('data-brick-page-slug') || '/';
+        const baseHash = slug === '/' ? '#/' : '#' + slug;
+        const nextHash = targetBlockId ? baseHash + '?block=' + encodeURIComponent(targetBlockId) : baseHash;
+        if (window.location.hash !== nextHash) {
+          window.location.hash = nextHash;
+        } else {
+          scrollToBlockOrTop(targetBlockId);
+        }
+      } else if (targetBlockId) {
+        scrollToBlockOrTop(targetBlockId);
+      }
+      return;
+    }
+    if (href.startsWith('#') && href.length > 1 && !href.startsWith('#/')) {
+      if (scrollToBlockOrTop(href.slice(1))) {
+        e.preventDefault();
+      }
+    }
+  });
+  if (sitePages.length > 1) {
+    window.addEventListener('hashchange', () => showPageBySlug(window.location.hash || '/'));
+    showPageBySlug(window.location.hash || '/');
   }
 </script>
 </body>

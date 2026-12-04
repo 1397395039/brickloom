@@ -11,6 +11,7 @@ import {
   FileDown,
   Files,
   FolderOpen,
+  KeyRound,
   Keyboard,
   Layers,
   Link2,
@@ -69,6 +70,7 @@ export const StudioHeader: React.FC = () => {
     onOpenPreview,
     onOpenPublish,
     onOpenShortcuts,
+    onOpenAdminAuth,
     onExportHtml,
     onExportZip,
   } = useStudioContext();
@@ -528,6 +530,24 @@ export const StudioHeader: React.FC = () => {
                 </button>
 
                 <div className="my-1.5 h-px bg-black/[0.06]" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    onOpenAdminAuth();
+                  }}
+                  className="mt-0.5 flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[12px] font-medium text-[#1d1d1f] transition hover:bg-black/[0.045]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <KeyRound className="h-3.5 w-3.5 text-[#6e6e73]" />
+                    <span>服务端令牌与租户</span>
+                  </span>
+                  <span className="rounded bg-black/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-[#6e6e73]">
+                    Auth
+                  </span>
+                </button>
 
                 <button
                   type="button"

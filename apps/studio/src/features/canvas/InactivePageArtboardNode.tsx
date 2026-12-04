@@ -346,19 +346,19 @@ export const InactivePageArtboardNode: React.FC<NodeProps<InactivePageArtboardNo
         className={`group/page flex flex-col ${isRecentlyCreated ? 'brick-artboard-enter' : ''}`}
         style={{ width }}
       >
-        {/* Left/Right Route Flow Handles */}
+        {/* Hidden React Flow Handles (precise button/module anchors are rendered by RouteFlowEdge) */}
         <Handle
           type="target"
           position={Position.Left}
           id="route-in"
-          className="!h-3 !w-3 !border-2 !border-white !bg-[#0071e3]/75 !opacity-0 transition-opacity group-hover/page:!opacity-100"
+          className="!pointer-events-none !h-2 !w-2 !opacity-0"
           style={{ top: 180 }}
         />
         <Handle
           type="source"
           position={Position.Right}
           id="route-out"
-          className="!h-3 !w-3 !border-2 !border-white !bg-[#0071e3]/75 !opacity-0 transition-opacity group-hover/page:!opacity-100"
+          className="!pointer-events-none !h-2 !w-2 !opacity-0"
           style={{ top: 180 }}
         />
 

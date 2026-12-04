@@ -17,6 +17,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import {
   CAMPAIGN_TEMPLATES,
   downloadPageDocumentJson,
+  downloadSiteDocumentJson,
   parseImportedPageJson,
   type StudioProjectRecord,
 } from './projectStore.js';
@@ -27,6 +28,7 @@ interface ProjectsModalProps {
   projects: StudioProjectRecord[];
   activeProjectId: string;
   currentDocument: PageDocument;
+  currentSite?: SiteDocument;
   onSwitchProject: (projectId: string) => void;
   onCreateFromTemplate: (templateId: string) => void;
   onDuplicateProject: (projectId: string) => void;
@@ -42,6 +44,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
   projects,
   activeProjectId,
   currentDocument,
+  currentSite,
   onSwitchProject,
   onCreateFromTemplate,
   onDuplicateProject,
@@ -322,11 +325,19 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => downloadPageDocumentJson(currentDocument)}
+                  onClick={() =>
+                    currentSite
+                      ? downloadSiteDocumentJson(currentSite)
+                      : downloadPageDocumentJson(currentDocument)
+                  }
                   className="liquid-glass-chip inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[11.5px] font-medium"
                 >
                   <Download className="h-3.5 w-3.5 text-[#6e6e73]" />
-                  <span>导出当前 Schema JSON</span>
+                  <span>
+                    {currentSite && currentSite.pages.length > 1
+                      ? `导出全站 Schema JSON (${currentSite.pages.length}页)`
+                      : '导出当前 Schema JSON'}
+                  </span>
                 </button>
               </div>
 

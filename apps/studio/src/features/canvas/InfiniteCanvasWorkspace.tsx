@@ -1089,6 +1089,8 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
           store.setCanvasTool('hand');
         } else if (key === 'v') {
           store.setCanvasTool('select');
+        } else if (key === 'w') {
+          store.toggleWireMode();
         }
         return;
       }

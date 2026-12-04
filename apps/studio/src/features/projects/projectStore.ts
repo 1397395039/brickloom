@@ -512,3 +512,16 @@ export function downloadPageDocumentJson(doc: PageDocument) {
   a.remove();
   URL.revokeObjectURL(url);
 }
+
+export function downloadSiteDocumentJson(site: SiteDocument) {
+  const blob = new Blob([JSON.stringify(site, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const safeName = (site.name || 'site').replace(/[\\/:*?"<>|\s]+/g, '-');
+  a.href = url;
+  a.download = `${safeName}.site.schema.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

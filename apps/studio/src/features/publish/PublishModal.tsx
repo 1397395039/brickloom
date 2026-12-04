@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Cloud,
   Copy,
+  Crosshair,
   Download,
   ExternalLink,
   Globe,
@@ -38,6 +39,7 @@ interface PublishModalProps {
   document: PageDocument;
   site?: SiteDocument;
   onRestoreDocument: (doc: PageDocument, restoredSite?: SiteDocument) => void;
+  onLocateIssue?: (pageId: string, blockId?: string) => void;
 }
 
 const CATEGORY_LABELS: Record<PreflightCategory, string> = {
@@ -54,6 +56,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   document: pageDoc,
   site: siteDoc,
   onRestoreDocument,
+  onLocateIssue,
 }) => {
   const [activeTab, setActiveTab] = useState<'publish' | 'history'>('publish');
   const [providers, setProviders] = useState<DeployProviderInfo[]>([]);
@@ -443,12 +446,18 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                 </button>
               </div>
 
-              {/* 4-Category Check Cards */}
+              {/* 5-Category Check Cards */}
               <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-                {(Object.keys(CATEGORY_LABELS) as PreflightCategory[]).map((cat) => {
+                {(Object.keys(CATEGORY_LABELS) as PreflightCategory[]).map((cat, catIdx, arr) => {
                   const items = groupedChecks[cat];
+                  const isLastOdd = arr.length % 2 === 1 && catIdx === arr.length - 1;
                   return (
-                    <div key={cat} className="rounded-xl border border-[#e5e7eb] bg-white p-3.5">
+                    <div
+                      key={cat}
+                      className={`rounded-xl border border-[#e5e7eb] bg-white p-3.5 ${
+                        isLastOdd ? 'md:col-span-2' : ''
+                      }`}
+                    >
                       <div className="mb-2 flex items-center justify-between text-xs font-bold text-[#0f1419]">
                         <span>{CATEGORY_LABELS[cat]}</span>
                         <span className="font-mono text-[10.5px] text-[#6b7280]">{items.length} 项</span>
@@ -457,35 +466,55 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                         {items.length === 0 ? (
                           <div className="text-[11px] text-[#6b7280]">检测中…</div>
                         ) : (
-                          items.map((ck) => (
-                            <div
-                              key={ck.id}
-                              className={`rounded-lg border p-2.5 text-[11px] ${
-                                ck.status === 'passed'
-                                  ? 'border-[#dcfce7] bg-[#f0fdf4]/70 text-[#166534]'
-                                  : ck.status === 'warning'
-                                    ? 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]'
-                                    : 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
-                              }`}
-                            >
-                              <div className="flex items-start gap-1.5 font-semibold">
-                                {ck.status === 'passed' ? (
-                                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#16a34a]" />
-                                ) : ck.status === 'warning' ? (
-                                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d97706]" />
-                                ) : (
-                                  <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#dc2626]" />
+                          items.map((ck) => {
+                            const canLocate = Boolean(
+                              onLocateIssue &&
+                                ck.status !== 'passed' &&
+                                (ck.pageId || (ck.blockId && siteDoc?.homePageId)),
+                            );
+                            const locatePageId = ck.pageId || siteDoc?.homePageId || '';
+                            return (
+                              <div
+                                key={ck.id}
+                                className={`rounded-lg border p-2.5 text-[11px] ${
+                                  ck.status === 'passed'
+                                    ? 'border-[#dcfce7] bg-[#f0fdf4]/70 text-[#166534]'
+                                    : ck.status === 'warning'
+                                      ? 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]'
+                                      : 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex items-start gap-1.5 font-semibold">
+                                    {ck.status === 'passed' ? (
+                                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#16a34a]" />
+                                    ) : ck.status === 'warning' ? (
+                                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d97706]" />
+                                    ) : (
+                                      <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#dc2626]" />
+                                    )}
+                                    <span>{ck.title}</span>
+                                  </div>
+                                  {canLocate && locatePageId && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onLocateIssue?.(locatePageId, ck.blockId)}
+                                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-white/90 px-2 py-0.5 text-[10.5px] font-semibold text-[#0071e3] shadow-xs ring-1 ring-[#0071e3]/25 transition hover:bg-[#0071e3] hover:text-white"
+                                    >
+                                      <Crosshair className="h-3 w-3" />
+                                      <span>定位修复</span>
+                                    </button>
+                                  )}
+                                </div>
+                                <p className="mt-1 pl-5 leading-relaxed opacity-90">{ck.detail}</p>
+                                {ck.fixHint && (
+                                  <p className="mt-1 pl-5 font-medium underline decoration-dotted">
+                                    修复建议：{ck.fixHint}
+                                  </p>
                                 )}
-                                <span>{ck.title}</span>
                               </div>
-                              <p className="mt-1 pl-5 leading-relaxed opacity-90">{ck.detail}</p>
-                              {ck.fixHint && (
-                                <p className="mt-1 pl-5 font-medium underline decoration-dotted">
-                                  修复建议：{ck.fixHint}
-                                </p>
-                              )}
-                            </div>
-                          ))
+                            );
+                          })
                         )}
                       </div>
                     </div>
