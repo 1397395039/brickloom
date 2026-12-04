@@ -39,7 +39,7 @@ import {
 export function createBrickMcpServer(workspaceRoot?: string) {
   const server = new McpServer({
     name: 'brick-mcp-server',
-    version: '0.0.5',
+    version: '0.0.6',
   });
 
   // --- 1. Builder / Live Discovery Side ---

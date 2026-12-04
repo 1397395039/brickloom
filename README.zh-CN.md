@@ -10,7 +10,7 @@
 
 **Schema-First AI 多页面可视化营销应用搭建平台 —— 从一句话需求到可上线多页站点，分钟级交付。**
 
-[![Version](https://img.shields.io/badge/Version-0.0.5-0052FF)](./package.json)
+[![Version](https://img.shields.io/badge/Version-0.0.6-0052FF)](./package.json)
 [![CI](https://github.com/1397395039/brickloom/actions/workflows/ci.yml/badge.svg)](./.github/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
