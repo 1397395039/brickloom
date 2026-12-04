@@ -10,7 +10,7 @@ import {
   type PageDocument,
   type SiteDocument,
 } from '@brick/spec';
-import { offloadDocumentBlobsToIndexedDb } from './assetDb.js';
+import { offloadDocumentBlobsToIndexedDb, offloadSiteBlobsToIndexedDb } from './assetDb.js';
 
 const STORAGE_KEY = 'brick_studio_current_page_v2';
 const SITE_STORAGE_KEY = 'brick_studio_current_site_v2';
@@ -176,6 +176,20 @@ export function saveSiteDocument(site: SiteDocument): SaveDocumentResult {
     }
     window.localStorage.setItem(SITE_STORAGE_KEY, serialized);
     lastSavedSiteSerialized = serialized;
+    // Proactively offload large Base64 blobs across sharedAssets & all pages into IndexedDB
+    void offloadSiteBlobsToIndexedDb(site)
+      .then((compactSite) => {
+        if (compactSite !== site) {
+          try {
+            const compactStr = JSON.stringify(compactSite);
+            window.localStorage.setItem(SITE_STORAGE_KEY, compactStr);
+            lastSavedSiteSerialized = compactStr;
+          } catch {
+            // Ignore secondary compact mirror write error
+          }
+        }
+      })
+      .catch(() => {});
     return { ok: true };
   } catch (err: any) {
     const isQuota =
@@ -184,19 +198,14 @@ export function saveSiteDocument(site: SiteDocument): SaveDocumentResult {
       err?.code === 1014 ||
       /quota/i.test(String(err?.message || ''));
     if (isQuota) {
-      // Offload large Base64 assets across pages to IndexedDB and retry compact site save
-      void Promise.all(site.pages.map((p) => offloadDocumentBlobsToIndexedDb(p.document)))
-        .then((compactDocs) => {
-          const compactSite: SiteDocument = {
-            ...site,
-            pages: site.pages.map((p, idx) => ({ ...p, document: compactDocs[idx] ?? p.document })),
-          };
+      void offloadSiteBlobsToIndexedDb(site)
+        .then((compactSite) => {
           try {
             const compactStr = JSON.stringify(compactSite);
             window.localStorage.setItem(SITE_STORAGE_KEY, compactStr);
             lastSavedSiteSerialized = compactStr;
           } catch {
-            // Still exceeded; caller surfaces quota warning
+            // Still exceeded; caller surfaces quota warning if IndexedDB also unavailable
           }
         })
         .catch(() => {});

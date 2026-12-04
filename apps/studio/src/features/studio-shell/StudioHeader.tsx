@@ -11,7 +11,9 @@ import {
   FileDown,
   Files,
   FolderOpen,
+  KeyRound,
   Keyboard,
+  Languages,
   Layers,
   Link2,
   Monitor,
@@ -22,23 +24,26 @@ import {
   Search,
   Share,
   Smartphone,
+  Store,
   Tablet,
   Undo2,
 } from 'lucide-react';
+import { useStudioI18n } from '../../i18n/index.js';
 import { useCanvasStore, type CanvasViewportPreset } from '../canvas/canvasStore.js';
+import { useSiteHistoryStore } from '../canvas/siteHistory.js';
 import { useStudioContext } from '../canvas/StudioContext.js';
 
 const usePuckHeader = createUsePuck();
 
 const VIEWPORT_ITEMS: Array<{
   id: CanvasViewportPreset;
-  label: string;
+  labelKey: 'viewportH5' | 'viewportTablet' | 'viewportPc';
   title: string;
   icon: React.ReactNode;
 }> = [
-  { id: 'h5', label: 'H5', title: '手机 H5 画板 (375px)', icon: <Smartphone className="h-3.5 w-3.5" /> },
-  { id: 'tablet', label: '平板', title: '平板画板 (768px)', icon: <Tablet className="h-3.5 w-3.5" /> },
-  { id: 'pc', label: 'PC', title: '桌面 PC 画板 (1280px)', icon: <Monitor className="h-3.5 w-3.5" /> },
+  { id: 'h5', labelKey: 'viewportH5', title: '手机 H5 画板 (375px)', icon: <Smartphone className="h-3.5 w-3.5" /> },
+  { id: 'tablet', labelKey: 'viewportTablet', title: '平板画板 (768px)', icon: <Tablet className="h-3.5 w-3.5" /> },
+  { id: 'pc', labelKey: 'viewportPc', title: '桌面 PC 画板 (1280px)', icon: <Monitor className="h-3.5 w-3.5" /> },
 ];
 
 /**
@@ -66,12 +71,17 @@ export const StudioHeader: React.FC = () => {
     onOpenApiConfig,
     onOpenProjects,
     onOpenBrickWorkbench,
+    onOpenMarketplace,
     onOpenPreview,
     onOpenPublish,
     onOpenShortcuts,
+    onOpenAdminAuth,
+    onSiteUndo,
+    onSiteRedo,
     onExportHtml,
     onExportZip,
   } = useStudioContext();
+  const { locale, toggleLocale, t } = useStudioI18n();
 
   const dispatch = usePuckHeader((s) => s.dispatch);
   const history = usePuckHeader((s) => s.history);
@@ -86,6 +96,10 @@ export const StudioHeader: React.FC = () => {
   const toggleWireMode = useCanvasStore((s) => s.toggleWireMode);
   const toggleRailPanel = useCanvasStore((s) => s.toggleRailPanel);
   const setCommandPaletteOpen = useCanvasStore((s) => s.setCommandPaletteOpen);
+  const siteCanUndo = useSiteHistoryStore((s) => s.canUndo);
+  const siteCanRedo = useSiteHistoryStore((s) => s.canRedo);
+  const siteUndoLabel = useSiteHistoryStore((s) => s.undoLabel);
+  const siteRedoLabel = useSiteHistoryStore((s) => s.redoLabel);
 
   useEffect(() => {
     onCanvasPreviewModeChange(previewMode === 'interactive' ? 'interactive' : 'edit');
@@ -174,12 +188,12 @@ export const StudioHeader: React.FC = () => {
         <button
           type="button"
           onClick={onOpenProjects}
-          aria-label="项目管理与模板中心"
+          aria-label={t('projects')}
           title="切换活动项目、套用行业模板或导入导出 Schema JSON"
           className="liquid-glass-chip inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-[9px] px-2 text-[11.5px] font-medium active:scale-[0.97]"
         >
           <FolderOpen className="h-3.5 w-3.5 text-[#6e6e73]" />
-          <span className="hidden xl:inline">项目</span>
+          <span className="hidden xl:inline">{t('projects')}</span>
           <span className="rounded bg-black/[0.06] px-1 text-[10px] font-semibold tabular-nums text-[#3a3a3c]">
             {projectCount}
           </span>
@@ -195,28 +209,33 @@ export const StudioHeader: React.FC = () => {
           <Files className="h-3.5 w-3.5 text-[#0071e3]" />
           <span className="max-w-[96px] truncate">{activePage.title}</span>
           <span className="rounded bg-[#0071e3]/10 px-1 text-[10px] font-semibold tabular-nums text-[#0071e3]">
-            {site.pages.length}页
+            {site.pages.length}
+            {t('pagesUnit')}
           </span>
         </button>
 
-        {/* Undo / Redo */}
+        {/* Unified Site-Level Undo / Redo */}
         <div className="flex items-center rounded-[9px] bg-black/[0.045] p-0.5 ring-1 ring-black/[0.04]">
           <button
             type="button"
-            disabled={!history.hasPast}
-            onClick={() => history.back()}
-            aria-label="撤销"
-            title="撤销 (⌘Z)"
+            disabled={!siteCanUndo && !history.hasPast}
+            onClick={() => {
+              if (!onSiteUndo()) history.back();
+            }}
+            aria-label={t('undo')}
+            title={siteCanUndo ? `${t('undo')}：${siteUndoLabel || ''} (⌘Z)` : `${t('undo')} (⌘Z)`}
             className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] text-[#1d1d1f] transition hover:bg-white hover:shadow-xs active:scale-[0.94] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:shadow-none"
           >
             <Undo2 className="h-3.5 w-3.5" strokeWidth={1.85} />
           </button>
           <button
             type="button"
-            disabled={!history.hasFuture}
-            onClick={() => history.forward()}
-            aria-label="重做"
-            title="重做 (⇧⌘Z)"
+            disabled={!siteCanRedo && !history.hasFuture}
+            onClick={() => {
+              if (!onSiteRedo()) history.forward();
+            }}
+            aria-label={t('redo')}
+            title={siteCanRedo ? `${t('redo')}：${siteRedoLabel || ''} (⇧⌘Z)` : `${t('redo')} (⇧⌘Z)`}
             className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] text-[#1d1d1f] transition hover:bg-white hover:shadow-xs active:scale-[0.94] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:shadow-none"
           >
             <Redo2 className="h-3.5 w-3.5" strokeWidth={1.85} />
@@ -268,10 +287,14 @@ export const StudioHeader: React.FC = () => {
                     saveError ? 'bg-[#ff3b30]' : justSaved ? 'bg-[#34c759]' : 'bg-[#34c759]/65'
                   }`}
                 />
-                <span>{saveError ? '存储异常' : justSaved ? '刚刚已保存' : '已自动保存'}</span>
+                <span>
+                  {saveError ? t('saveError') : justSaved ? t('savedJustNow') : t('savedAuto')}
+                </span>
               </span>
               <span className="opacity-40">·</span>
-              <span>{blockCount} 块</span>
+              <span>
+                {blockCount} {t('blocksUnit')}
+              </span>
             </div>
           </div>
         </button>
@@ -281,10 +304,10 @@ export const StudioHeader: React.FC = () => {
             type="button"
             onClick={onRetrySave}
             title={saveError}
-            aria-label="存储异常，点击重试保存"
+            aria-label={t('retrySave')}
             className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[#ff3b30]/12 px-2 text-[10.5px] font-semibold text-[#d70015] ring-1 ring-[#ff3b30]/25 transition hover:bg-[#ff3b30]/18"
           >
-            <span>重试保存</span>
+            <span>{t('retrySave')}</span>
           </button>
         )}
       </div>
@@ -311,7 +334,7 @@ export const StudioHeader: React.FC = () => {
                 }`}
               >
                 <span className={active ? 'text-[#0071e3]' : ''}>{vp.icon}</span>
-                <span className="hidden sm:inline">{vp.label}</span>
+                <span className="hidden sm:inline">{t(vp.labelKey)}</span>
               </button>
             );
           })}
@@ -329,7 +352,7 @@ export const StudioHeader: React.FC = () => {
           }`}
         >
           <Columns2 className="h-3.5 w-3.5" />
-          <span className="hidden lg:inline">双端画板</span>
+          <span className="hidden lg:inline">{t('dualArtboard')}</span>
         </button>
 
         <div className="mx-0.5 hidden h-4 w-px bg-black/[0.09] lg:block" />
@@ -350,7 +373,7 @@ export const StudioHeader: React.FC = () => {
             }`}
           >
             <Pencil className="h-3 w-3" strokeWidth={1.9} />
-            <span>编辑</span>
+            <span>{t('modeEdit')}</span>
           </button>
           <button
             type="button"
@@ -363,7 +386,7 @@ export const StudioHeader: React.FC = () => {
             }`}
           >
             <MousePointerClick className="h-3 w-3" strokeWidth={1.9} />
-            <span>试玩</span>
+            <span>{t('modePlay')}</span>
           </button>
         </div>
 
@@ -374,7 +397,7 @@ export const StudioHeader: React.FC = () => {
           title={
             wireMode
               ? '原型连线模式已开启：从任意按钮蓝色 + 拖出连线到模块或整页（Esc 退出）'
-              : '开启原型连线模式：像 Figma 一样拖线绑定按钮到任意模块或整页'
+              : '开启原型连线模式：像 Figma 一样拖线绑定按钮到任意模块或整页 (W)'
           }
           className={`hidden h-7 cursor-pointer items-center gap-1 rounded-[8px] px-2.5 text-[11.5px] font-semibold transition lg:inline-flex ${
             wireMode
@@ -383,7 +406,7 @@ export const StudioHeader: React.FC = () => {
           }`}
         >
           <Link2 className="h-3.5 w-3.5" />
-          <span>连线</span>
+          <span>{t('wireMode')}</span>
         </button>
       </div>
 
@@ -396,7 +419,7 @@ export const StudioHeader: React.FC = () => {
           className="hidden h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-black/[0.045] px-2 text-[11.5px] text-[#6e6e73] transition hover:bg-black/[0.08] hover:text-[#1d1d1f] xl:inline-flex"
         >
           <Search className="h-3 w-3" />
-          <span>搜索</span>
+          <span>{t('search')}</span>
           <kbd className="rounded bg-white/85 px-1 py-[0.5px] font-sans text-[9.5px] font-medium text-[#86868b]">
             ⌘K
           </kbd>
@@ -416,10 +439,10 @@ export const StudioHeader: React.FC = () => {
             className={`h-3.5 w-3.5 shrink-0 ${apiActive ? 'text-[#1b7f3a]' : 'text-[#6e6e73]'}`}
             strokeWidth={1.85}
           />
-          <span className="hidden lg:inline">API</span>
+          <span className="hidden lg:inline">{t('api')}</span>
           {apiActive && (
             <span className="rounded-full bg-[#34c759]/18 px-1.5 text-[9.5px] font-semibold tabular-nums text-[#1b7f3a]">
-              {componentBoundCount > 0 ? componentBoundCount : '已连'}
+              {componentBoundCount > 0 ? componentBoundCount : 'ON'}
             </span>
           )}
         </button>
@@ -431,7 +454,7 @@ export const StudioHeader: React.FC = () => {
           className="hidden h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] font-medium text-[#1d1d1f] transition hover:bg-black/[0.05] active:scale-[0.97] md:inline-flex"
         >
           <Layers className="h-3.5 w-3.5 shrink-0 text-[#6e6e73]" strokeWidth={1.85} />
-          <span className="hidden xl:inline">工坊</span>
+          <span className="hidden xl:inline">{t('workbench')}</span>
           {customBricks.length > 0 && (
             <span className="rounded-full bg-[#0071e3]/10 px-1.5 text-[9.5px] font-semibold tabular-nums text-[#0071e3]">
               {customBricks.length}
@@ -441,12 +464,33 @@ export const StudioHeader: React.FC = () => {
 
         <button
           type="button"
+          onClick={onOpenMarketplace}
+          title={t('marketplaceTitle')}
+          className="hidden h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] font-medium text-[#1d1d1f] transition hover:bg-black/[0.05] active:scale-[0.97] md:inline-flex"
+        >
+          <Store className="h-3.5 w-3.5 shrink-0 text-[#6e6e73]" strokeWidth={1.85} />
+          <span className="hidden 2xl:inline">{t('marketplace')}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleLocale}
+          title={t('langSwitchTooltip')}
+          aria-label={t('langSwitchTooltip')}
+          className="hidden h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-[11px] font-semibold text-[#515154] transition hover:bg-black/[0.05] hover:text-[#1d1d1f] sm:inline-flex"
+        >
+          <Languages className="h-3.5 w-3.5 shrink-0 text-[#6e6e73]" strokeWidth={1.85} />
+          <span>{locale === 'zh-CN' ? 'EN' : '中'}</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onOpenPreview}
           title="全屏预览（支持 H5 真机框）"
           className="inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] font-medium text-[#1d1d1f] transition hover:bg-black/[0.05] active:scale-[0.97]"
         >
           <Eye className="h-3.5 w-3.5 shrink-0 text-[#6e6e73]" strokeWidth={1.85} />
-          <span className="hidden sm:inline">预览</span>
+          <span className="hidden sm:inline">{t('preview')}</span>
         </button>
 
         {/* Export Popover */}
@@ -465,7 +509,7 @@ export const StudioHeader: React.FC = () => {
             }`}
           >
             <Share className="h-3.5 w-3.5 shrink-0 text-[#6e6e73]" strokeWidth={1.85} />
-            <span className="hidden sm:inline">{exportingZip ? '打包中…' : '导出'}</span>
+            <span className="hidden sm:inline">{exportingZip ? t('exporting') : t('export')}</span>
             <ChevronDown
               className={`h-3 w-3 text-[#86868b] transition-transform duration-150 ${
                 exportMenuOpen ? 'rotate-180' : ''
@@ -501,8 +545,10 @@ export const StudioHeader: React.FC = () => {
                     <FileDown className="h-3.5 w-3.5" />
                   </span>
                   <div className="min-w-0">
-                    <div className="text-[12.5px] font-semibold text-[#1d1d1f]">导出单文件 HTML</div>
-                    <div className="text-[10.5px] text-[#86868b]">开箱即用，双击浏览器即可打开</div>
+                    <div className="text-[12.5px] font-semibold text-[#1d1d1f]">
+                      {t('exportHtmlTitle')}
+                    </div>
+                    <div className="text-[10.5px] text-[#86868b]">{t('exportHtmlDesc')}</div>
                   </div>
                 </button>
 
@@ -521,13 +567,31 @@ export const StudioHeader: React.FC = () => {
                   </span>
                   <div className="min-w-0">
                     <div className="text-[12.5px] font-semibold text-[#1d1d1f]">
-                      {exportingZip ? '正在打包源码…' : '导出 React + Vite 源码'}
+                      {exportingZip ? t('exportZipBusy') : t('exportZipTitle')}
                     </div>
-                    <div className="text-[10.5px] text-[#86868b]">含组件源码与 Page Schema</div>
+                    <div className="text-[10.5px] text-[#86868b]">{t('exportZipDesc')}</div>
                   </div>
                 </button>
 
                 <div className="my-1.5 h-px bg-black/[0.06]" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    onOpenAdminAuth();
+                  }}
+                  className="mt-0.5 flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[12px] font-medium text-[#1d1d1f] transition hover:bg-black/[0.045]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <KeyRound className="h-3.5 w-3.5 text-[#6e6e73]" />
+                    <span>{t('adminAuth')}</span>
+                  </span>
+                  <span className="rounded bg-black/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-[#6e6e73]">
+                    Auth
+                  </span>
+                </button>
 
                 <button
                   type="button"
@@ -540,7 +604,7 @@ export const StudioHeader: React.FC = () => {
                 >
                   <span className="inline-flex items-center gap-2">
                     <Keyboard className="h-3.5 w-3.5 text-[#6e6e73]" />
-                    <span>画布快捷键</span>
+                    <span>{t('shortcuts')}</span>
                   </span>
                   <kbd className="rounded bg-black/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-[#6e6e73]">
                     ⌘/
@@ -549,7 +613,7 @@ export const StudioHeader: React.FC = () => {
 
                 <div className="mt-1 flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] text-[#86868b]">
                   <Check className="h-3 w-3 text-[#34c759]" />
-                  <span>所有修改已实时保存在本地</span>
+                  <span>{t('autoSavedHint')}</span>
                 </div>
               </div>,
               document.body,
@@ -564,7 +628,7 @@ export const StudioHeader: React.FC = () => {
           className="ml-0.5 inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0071e3] px-3 text-[11.5px] font-semibold text-white shadow-[0_1px_2px_rgba(0,113,227,0.32),inset_0_1px_0_rgba(255,255,255,0.22)] transition hover:bg-[#0077ed] active:scale-[0.97] active:bg-[#0062cc]"
         >
           <Rocket className="h-3 w-3 shrink-0" strokeWidth={2.1} />
-          <span>发布上线</span>
+          <span>{t('publish')}</span>
         </button>
       </div>
     </header>

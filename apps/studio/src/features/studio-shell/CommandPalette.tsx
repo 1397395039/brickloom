@@ -10,6 +10,7 @@ import {
   Files,
   Home,
   Keyboard,
+  Languages,
   Layers,
   LayoutGrid,
   LayoutList,
@@ -21,9 +22,11 @@ import {
   Search,
   Smartphone,
   Sparkles,
+  Store,
   Tablet,
 } from 'lucide-react';
 import { BRICK_CATALOG_MAP } from '@brick/bricks/catalog';
+import { useLocaleStore } from '../../i18n/index.js';
 import { useCanvasStore } from '../canvas/canvasStore.js';
 import { useStudioContext } from '../canvas/StudioContext.js';
 
@@ -43,11 +46,13 @@ export const CommandPalette: React.FC = () => {
     customBricks,
     onOpenApiConfig,
     onOpenBrickWorkbench,
+    onOpenMarketplace,
     onOpenExternalPackages,
     onOpenPreview,
     onOpenPublish,
     onOpenShortcuts,
   } = useStudioContext();
+  const toggleLocale = useLocaleStore((s) => s.toggleLocale);
 
   const open = useCanvasStore((s) => s.commandPaletteOpen);
   const setOpen = useCanvasStore((s) => s.setCommandPaletteOpen);
@@ -328,6 +333,20 @@ export const CommandPalette: React.FC = () => {
                   >
                     <Layers className="h-3.5 w-3.5 text-[#5856d6]" />
                     <span>打开自定义积木工坊</span>
+                  </Command.Item>
+                  <Command.Item
+                    value="marketplace 社区市场 模板 积木"
+                    onSelect={() => runAndClose(onOpenMarketplace)}
+                  >
+                    <Store className="h-3.5 w-3.5 text-[#0071e3]" />
+                    <span>打开社区积木与多页模板市场</span>
+                  </Command.Item>
+                  <Command.Item
+                    value="language locale i18n 切换语言 中英"
+                    onSelect={() => runAndClose(toggleLocale)}
+                  >
+                    <Languages className="h-3.5 w-3.5 text-[#6e6e73]" />
+                    <span>切换工作台界面语言（中文 / English）</span>
                   </Command.Item>
                   <Command.Item
                     value="npm external 引入第三方组件库"

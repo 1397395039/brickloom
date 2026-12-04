@@ -161,7 +161,7 @@ ${
 - 查看任意区块当前属性（inspect_page_blocks）、查询物料规范（search_available_bricks / get_brick_schema）；
 - 全页或单块精准调整按钮颜色与数字颜色（batch_update_colors 或 update_block_props 中的 buttonBgColor / buttonTextColor / numberColor）；
 - 修改页面标题/分享摘要（update_page_meta）与品牌主题风格（update_brand_theme）；
-- 多页面跨页操作：新增站点子页（add_site_subpage）、跨页修改任意按钮跳转目标（update_site_link_target，支持 page://<pageId> / page://__back__ / #anchor）、统一切换全站所有页面主题（update_site_theme）；
+- 多页面跨页操作：新增站点子页（add_site_subpage，自动同步现有页面顶部 SiteNavbar 导航避免孤儿页）、跨页修改任意按钮跳转目标（update_site_link_target，支持顶层字段与嵌套数组路径如 products[0].buyUrl / tiers[1].ctaUrl / links[2].linkUrl，目标支持 page://<pageId> / page://<pageId>#<blockId> / page://__back__ / #<blockId>）、统一切换全站所有页面主题（update_site_theme）；
 - 按内部 Brick 规范定制声明式自定义组件（design_and_insert_custom_brick），或编写并编译真实 React/TSX + Shadcn/Base UI 源码型互动组件（author_code_brick）；
 - 探测并配置页面级多协议动态 API 数据源（inspect_google_api / configure_page_api，支持 auto 自动识别、国内企业 code/msg/data、Google JSON、原生 REST、JSend、JSON:API、GraphQL 与 custom 自定义路径映射），或将任意单个组件直接关联到页面主 API / 组件专属业务接口（bind_component_api，支持数组列表映射、显隐条件与点击交互）。
 
@@ -1108,12 +1108,15 @@ ${
           });
 
           appliedOps += 1;
-          emit({ type: 'site_patch', action: { kind: 'add_subpage', page: newPage } });
+          emit({
+            type: 'site_patch',
+            action: { kind: 'add_subpage', page: newPage, syncNavbars: true },
+          });
           emit({
             type: 'tool_call',
             id,
             tool: 'add_site_subpage',
-            summary: `已新增子页「${title}」(${uniqueSlug})，共 ${blocks.length} 个区块`,
+            summary: `已新增子页「${title}」(${uniqueSlug})，共 ${blocks.length} 个区块，并已同步全站导航`,
             status: 'done',
           });
           return { ok: true, pageId: newPage.id, slug: newPage.slug, title: newPage.title };
@@ -1121,31 +1124,32 @@ ${
       }),
       update_site_link_target: tool({
         description:
-          '跨页修改站点中任意页面指定积木的按钮或链接跳转目标（支持 page://<pageId>、page://__back__、#anchor 或外链）',
+          '跨页修改站点中任意页面指定积木的按钮或链接跳转目标（支持顶层属性如 ctaUrl / secondaryCtaUrl 与嵌套数组路径如 products[0].buyUrl / tiers[1].ctaUrl / links[2].linkUrl；目标支持 page://<pageId>、page://<pageId>#<blockId>、page://__back__、#<blockId> 或外链）',
         parameters: z.object({
           pageId: z.string().describe('目标页面 ID（可从当前站点页面列表中获取）'),
           blockId: z.string().describe('目标积木 ID'),
           propField: z
             .string()
             .default('ctaUrl')
-            .describe('要更新的链接属性名，如 ctaUrl / secondaryCtaUrl'),
-          targetUrl: z.string().min(1).describe('新的跳转目标，如 page://page_contact 或 page://__back__'),
-          ctaText: z.string().optional().describe('可选：同时修改按钮文案'),
+            .describe('要更新的链接字段路径，如 ctaUrl / secondaryCtaUrl / products[0].buyUrl / tiers[1].ctaUrl / links[2].linkUrl'),
+          targetUrl: z
+            .string()
+            .min(1)
+            .describe('新的跳转目标，如 page://page_contact、page://page_pricing#pricing-1、page://__back__ 或 #lead-form'),
+          ctaText: z.string().optional().describe('可选：同时修改顶层主按钮文案'),
         }),
         execute: async ({ pageId, blockId, propField, targetUrl, ctaText }) => {
           const id = nextToolId();
-          const patch: Record<string, unknown> = { [propField]: targetUrl };
-          if (ctaText && propField === 'ctaUrl') {
-            patch.ctaText = ctaText;
-          }
           appliedOps += 1;
           emit({
             type: 'site_patch',
             action: {
-              kind: 'update_page_block_props',
+              kind: 'update_page_block_link',
               pageId,
               blockId,
-              patch,
+              fieldPath: propField,
+              targetUrl,
+              ...(ctaText ? { ctaText } : {}),
             },
           });
           emit({
@@ -1155,7 +1159,7 @@ ${
             summary: `已将页面 ${pageId} 区块 ${blockId} 的 ${propField} 绑定为 ${targetUrl}`,
             status: 'done',
           });
-          return { ok: true, pageId, blockId, patch };
+          return { ok: true, pageId, blockId, fieldPath: propField, targetUrl };
         },
       }),
       update_site_theme: tool({

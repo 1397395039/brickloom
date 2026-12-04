@@ -44,15 +44,15 @@ Raw AI page generators produce fragile, hard-to-maintain JSX that breaks the mom
 
 ## Key Highlights
 
-- **Infinite Canvas & Multi-Page App Architecture (`SiteDocument v2.0`)** — Powered by `@xyflow/react` infinite canvas with a single focused editable artboard (`PrimaryArtboardNode`) + N lightweight `React.memo` sibling page artboards (`InactivePageArtboardNode`), PC / Tablet / H5 presets, live PC + H5 dual-artboard comparison, and automatic Bézier routing arrows (`RouteFlowEdge`) derived from `<BrickLink>` (`page://<pageId>` / `page://__back__` / `#anchor` / external URLs). Fully backward-compatible with v1 single-page documents.
-- **High-Frequency Canvas Interactions** — White liquid-glass bottom AI dock (`BottomAiDock`), 3-state right-click context menu (canvas / artboard / block), cross-page block clipboard (`⌘C` / `⌘V` / `⌘D`), `Alt + Drag` page cloning, double-click inline rename & artboard position lock, `Shift + Click` / marquee multi-artboard batch drag, 8px magnetic alignment guides, one-click horizontal / grid tidy layout, `↑/↓` & `⌥↑/⌥↓` block navigation/reordering, `⇧1` / `⇧2` camera framing, and `⌘K` spotlight page fly-to.
+- **Infinite Canvas & Multi-Page App Architecture (`SiteDocument v2.0`)** — Powered by `@xyflow/react` infinite canvas with a single focused editable artboard (`PrimaryArtboardNode`) + N lightweight `React.memo` sibling page artboards (`InactivePageArtboardNode`), PC / Tablet / H5 presets, stepless left/right edge artboard resizing (`320–1920px`), live PC + H5 dual-artboard comparison, IndexedDB full-site persistence + 50-step site-level Undo/Redo (`⌘Z`/`⇧⌘Z`), and Figma-style prototype drag wiring (`W`) with Bézier routing arrows (`RouteFlowEdge`) derived from `<BrickLink>` (`page://<pageId>#<blockId>` / `page://__back__` / `#anchor` / external URLs).
+- **High-Frequency Canvas Interactions & Bilingual Studio** — White liquid-glass bottom AI dock (`BottomAiDock`), English / Chinese UI switcher (`中 / EN`), built-in **Community Brick & Multi-Page Template Marketplace**, 3-state right-click context menu, cross-page block clipboard (`⌘C` / `⌘V` / `⌘D`), `Alt + Drag` page cloning, double-click inline rename & artboard lock, `Shift + Click` / marquee multi-artboard drag, 8px magnetic alignment guides, one-click horizontal / grid tidy layout, and `⌘K` spotlight search.
 - **AI Multi-Page Generation & Cross-Page Orchestration** — Two-stage SSE multi-page planner (`Multi-Page App` mode) that architects 3–4 interconnected pages with shared `BrandThemeTokens`, auto-injected `SiteNavbar`, and `page://<pageId>` CTA routes (plus offline 3-page demo fallback without an API key), alongside a 3-step guided wizard, multi-step tool-calling agent (supporting `add_site_subpage`, `update_site_link_target`, `update_site_theme`, recoloring, reordering, custom brick authoring, and API binding), and 1-click full-site rollback. Supports **DeepSeek** and any **OpenAI-compatible** gateway.
 - **OKLCH Brand Auto-Theming** — Upload a brand logo to extract its seed color and derive a **WCAG AA (≥ 4.5:1)** CSS token palette across 4 commercial presets (`promo-vitality`, `minimal-editorial`, `tech-noir`, `fresh-craft`), plus per-block button and metric color overrides.
 - **Sandboxed Custom React/TSX Bricks** — Multi-stage compiler gate (`@brick/compiler`): TypeScript AST import & security audit → semantic TypeScript check → Oxlint → isolated child-process schema extraction → `esbuild` + Tailwind CSS v4 bundling with SHA-256 integrity hashing, SemVer rollback, and strict CSP iframe execution.
 - **Zero-Preset External React UI Library Extension** — Dynamically install any public or private npm React library (`antd`, `antd-mobile`, `@arco-design/web-react`, `@douyinfe/semi-ui-19`, etc.) at runtime, auto-introspect `.d.ts` props & `<Slot />` dropzones onto the left sidebar, and unlock direct `import` in the Code Workbench.
 - **Multi-Protocol Dynamic API & Rules Engine** — Page-level and per-block API binding with **`auto` detection** across **Enterprise `code/msg/data`**, **Google JSON Style Guide / AIP-193**, **Plain REST / RFC 9457**, **JSend**, **JSON:API**, **GraphQL**, and **Custom Path Adapters**, complete with declarative `onDataLoad` / `onClick` / `onSubmit` rules, CORS proxy, and offline `fallbackResponse` snapshots.
-- **5-Dimension Preflight Audit, Multi-Cloud Deploy & Multi-Page Export** — Automated preflight checks across **Schema**, **Multi-Page Routing** (dead `page://` links & duplicate slugs as blockers, orphan pages as warnings), **Assets**, **API**, and **H5/WCAG** before publishing to **Built-in Local Static Hosting** (instant URL, short link `/s/:code`, LAN QR code, atomic rollback), **Cloudflare Pages**, **Vercel**, **Netlify**, or **OSS/CDN** — or exporting multi-page standalone single-file HTML / React 19 + Vite ZIP with built-in `#/slug` Hash routing.
-- **Bidirectional MCP Server** — Let Cursor or Claude Code discover bricks, validate pages, scaffold & compile custom components, and hot-publish them into Brick Studio.
+- **5-Dimension Preflight Audit, Clean Path SPA Deploy & Sanitized Export** — Automated preflight checks across **Schema**, **Multi-Page Routing** (dead `page://` links & duplicate slugs as blockers, orphan pages & missing `#blockId` targets as warnings, with one-click locate-and-fix), **Assets**, **API**, and **H5/WCAG** before publishing to **Built-in Local Static Hosting** (Hash or Clean Path SPA rewrite, instant URL, short link `/s/:code`, LAN QR code, atomic rollback), **Cloudflare Pages**, **Vercel**, **Netlify**, or **OSS/CDN** — or exporting credential-sanitized multi-page standalone HTML / React 19 + Vite ZIP projects.
+- **Bidirectional MCP Server (v2.0)** — Let Cursor or Claude Code discover bricks, validate single-page or multi-page `SiteDocument v2.0` sites (`validate_site_document`), run 5-dim preflight & deployment, scaffold & compile custom components, and hot-publish them into Brick Studio.
 
 ---
 
@@ -139,10 +139,10 @@ Then register `@brick/mcp-server` in your Cursor or Claude Code MCP configuratio
 }
 ```
 
-**Available MCP Tools (13 total):**
-- **Discovery & Validation**: `search_bricks`, `get_brick_schemas`, `get_theme_tokens`, `validate_page_document`
+**Available MCP Tools (14 total):**
+- **Discovery & Validation**: `search_bricks`, `get_brick_schemas`, `get_theme_tokens`, `validate_page_document`, `validate_site_document`
 - **Custom Brick Authoring & Lifecycle**: `get_brick_spec`, `scaffold_brick_component`, `validate_brick_component`, `publish_brick_component`, `list_custom_bricks`, `rollback_custom_brick`, `delete_custom_brick`
-- **Preflight & Deployment**: `preflight_page_document`, `deploy_page_document`
+- **Preflight & Deployment**: `preflight_page_document`, `deploy_page_document` (both accept `site` or `document`)
 
 See the [Custom Bricks & MCP Guide](./docs/custom-bricks-and-mcp.md) for the full authoring contract and security rules.
 
@@ -195,9 +195,10 @@ pnpm mcp          # Start the built Brick MCP Server over stdio
 - [x] Bidirectional MCP Server for Cursor & Claude Code
 - [x] Dynamic third-party React UI library extension (`npm-pool` + `.d.ts` reflection + Puck `<Slot />` nesting)
 - [x] Docker & `docker-compose` one-command self-hosting setup
-- [ ] Studio UI internationalization (English / Chinese switcher)
-- [ ] Community brick & campaign template marketplace
-- [ ] Pluggable database storage adapters (SQLite / PostgreSQL) for multi-tenant teams
+- [x] Studio UI internationalization (English / Chinese switcher)
+- [x] Community brick & multi-page campaign template marketplace
+- [x] Pluggable multi-tenant storage adapters (Atomic JSON / Node `node:sqlite` / PostgreSQL)
+- [x] Stepless artboard resizing (`320–1920px`), IndexedDB full-site persistence, 50-step site Undo/Redo & Clean Path SPA hosting rewrite
 
 ---
 

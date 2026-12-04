@@ -44,15 +44,15 @@
 
 ## 核心亮点
 
-- **无限画布与多页面应用架构（`SiteDocument v2.0`）**：基于 `@xyflow/react` 无限画布打造，采用「单焦点可编辑画板（`PrimaryArtboardNode`）+ N 张 `React.memo` 轻量预览画板（`InactivePageArtboardNode`）」架构，支持 PC / 平板 / H5 预设、PC + H5 实时双画板对照；基于 `<BrickLink>`（`page://<pageId>` / `page://__back__` / `#anchor` / 外链）自动在画布渲染带按钮标签的贝塞尔路由连线（`RouteFlowEdge`），100% 向下兼容旧版单页草稿自动无损迁移。
-- **高频专业画布交互体验**：白色液态玻璃底部 AI 指挥栏（`BottomAiDock`）、三态右键上下文菜单（画布空白处 / 画板标题栏 / 画板内区块）、跨页积木剪贴板（`⌘C` / `⌘V` / `⌘D`）、`⌥ + 拖拽` 标题栏克隆整页、双击标题栏内联重命名与画板位置锁定、`⇧ + 点击/框选` 多画板批量拖动、8px 磁吸蓝色对齐辅助线、一键横向流 / 网格整理画板、`↑/↓` 切换与 `⌥↑/⌥↓` 区块排序、`⇧1` / `⇧2` 视野定位以及 `⌘K` 全局搜页面飞镜跳转。
+- **无限画布与多页面应用架构（`SiteDocument v2.0`）**：基于 `@xyflow/react` 无限画布打造，采用「单焦点可编辑画板（`PrimaryArtboardNode`）+ N 张 `React.memo` 轻量预览画板（`InactivePageArtboardNode`）」架构，支持 PC / 平板 / H5 预设、左右边缘无级拖拽调宽（`320–1920px`）、PC + H5 实时双画板对照、IndexedDB 全量项目与图片存储 + 50 步站点级跨页撤销/重做（`⌘Z`/`⇧⌘Z`），以及按 `W` 开启的 Figma 式按钮级原型连线与贝塞尔路由箭头（`page://<pageId>#<blockId>` / `page://__back__` / `#anchor`）。
+- **高频画布交互、中英双语与社区市场**：白色液态玻璃底部 AI 指挥栏（`BottomAiDock`）、工作台中英文一键切换（`中 / EN`）、内置**社区积木与多页模板市场**（支持一键安装组件、套用多页模板与团队内分享发布）、三态右键菜单、跨页积木剪贴板（`⌘C`/`⌘V`/`⌘D`）、`⌥ + 拖拽` 克隆整页、多画板框选拖拽、8px 磁吸对齐线、一键整理与 `⌘K` 全局命令面板。
 - **AI 多页面应用生成与跨页自主编排**：新增「多页应用」两阶段流式生成管线，一键规划 3~4 页互联站点、共享 `BrandThemeTokens`、自动注入 `SiteNavbar` 并绑定 `page://<pageId>` 路由（无 API Key 时自动降级为 3 页可交互演示站点）；同时保留三步引导建站、跨页多步 Tool-Calling 智能体（新增子页 `add_site_subpage`、跨页改按钮跳转 `update_site_link_target`、全站换肤 `update_site_theme`、批量改色、定制组件与 API 绑定）与整轮一键回滚。支持 **DeepSeek** 与任意 **OpenAI 兼容网关**。
 - **OKLCH 品牌安全换肤**：上传品牌 Logo 自动提取主种子色，基于 OKLCH 色彩空间派生满足 **WCAG AA（≥ 4.5:1）** 对比度的全套 `--brick-*` 变量；内置 4 套商业预设风格（旗舰快闪风、高定画廊风、精密黑金风、东方茶室风），支持单块按钮与数字颜色独立覆写。
 - **真实源码自定义积木与安全沙箱**：`@brick/compiler` 提供多阶段自动化编译门禁（TS AST 白名单与零注入审计 → TypeScript 语义检查 → Oxlint 门禁 → 隔离进程 Schema 提取 → `esbuild` + Tailwind v4 增量打包与 SHA-256 校验），支持 SemVer 多版本回滚与独立 iframe 沙箱渲染。
 - **零内置第三方 React 组件库动态扩展**：支持在 Studio 运行期动态安装任意开源或私有 npm 组件库（如 `antd`、`antd-mobile`、`@arco-design/web-react`、`@douyinfe/semi-ui-19` 等），自动反射 `.d.ts` 生成属性面板与 `<Slot />` 嵌套插槽挂载至左侧组件栏，并同步开放源码工坊直接 `import`。
 - **多规范动态 API 数据与规则引擎**：支持页面级与组件级 `apiBinding` 数据绑定，内置 **`auto` 智能自动识别**及 8 种主流协议适配（**企业通用 `code/msg/data`**、**Google JSON Style Guide / AIP-193**、**原生 REST / RFC 9457**、**JSend**、**JSON:API**、**GraphQL** 与**私有异构路径自定义映射**），支持声明式 `onDataLoad` / `onClick` / `onSubmit` 交互规则、CORS 安全代理及断网兜底快照。
-- **5 维度上线前体检、多云一键发布与多页导出**：发布前自动执行 **Schema 契约**、**多页路由拓扑**（死链与重复 slug 阻断、无入口孤儿页告警）、**素材外链**、**API 协议**与 **H5/WCAG 对比度** 5 维度 Preflight 体检，一键发布至**本地静态托管**（秒级生成访问地址、短链 `/s/:code`、局域网手机扫码二维码并支持原子回滚）、**Cloudflare Pages**、**Vercel**、**Netlify** 或 **OSS / CDN**，也支持导出内置 `#/slug` Hash 路由的多页免构建单文件 HTML 或 React 19 + Vite 源码 ZIP。
-- **双向 Brick MCP Server**：接入 Cursor / Claude Code 后，既可检索物料、校验页面，也可按规范生成组件脚手架、跑通编译审计并一键热发布至 Brick Studio。
+- **5 维度上线前体检、Clean Path SPA 发布与全链路脱敏导出**：发布前自动执行 **Schema 契约**、**多页路由拓扑**（死链与重复 slug 阻断、孤儿页与失效 `#blockId` 告警，支持弹窗一键「定位修复」）、**素材外链**、**API 协议**与 **H5/WCAG 对比度** 5 维度 Preflight 体检，一键发布至**本地静态托管**（支持 Hash 与 Clean Path SPA 服务端 Rewrite、短链 `/s/:code`、局域网扫码二维码与原子回滚）、**Cloudflare Pages**、**Vercel**、**Netlify** 或 **OSS / CDN**，并支持统一密钥脱敏的离线单文件 HTML / React 19 + Vite 源码 ZIP 导出。
+- **双向 Brick MCP Server（v2.0）**：接入 Cursor / Claude Code 后，既可检索物料、校验单页与多页站点（`validate_site_document`）、执行 5 维度体检发布，也可按规范生成组件脚手架、跑通编译审计并一键热发布至 Brick Studio。
 
 ---
 
@@ -139,10 +139,10 @@ pnpm build
 }
 ```
 
-**内置 13 个双向 MCP Tools：**
-- **物料发现与校验**：`search_bricks`、`get_brick_schemas`、`get_theme_tokens`、`validate_page_document`
+**内置 14 个双向 MCP Tools：**
+- **物料发现与校验**：`search_bricks`、`get_brick_schemas`、`get_theme_tokens`、`validate_page_document`、`validate_site_document`
 - **自定义组件开发与生命周期**：`get_brick_spec`、`scaffold_brick_component`、`validate_brick_component`、`publish_brick_component`、`list_custom_bricks`、`rollback_custom_brick`、`delete_custom_brick`
-- **上线前体检与一键发布**：`preflight_page_document`、`deploy_page_document`
+- **上线前体检与一键发布**：`preflight_page_document`、`deploy_page_document`（均同时支持 `site` 与 `document`）
 
 完整规范与开发闭环详见 [自定义积木与 MCP 开发指南](./docs/custom-bricks-and-mcp.md)。
 
@@ -195,9 +195,10 @@ pnpm mcp          # 启动构建后的 Brick MCP Server（stdio）
 - [x] 面向 Cursor / Claude Code 的双向 MCP Server
 - [x] 零内置第三方 React 组件库动态接入（隔离 `npm-pool` + `.d.ts` 自动反射 + 插槽嵌套挂载）
 - [x] Docker / `docker-compose` 一键自托管部署方案
-- [ ] Studio 工作台界面国际化（中英文切换）
-- [ ] 社区积木与活动模板市场
-- [ ] 可插拔数据库存储适配器（SQLite / PostgreSQL）支持多租户协作
+- [x] Studio 工作台界面国际化（中英文切换）
+- [x] 社区积木与多页活动模板市场
+- [x] 可插拔多租户存储适配器（原子 JSON / Node 原生 `node:sqlite` / PostgreSQL）
+- [x] 画板左右边缘无级调宽（`320–1920px`）、IndexedDB 全量持久化、50 步站点级撤销重做与 Clean Path SPA 托管重写
 
 ---
 

@@ -41,6 +41,8 @@ describe('@brick/mcp-server authoring & discovery tools', () => {
     const spec = getBrickSpecDocument();
     expect(spec).toContain('baseBrickPropsSchema');
     expect(spec).toContain('deploy_page_document');
+    expect(spec).toContain('BrickLink');
+    expect(spec).toContain('validate_site_document');
 
     const basicScaffold = scaffoldBrickComponent({
       name: 'FlashBanner',
@@ -227,5 +229,36 @@ describe('@brick/mcp-server authoring & discovery tools', () => {
 
     expect(seenAuthHeaders.length).toBeGreaterThanOrEqual(7);
     expect(seenAuthHeaders.every((h) => h === 'Bearer mcp-secret-token')).toBe(true);
+  });
+
+  it('forwards full multi-page SiteDocument v2.0 payloads in preflight and deploy MCP helpers', async () => {
+    const seenBodies: any[] = [];
+    const serverUrl = 'http://brick-server.test:8787';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      seenBodies.push({ url, body: JSON.parse(String(init?.body ?? '{}')) });
+      if (url.endsWith('/api/deploy/preflight')) {
+        return createJsonResponse({ report: { passed: true, canPublish: true, score: 100, checks: [] } });
+      }
+      return createJsonResponse({
+        site: { siteId: 'site_multi', slug: 'multi-demo', liveUrl: 'http://127.0.0.1:8787/p/multi-demo/' },
+        version: { versionId: 'v1' },
+        preflight: { passed: true, canPublish: true, score: 100 },
+      });
+    });
+
+    const mockSite = { version: '2.0', name: 'MCP Multi-Page Site', homePageId: 'page_home', pages: [] };
+    const pre = await preflightPageDocumentOnServer({ site: mockSite, serverUrl });
+    expect(pre.ok).toBe(true);
+
+    const dep = await deployPageDocumentOnServer({
+      site: mockSite,
+      provider: 'local',
+      slug: 'multi-demo',
+      serverUrl,
+    });
+    expect(dep.ok).toBe(true);
+    expect(seenBodies[0]?.body?.site?.version).toBe('2.0');
+    expect(seenBodies[1]?.body?.site?.version).toBe('2.0');
   });
 });

@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Cloud,
   Copy,
+  Crosshair,
   Download,
   ExternalLink,
   Globe,
@@ -28,6 +29,7 @@ import type {
   PreflightCategory,
   PreflightReport,
   SiteDocument,
+  SiteRoutingMode,
 } from '@brick/spec';
 import { QrCodeCanvas } from './QrCodeCanvas.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
@@ -38,6 +40,8 @@ interface PublishModalProps {
   document: PageDocument;
   site?: SiteDocument;
   onRestoreDocument: (doc: PageDocument, restoredSite?: SiteDocument) => void;
+  onChangeRoutingMode?: (mode: SiteRoutingMode) => void;
+  onLocateIssue?: (pageId: string, blockId?: string) => void;
 }
 
 const CATEGORY_LABELS: Record<PreflightCategory, string> = {
@@ -54,6 +58,8 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   document: pageDoc,
   site: siteDoc,
   onRestoreDocument,
+  onChangeRoutingMode,
+  onLocateIssue,
 }) => {
   const [activeTab, setActiveTab] = useState<'publish' | 'history'>('publish');
   const [providers, setProviders] = useState<DeployProviderInfo[]>([]);
@@ -443,12 +449,18 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                 </button>
               </div>
 
-              {/* 4-Category Check Cards */}
+              {/* 5-Category Check Cards */}
               <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-                {(Object.keys(CATEGORY_LABELS) as PreflightCategory[]).map((cat) => {
+                {(Object.keys(CATEGORY_LABELS) as PreflightCategory[]).map((cat, catIdx, arr) => {
                   const items = groupedChecks[cat];
+                  const isLastOdd = arr.length % 2 === 1 && catIdx === arr.length - 1;
                   return (
-                    <div key={cat} className="rounded-xl border border-[#e5e7eb] bg-white p-3.5">
+                    <div
+                      key={cat}
+                      className={`rounded-xl border border-[#e5e7eb] bg-white p-3.5 ${
+                        isLastOdd ? 'md:col-span-2' : ''
+                      }`}
+                    >
                       <div className="mb-2 flex items-center justify-between text-xs font-bold text-[#0f1419]">
                         <span>{CATEGORY_LABELS[cat]}</span>
                         <span className="font-mono text-[10.5px] text-[#6b7280]">{items.length} 项</span>
@@ -457,35 +469,55 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                         {items.length === 0 ? (
                           <div className="text-[11px] text-[#6b7280]">检测中…</div>
                         ) : (
-                          items.map((ck) => (
-                            <div
-                              key={ck.id}
-                              className={`rounded-lg border p-2.5 text-[11px] ${
-                                ck.status === 'passed'
-                                  ? 'border-[#dcfce7] bg-[#f0fdf4]/70 text-[#166534]'
-                                  : ck.status === 'warning'
-                                    ? 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]'
-                                    : 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
-                              }`}
-                            >
-                              <div className="flex items-start gap-1.5 font-semibold">
-                                {ck.status === 'passed' ? (
-                                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#16a34a]" />
-                                ) : ck.status === 'warning' ? (
-                                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d97706]" />
-                                ) : (
-                                  <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#dc2626]" />
+                          items.map((ck) => {
+                            const canLocate = Boolean(
+                              onLocateIssue &&
+                                ck.status !== 'passed' &&
+                                (ck.pageId || (ck.blockId && siteDoc?.homePageId)),
+                            );
+                            const locatePageId = ck.pageId || siteDoc?.homePageId || '';
+                            return (
+                              <div
+                                key={ck.id}
+                                className={`rounded-lg border p-2.5 text-[11px] ${
+                                  ck.status === 'passed'
+                                    ? 'border-[#dcfce7] bg-[#f0fdf4]/70 text-[#166534]'
+                                    : ck.status === 'warning'
+                                      ? 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]'
+                                      : 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex items-start gap-1.5 font-semibold">
+                                    {ck.status === 'passed' ? (
+                                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#16a34a]" />
+                                    ) : ck.status === 'warning' ? (
+                                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d97706]" />
+                                    ) : (
+                                      <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#dc2626]" />
+                                    )}
+                                    <span>{ck.title}</span>
+                                  </div>
+                                  {canLocate && locatePageId && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onLocateIssue?.(locatePageId, ck.blockId)}
+                                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-white/90 px-2 py-0.5 text-[10.5px] font-semibold text-[#0071e3] shadow-xs ring-1 ring-[#0071e3]/25 transition hover:bg-[#0071e3] hover:text-white"
+                                    >
+                                      <Crosshair className="h-3 w-3" />
+                                      <span>定位修复</span>
+                                    </button>
+                                  )}
+                                </div>
+                                <p className="mt-1 pl-5 leading-relaxed opacity-90">{ck.detail}</p>
+                                {ck.fixHint && (
+                                  <p className="mt-1 pl-5 font-medium underline decoration-dotted">
+                                    修复建议：{ck.fixHint}
+                                  </p>
                                 )}
-                                <span>{ck.title}</span>
                               </div>
-                              <p className="mt-1 pl-5 leading-relaxed opacity-90">{ck.detail}</p>
-                              {ck.fixHint && (
-                                <p className="mt-1 pl-5 font-medium underline decoration-dotted">
-                                  修复建议：{ck.fixHint}
-                                </p>
-                              )}
-                            </div>
-                          ))
+                            );
+                          })
                         )}
                       </div>
                     </div>
@@ -585,6 +617,41 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                     className="w-full rounded-md border border-[#e5e7eb] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#0052ff]"
                   />
                 </div>
+
+                {siteDoc && siteDoc.pages.length > 1 && onChangeRoutingMode && (
+                  <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#e5e7eb] pt-2.5">
+                    <div>
+                      <div className="font-medium text-[#1d1d1f]">多页路由模式（Routing Mode）</div>
+                      <div className="text-[10.5px] text-[#6b7280]">
+                        Hash 路由零配置兼容任意静态空间；Clean Path 支持服务端 SPA Rewrite 无 `#` 洁净路径
+                      </div>
+                    </div>
+                    <div className="flex rounded-lg bg-black/[0.05] p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => onChangeRoutingMode('hash')}
+                        className={`cursor-pointer rounded-md px-2.5 py-1 transition ${
+                          (siteDoc.routingMode ?? 'hash') === 'hash'
+                            ? 'bg-white font-semibold text-[#1d1d1f] shadow-xs'
+                            : 'text-[#6e6e73] hover:text-[#1d1d1f]'
+                        }`}
+                      >
+                        Hash (#/slug)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeRoutingMode('clean')}
+                        className={`cursor-pointer rounded-md px-2.5 py-1 transition ${
+                          siteDoc.routingMode === 'clean'
+                            ? 'bg-white font-semibold text-[#0071e3] shadow-xs'
+                            : 'text-[#6e6e73] hover:text-[#1d1d1f]'
+                        }`}
+                      >
+                        Clean Path (/slug)
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 

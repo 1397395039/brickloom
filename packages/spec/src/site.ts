@@ -29,10 +29,14 @@ export const SitePageSchema = z.object({
 });
 export type SitePage = z.infer<typeof SitePageSchema>;
 
+export const SiteRoutingModeSchema = z.enum(['hash', 'clean']);
+export type SiteRoutingMode = z.infer<typeof SiteRoutingModeSchema>;
+
 export const SiteDocumentSchema = z.object({
   version: z.literal('2.0').default('2.0'),
   name: z.string().min(1).default('品牌营销应用'),
   homePageId: z.string().min(1),
+  routingMode: SiteRoutingModeSchema.default('hash'),
   sharedTheme: BrandThemeTokensSchema,
   sharedAssets: z.array(UploadedAssetSchema).default([]),
   pages: z.array(SitePageSchema).min(1),

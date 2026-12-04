@@ -11,7 +11,7 @@ import {
   type SitePage,
   type SitePageSummary,
 } from '@brick/spec';
-import { useCanvasStore, VIEWPORT_PRESET_WIDTH } from './canvasStore.js';
+import { resolveEffectiveArtboardWidth, useCanvasStore } from './canvasStore.js';
 import type { ContextMenuState } from './CanvasContextMenu.js';
 import {
   DEFAULT_ARTBOARD_FRAME_OFFSET_Y,
@@ -281,6 +281,7 @@ export const InactivePageArtboardNode: React.FC<NodeProps<InactivePageArtboardNo
     } = useStudioContext();
 
     const viewportPreset = useCanvasStore((s) => s.viewportPreset);
+    const customArtboardWidth = useCanvasStore((s) => s.customArtboardWidth);
     const handActive = useCanvasStore((s) => s.canvasTool === 'hand' || s.isSpacePressed);
     const isCanvasPanning = useCanvasStore((s) => s.isCanvasPanning);
     const requestMiddlePan = useCanvasStore((s) => s.requestMiddlePan);
@@ -298,7 +299,7 @@ export const InactivePageArtboardNode: React.FC<NodeProps<InactivePageArtboardNo
       return () => window.clearTimeout(t);
     }, [clearRecentlyCreatedPage, isRecentlyCreated, page.id]);
 
-    const width = VIEWPORT_PRESET_WIDTH[viewportPreset];
+    const width = resolveEffectiveArtboardWidth(viewportPreset, customArtboardWidth);
     const [renaming, setRenaming] = useState(false);
     const [draftTitle, setDraftTitle] = useState(page.title);
     const renameInputRef = useRef<HTMLInputElement | null>(null);
@@ -346,19 +347,19 @@ export const InactivePageArtboardNode: React.FC<NodeProps<InactivePageArtboardNo
         className={`group/page flex flex-col ${isRecentlyCreated ? 'brick-artboard-enter' : ''}`}
         style={{ width }}
       >
-        {/* Left/Right Route Flow Handles */}
+        {/* Hidden React Flow Handles (precise button/module anchors are rendered by RouteFlowEdge) */}
         <Handle
           type="target"
           position={Position.Left}
           id="route-in"
-          className="!h-3 !w-3 !border-2 !border-white !bg-[#0071e3]/75 !opacity-0 transition-opacity group-hover/page:!opacity-100"
+          className="!pointer-events-none !h-2 !w-2 !opacity-0"
           style={{ top: 180 }}
         />
         <Handle
           type="source"
           position={Position.Right}
           id="route-out"
-          className="!h-3 !w-3 !border-2 !border-white !bg-[#0071e3]/75 !opacity-0 transition-opacity group-hover/page:!opacity-100"
+          className="!pointer-events-none !h-2 !w-2 !opacity-0"
           style={{ top: 180 }}
         />
 
