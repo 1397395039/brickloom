@@ -112,6 +112,8 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
     onDeletePage,
     onUpdatePagePositions,
     onUpdateBlockLink,
+    onSiteUndo,
+    onSiteRedo,
   } = useStudioContext();
 
   const {
@@ -1097,6 +1099,22 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
 
       if ((e.metaKey || e.ctrlKey) && !e.altKey) {
         const key = e.key.toLowerCase();
+        if (key === 'z') {
+          if (e.shiftKey) {
+            if (onSiteRedo()) {
+              e.preventDefault();
+              return;
+            }
+          } else if (onSiteUndo()) {
+            e.preventDefault();
+            return;
+          }
+        } else if (key === 'y' && !e.shiftKey) {
+          if (onSiteRedo()) {
+            e.preventDefault();
+            return;
+          }
+        }
         if (key === 'k') {
           e.preventDefault();
           store.setCommandPaletteOpen(!store.commandPaletteOpen);
@@ -1133,7 +1151,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [disconnectRouteEdge, dispatch, handleKeyShortcut, setIsSpacePressed]);
+  }, [disconnectRouteEdge, dispatch, handleKeyShortcut, onSiteRedo, onSiteUndo, setIsSpacePressed]);
 
   const handleViewportMove = useCallback(
     (_event: unknown, viewport: Viewport) => {

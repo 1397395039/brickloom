@@ -27,6 +27,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { useCanvasStore, type CanvasViewportPreset } from '../canvas/canvasStore.js';
+import { useSiteHistoryStore } from '../canvas/siteHistory.js';
 import { useStudioContext } from '../canvas/StudioContext.js';
 
 const usePuckHeader = createUsePuck();
@@ -71,6 +72,8 @@ export const StudioHeader: React.FC = () => {
     onOpenPublish,
     onOpenShortcuts,
     onOpenAdminAuth,
+    onSiteUndo,
+    onSiteRedo,
     onExportHtml,
     onExportZip,
   } = useStudioContext();
@@ -88,6 +91,10 @@ export const StudioHeader: React.FC = () => {
   const toggleWireMode = useCanvasStore((s) => s.toggleWireMode);
   const toggleRailPanel = useCanvasStore((s) => s.toggleRailPanel);
   const setCommandPaletteOpen = useCanvasStore((s) => s.setCommandPaletteOpen);
+  const siteCanUndo = useSiteHistoryStore((s) => s.canUndo);
+  const siteCanRedo = useSiteHistoryStore((s) => s.canRedo);
+  const siteUndoLabel = useSiteHistoryStore((s) => s.undoLabel);
+  const siteRedoLabel = useSiteHistoryStore((s) => s.redoLabel);
 
   useEffect(() => {
     onCanvasPreviewModeChange(previewMode === 'interactive' ? 'interactive' : 'edit');
@@ -201,24 +208,28 @@ export const StudioHeader: React.FC = () => {
           </span>
         </button>
 
-        {/* Undo / Redo */}
+        {/* Unified Site-Level Undo / Redo */}
         <div className="flex items-center rounded-[9px] bg-black/[0.045] p-0.5 ring-1 ring-black/[0.04]">
           <button
             type="button"
-            disabled={!history.hasPast}
-            onClick={() => history.back()}
+            disabled={!siteCanUndo && !history.hasPast}
+            onClick={() => {
+              if (!onSiteUndo()) history.back();
+            }}
             aria-label="撤销"
-            title="撤销 (⌘Z)"
+            title={siteCanUndo ? `撤销：${siteUndoLabel || '上一步操作'} (⌘Z)` : '撤销 (⌘Z)'}
             className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] text-[#1d1d1f] transition hover:bg-white hover:shadow-xs active:scale-[0.94] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:shadow-none"
           >
             <Undo2 className="h-3.5 w-3.5" strokeWidth={1.85} />
           </button>
           <button
             type="button"
-            disabled={!history.hasFuture}
-            onClick={() => history.forward()}
+            disabled={!siteCanRedo && !history.hasFuture}
+            onClick={() => {
+              if (!onSiteRedo()) history.forward();
+            }}
             aria-label="重做"
-            title="重做 (⇧⌘Z)"
+            title={siteCanRedo ? `重做：${siteRedoLabel || '下一步操作'} (⇧⌘Z)` : '重做 (⇧⌘Z)'}
             className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] text-[#1d1d1f] transition hover:bg-white hover:shadow-xs active:scale-[0.94] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:shadow-none"
           >
             <Redo2 className="h-3.5 w-3.5" strokeWidth={1.85} />

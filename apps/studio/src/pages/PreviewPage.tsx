@@ -11,7 +11,7 @@ import {
   type CustomBrickSpec,
   type SiteDocument,
 } from '@brick/spec';
-import { hydrateDocumentBlobsFromIndexedDb } from '../features/canvas/assetDb.js';
+import { hydrateSiteBlobsFromIndexedDb } from '../features/canvas/assetDb.js';
 import {
   loadCachedCustomBricks,
   loadSavedSiteDocument,
@@ -119,20 +119,15 @@ export const PreviewPage: React.FC<PreviewPageProps> = ({ onBackToStudio }) => {
 
   useEffect(() => {
     let active = true;
-    void hydrateDocumentBlobsFromIndexedDb(doc).then((hydrated) => {
-      if (active && hydrated !== doc) {
-        setSite((prev) => ({
-          ...prev,
-          pages: prev.pages.map((p) =>
-            p.id === activePage.id ? { ...p, document: hydrated } : p,
-          ),
-        }));
+    void hydrateSiteBlobsFromIndexedDb(site).then((hydratedSite) => {
+      if (active && hydratedSite !== site) {
+        setSite(hydratedSite);
       }
     });
     return () => {
       active = false;
     };
-  }, [activePage.id, doc]);
+  }, [site]);
 
   useEffect(() => {
     let active = true;

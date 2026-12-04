@@ -124,8 +124,16 @@ export const AgentRunRequestSchema = z.object({
 export type AgentRunRequest = z.infer<typeof AgentRunRequestSchema>;
 
 export type SitePatchAction =
-  | { kind: 'add_subpage'; page: z.infer<typeof SitePageSchema> }
+  | { kind: 'add_subpage'; page: z.infer<typeof SitePageSchema>; syncNavbars?: boolean }
   | { kind: 'update_page_block_props'; pageId: string; blockId: string; patch: Record<string, unknown> }
+  | {
+      kind: 'update_page_block_link';
+      pageId: string;
+      blockId: string;
+      fieldPath: string;
+      targetUrl: string;
+      ctaText?: string;
+    }
   | {
       kind: 'update_site_theme';
       seedHex?: string;

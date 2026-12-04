@@ -35,6 +35,8 @@ export interface StudioContextValue {
   onNavigateLink: (target: BrickLinkTarget, rawHref: string) => void;
   canGoBackInCanvas: boolean;
   onCanvasGoBack: () => void;
+  onSiteUndo: () => boolean;
+  onSiteRedo: () => boolean;
   currentDoc: PageDocument;
   brandTheme: BrandThemeTokens;
   onBrandThemeChange: (next: BrandThemeTokens) => void;

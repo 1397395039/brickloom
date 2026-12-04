@@ -212,7 +212,9 @@ export interface CampaignTemplateDef {
   tagline: string;
   preset: ThemePresetId;
   seedHex: string;
+  pageCount?: number;
   build: () => PageDocument;
+  buildSite?: () => SiteDocument;
 }
 
 function makeBlock(type: string, idx: number, propOverrides: Record<string, unknown> = {}) {
@@ -226,6 +228,317 @@ function makeBlock(type: string, idx: number, propOverrides: Record<string, unkn
 }
 
 export const CAMPAIGN_TEMPLATES: readonly CampaignTemplateDef[] = [
+  {
+    id: 'multipage-ecommerce-funnel',
+    name: '电商大促 3 页转化漏斗',
+    tagline: '活动主会场 + 爆款与套餐方案 + 预约答疑，全站导航与跨页按钮已连线',
+    preset: 'promo-vitality',
+    seedHex: '#0052FF',
+    pageCount: 3,
+    build: () => createStarterCampaignDocument(),
+    buildSite: () => {
+      const theme = generateSafeThemeFromSeed({
+        brandName: 'KŌHĪ 焙所',
+        preset: 'promo-vitality',
+        seedHex: '#0052FF',
+      });
+      const homeId = 'page_home';
+      const productsId = 'page_products';
+      const contactId = 'page_contact';
+      const navLinks = [
+        { label: '活动首页', linkUrl: buildPageLinkUrl(homeId) },
+        { label: '爆款与方案', linkUrl: buildPageLinkUrl(productsId) },
+        { label: '预约试饮', linkUrl: buildPageLinkUrl(contactId) },
+      ];
+      const makeNav = (idx: number, ctaTarget: string) =>
+        makeBlock('SiteNavbar', idx, {
+          brandText: theme.brandName,
+          links: navLinks,
+          ctaText: '立即预约',
+          ctaUrl: ctaTarget,
+          sticky: true,
+        });
+      const homeDoc = createEmptyPageDocument({
+        title: 'KŌHĪ 焙所 · 双十一限时主会场',
+        description: '48小时现烘精品咖啡挂耳限时买一送一',
+        theme,
+        blocks: [
+          makeNav(0, buildPageLinkUrl(contactId)),
+          makeBlock('CountdownBar', 1, { ctaText: '直达爆款会场', ctaUrl: buildPageLinkUrl(productsId) }),
+          makeBlock('HeroPromo', 2, {
+            headline: '现烘精品挂耳限时买一送一，双十一开抢',
+            subheadline: '48 小时内新鲜烘焙直发，精选埃塞与哥伦比亚单一产地庄园豆',
+            imageUrl: 'art://coffee-roast',
+            ctaText: '选购爆款组合',
+            ctaUrl: buildPageLinkUrl(productsId),
+            secondaryCtaText: '预约企业试饮',
+            secondaryCtaUrl: buildPageLinkUrl(contactId),
+          }),
+          makeBlock('CouponStrip', 3),
+          makeBlock('FeatureBento', 4),
+        ],
+      });
+      const prodDefaults = (BRICK_CATALOG_MAP.get('ProductShowcase')?.defaultProps ?? {}) as Record<string, any>;
+      const tierDefaults = (BRICK_CATALOG_MAP.get('PricingTiers')?.defaultProps ?? {}) as Record<string, any>;
+      const productsDoc = createEmptyPageDocument({
+        title: '爆款与套餐方案',
+        description: '多款精品挂耳组合与企业礼盒套餐对比',
+        theme,
+        blocks: [
+          makeNav(10, buildPageLinkUrl(contactId)),
+          makeBlock('ProductShowcase', 11, {
+            products: Array.isArray(prodDefaults.products)
+              ? prodDefaults.products.map((item: any) => ({ ...item, buyUrl: buildPageLinkUrl(contactId) }))
+              : [],
+          }),
+          makeBlock('PricingTiers', 12, {
+            tiers: Array.isArray(tierDefaults.tiers)
+              ? tierDefaults.tiers.map((item: any) => ({ ...item, ctaUrl: buildPageLinkUrl(contactId) }))
+              : [],
+          }),
+          makeBlock('StickyBottomCta', 13, {
+            ctaText: '立即锁单预约',
+            ctaUrl: buildPageLinkUrl(contactId),
+          }),
+        ],
+      });
+      const contactDoc = createEmptyPageDocument({
+        title: '预约试饮与答疑',
+        description: '在线预约试饮礼盒与活动常见问题',
+        theme,
+        blocks: [
+          makeNav(20, '#lead-form'),
+          makeBlock('LeadForm', 21, { title: '登记领取免费试饮装与大促专享券' }),
+          makeBlock('MarqueeReviews', 22),
+          makeBlock('FaqAccordion', 23),
+        ],
+      });
+      return normalizeSiteDocument({
+        version: '2.0',
+        name: 'KŌHĪ 焙所 3页大促站点',
+        homePageId: homeId,
+        sharedTheme: theme,
+        sharedAssets: [],
+        pages: [
+          { id: homeId, slug: '/', title: '活动首页', isHome: true, document: homeDoc, canvasPosition: { x: 0, y: 0 } },
+          { id: productsId, slug: '/products', title: '爆款与方案', isHome: false, document: productsDoc, canvasPosition: { x: 1436, y: 0 } },
+          { id: contactId, slug: '/contact', title: '预约试饮', isHome: false, document: contactDoc, canvasPosition: { x: 2872, y: 0 } },
+        ],
+      });
+    },
+  },
+  {
+    id: 'multipage-brand-flagship',
+    name: '高定品牌 4 页旗舰官网',
+    tagline: '品牌首页 + 系列画廊 + 版本定价 + 预约品鉴，极简高定视觉与完整导航路由',
+    preset: 'minimal-editorial',
+    seedHex: '#18181B',
+    pageCount: 4,
+    build: () => createStarterCampaignDocument(),
+    buildSite: () => {
+      const theme = generateSafeThemeFromSeed({
+        brandName: 'ATELIER STUDIO',
+        preset: 'minimal-editorial',
+        seedHex: '#18181B',
+      });
+      const homeId = 'page_home';
+      const collectionId = 'page_collection';
+      const pricingId = 'page_pricing';
+      const bookingId = 'page_booking';
+      const navLinks = [
+        { label: '首页', linkUrl: buildPageLinkUrl(homeId) },
+        { label: '限定系列', linkUrl: buildPageLinkUrl(collectionId) },
+        { label: '礼盒定价', linkUrl: buildPageLinkUrl(pricingId) },
+        { label: '预约品鉴', linkUrl: buildPageLinkUrl(bookingId) },
+      ];
+      const makeNav = (idx: number) =>
+        makeBlock('SiteNavbar', idx, {
+          brandText: theme.brandName,
+          links: navLinks,
+          ctaText: '私享预约',
+          ctaUrl: buildPageLinkUrl(bookingId),
+          sticky: true,
+        });
+      return normalizeSiteDocument({
+        version: '2.0',
+        name: 'ATELIER 4页品牌官网',
+        homePageId: homeId,
+        sharedTheme: theme,
+        sharedAssets: [],
+        pages: [
+          {
+            id: homeId,
+            slug: '/',
+            title: '品牌首页',
+            isHome: true,
+            canvasPosition: { x: 0, y: 0 },
+            document: createEmptyPageDocument({
+              title: 'ATELIER STUDIO 旗舰官网',
+              theme,
+              blocks: [
+                makeNav(0),
+                makeBlock('HeroPromo', 1, {
+                  headline: '建筑美学与器物工艺的新季限定系列',
+                  subheadline: '限量编号出品 · 天然矿物釉面 · 线下空间私享品鉴',
+                  imageUrl: 'art://minimal-arch',
+                  ctaText: '浏览限定系列',
+                  ctaUrl: buildPageLinkUrl(collectionId),
+                  secondaryCtaText: '预约私享品鉴',
+                  secondaryCtaUrl: buildPageLinkUrl(bookingId),
+                }),
+                makeBlock('FeatureBento', 2, { title: '工艺与材质哲学' }),
+              ],
+            }),
+          },
+          {
+            id: collectionId,
+            slug: '/collection',
+            title: '限定系列',
+            isHome: false,
+            canvasPosition: { x: 1436, y: 0 },
+            document: createEmptyPageDocument({
+              title: '限定系列画廊',
+              theme,
+              blocks: [
+                makeNav(10),
+                makeBlock('ProductShowcase', 11, { title: '2026 限定器物陈列' }),
+                makeBlock('MarqueeReviews', 12, { title: '藏家与设计师评价' }),
+              ],
+            }),
+          },
+          {
+            id: pricingId,
+            slug: '/pricing',
+            title: '礼盒定价',
+            isHome: false,
+            canvasPosition: { x: 2872, y: 0 },
+            document: createEmptyPageDocument({
+              title: '礼盒版本与企业定制',
+              theme,
+              blocks: [
+                makeNav(20),
+                makeBlock('PricingTiers', 21, { title: '礼盒配置与定制方案' }),
+                makeBlock('FaqAccordion', 22),
+              ],
+            }),
+          },
+          {
+            id: bookingId,
+            slug: '/booking',
+            title: '预约品鉴',
+            isHome: false,
+            canvasPosition: { x: 4308, y: 0 },
+            document: createEmptyPageDocument({
+              title: '预约线下私享空间',
+              theme,
+              blocks: [
+                makeNav(30),
+                makeBlock('LeadForm', 31, { title: '预约空间顾问一对一品鉴', submitText: '锁定品鉴席位' }),
+              ],
+            }),
+          },
+        ],
+      });
+    },
+  },
+  {
+    id: 'multipage-tech-launch',
+    name: '科技旗舰 3 页发布盛典',
+    tagline: '暗黑精密科技风：首发主会场 + 版本与参数对比 + 抢先预订与 FAQ',
+    preset: 'tech-noir',
+    seedHex: '#3B82F6',
+    pageCount: 3,
+    build: () => createStarterCampaignDocument(),
+    buildSite: () => {
+      const theme = generateSafeThemeFromSeed({
+        brandName: 'SONIC LAB',
+        preset: 'tech-noir',
+        seedHex: '#3B82F6',
+      });
+      const homeId = 'page_home';
+      const specsId = 'page_specs';
+      const preorderId = 'page_preorder';
+      const navLinks = [
+        { label: '发布主会场', linkUrl: buildPageLinkUrl(homeId) },
+        { label: '版本配置', linkUrl: buildPageLinkUrl(specsId) },
+        { label: '抢先预订', linkUrl: buildPageLinkUrl(preorderId) },
+      ];
+      const makeNav = (idx: number) =>
+        makeBlock('SiteNavbar', idx, {
+          brandText: theme.brandName,
+          links: navLinks,
+          ctaText: '立即预订',
+          ctaUrl: buildPageLinkUrl(preorderId),
+          sticky: true,
+        });
+      return normalizeSiteDocument({
+        version: '2.0',
+        name: 'SONIC PRO 3页发布会',
+        homePageId: homeId,
+        sharedTheme: theme,
+        sharedAssets: [],
+        pages: [
+          {
+            id: homeId,
+            slug: '/',
+            title: '发布主会场',
+            isHome: true,
+            canvasPosition: { x: 0, y: 0 },
+            document: createEmptyPageDocument({
+              title: 'SONIC PRO 旗舰降噪耳机首发',
+              theme,
+              blocks: [
+                makeNav(0),
+                makeBlock('CountdownBar', 1, { title: '首销早鸟立减 ¥300 倒计时', ctaUrl: buildPageLinkUrl(preorderId) }),
+                makeBlock('HeroPromo', 2, {
+                  headline: '静谧之上，听见每一帧母带级声场',
+                  subheadline: '自研 52dB 深度降噪芯片 · 48 小时续航 · 钛合金腔体',
+                  imageUrl: 'art://tech-wave',
+                  ctaText: '查看版本配置',
+                  ctaUrl: buildPageLinkUrl(specsId),
+                  secondaryCtaText: '立即预订立减 ¥300',
+                  secondaryCtaUrl: buildPageLinkUrl(preorderId),
+                }),
+                makeBlock('FeatureBento', 3, { title: '核心声学指标' }),
+              ],
+            }),
+          },
+          {
+            id: specsId,
+            slug: '/specs',
+            title: '版本配置',
+            isHome: false,
+            canvasPosition: { x: 1436, y: 0 },
+            document: createEmptyPageDocument({
+              title: '版本配置与首发权益',
+              theme,
+              blocks: [
+                makeNav(10),
+                makeBlock('PricingTiers', 11, { title: '选择你的版本配置' }),
+                makeBlock('StickyBottomCta', 12, { priceText: '¥1,299', originalPriceText: '¥1,599', ctaUrl: buildPageLinkUrl(preorderId) }),
+              ],
+            }),
+          },
+          {
+            id: preorderId,
+            slug: '/preorder',
+            title: '抢先预订',
+            isHome: false,
+            canvasPosition: { x: 2872, y: 0 },
+            document: createEmptyPageDocument({
+              title: '锁单预订与答疑',
+              theme,
+              blocks: [
+                makeNav(20),
+                makeBlock('LeadForm', 21, { title: '登记锁定首销立减 ¥300 资格', submitText: '立即锁单' }),
+                makeBlock('FaqAccordion', 22),
+              ],
+            }),
+          },
+        ],
+      });
+    },
+  },
   {
     id: 'ecommerce-flash',
     name: '电商限时大促专场',
@@ -460,11 +773,27 @@ export function saveProjectState(
 
 export function createProjectRecord(templateId: string, customName?: string): StudioProjectRecord {
   const tpl = CAMPAIGN_TEMPLATES.find((t) => t.id === templateId) ?? CAMPAIGN_TEMPLATES[0]!;
+  const now = new Date().toISOString();
+  if (tpl.buildSite) {
+    const builtSite = tpl.buildSite();
+    if (customName?.trim()) {
+      builtSite.name = customName.trim();
+    }
+    const homeDoc = getSiteHomePage(builtSite).document;
+    return {
+      id: `proj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      name: builtSite.name || tpl.name,
+      templateId: tpl.id,
+      createdAt: now,
+      updatedAt: now,
+      document: homeDoc,
+      site: builtSite,
+    };
+  }
   const doc = tpl.build();
   if (customName?.trim()) {
     doc.title = customName.trim();
   }
-  const now = new Date().toISOString();
   const site = migratePageToSiteDocument(doc, { name: doc.title || tpl.name });
   return {
     id: `proj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,

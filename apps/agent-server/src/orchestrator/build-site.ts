@@ -109,7 +109,7 @@ function makeNavBlockForPage(
  * Normalizes any raw `/slug` or `page://key` links emitted by the LLM so they resolve
  * deterministically to `page://<actualPageId>`.
  */
-function rewriteLinksToPageIds(
+export function rewriteLinksToPageIds(
   val: unknown,
   keyToId: ReadonlyMap<string, string>,
   slugToId: ReadonlyMap<string, string>,
@@ -120,18 +120,24 @@ function rewriteLinksToPageIds(
     const trimmed = val.trim();
     if (trimmed === PAGE_BACK_LINK) return PAGE_BACK_LINK;
     if (trimmed.startsWith('page://')) {
-      const ref = trimmed.slice('page://'.length).trim();
-      if (validIds.has(ref)) return trimmed;
+      const rest = trimmed.slice('page://'.length).trim();
+      const hashIdx = rest.indexOf('#');
+      const ref = (hashIdx >= 0 ? rest.slice(0, hashIdx) : rest).trim();
+      const targetBlockId = hashIdx >= 0 ? rest.slice(hashIdx + 1).trim().replace(/^#+/, '') : undefined;
+      if (validIds.has(ref)) return buildPageLinkUrl(ref, targetBlockId);
       const byKey = keyToId.get(ref.toLowerCase());
-      if (byKey) return buildPageLinkUrl(byKey);
+      if (byKey) return buildPageLinkUrl(byKey, targetBlockId);
       const bySlug = slugToId.get(`/${ref.replace(/^\/+/, '').toLowerCase()}`);
-      if (bySlug) return buildPageLinkUrl(bySlug);
-      return buildPageLinkUrl(fallbackTargetId);
+      if (bySlug) return buildPageLinkUrl(bySlug, targetBlockId);
+      return buildPageLinkUrl(fallbackTargetId, targetBlockId);
     }
     if (trimmed.startsWith('/')) {
-      const normalized = `/${trimmed.replace(/^\/+/, '').toLowerCase()}`;
+      const hashIdx = trimmed.indexOf('#');
+      const rawPath = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+      const targetBlockId = hashIdx >= 0 ? trimmed.slice(hashIdx + 1).trim().replace(/^#+/, '') : undefined;
+      const normalized = `/${rawPath.replace(/^\/+/, '').toLowerCase()}`;
       const matched = slugToId.get(normalized === '/' ? '/' : normalized);
-      if (matched) return buildPageLinkUrl(matched);
+      if (matched) return buildPageLinkUrl(matched, targetBlockId);
     }
     return val;
   }

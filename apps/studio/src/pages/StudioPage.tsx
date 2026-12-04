@@ -31,9 +31,10 @@ import {
   type UploadedAsset,
 } from '@brick/spec';
 import { BottomAiDock } from '../features/agent-chat/BottomAiDock.js';
-import { hydrateDocumentBlobsFromIndexedDb } from '../features/canvas/assetDb.js';
+import { hydrateSiteBlobsFromIndexedDb } from '../features/canvas/assetDb.js';
 import { useCanvasStore, VIEWPORT_PRESET_WIDTH } from '../features/canvas/canvasStore.js';
 import { InfiniteCanvasWorkspace } from '../features/canvas/InfiniteCanvasWorkspace.js';
+import { useSiteHistoryStore } from '../features/canvas/siteHistory.js';
 import {
   loadCachedCustomBricks,
   saveCachedCustomBricks,
@@ -47,6 +48,11 @@ import { PageApiConfigModal } from '../features/data-source/PageApiConfigModal.j
 import { downloadStandaloneHtml, downloadViteProjectZip } from '../features/exporter/exporters.js';
 import { ExternalPackagesModal } from '../features/npm-pool/ExternalPackagesModal.js';
 import { ProjectsModal } from '../features/projects/ProjectsModal.js';
+import {
+  isProjectIndexedDbAvailable,
+  loadProjectsFromIndexedDb,
+  saveProjectsToIndexedDb,
+} from '../features/projects/projectDb.js';
 import {
   createDefaultCanvasLayout,
   createProjectRecord,
@@ -141,6 +147,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   const activePageIdRef = useRef(activePageId);
   const canvasPreviewModeRef = useRef(canvasPreviewMode);
   const restoreInteractiveOnMountRef = useRef(false);
+  const suppressHistoryRef = useRef(false);
   const puckDispatchRef = useRef<((action: any) => void) | null>(null);
   useEffect(() => {
     currentDocRef.current = currentDoc;
@@ -196,8 +203,9 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     );
     projectsRef.current = updatedProjects;
     setProjects(updatedProjects);
+    void saveProjectsToIndexedDb(updatedProjects, activeProjectIdRef.current);
     const projRes = persistProjectsToStorage(updatedProjects, activeProjectIdRef.current);
-    if (!projRes.ok && projRes.message) {
+    if (!projRes.ok && projRes.message && !isProjectIndexedDbAvailable()) {
       setSaveError(projRes.message);
     }
   }, []);
@@ -215,8 +223,6 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     }
     pendingDocToPersistRef.current = null;
     const nextSite = overrideSite ?? siteRef.current;
-    const res = savePageDocument(doc);
-    const siteRes = saveSiteDocument(nextSite);
     const updatedProjects = updateProjectListInMemory(
       projectsRef.current,
       activeProjectIdRef.current,
@@ -226,14 +232,30 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     );
     projectsRef.current = updatedProjects;
     setProjects(updatedProjects);
+
+    // Primary persistence: IndexedDB (unbounded multi-page project library)
+    const idbAvailable = isProjectIndexedDbAvailable();
+    if (idbAvailable) {
+      void saveProjectsToIndexedDb(updatedProjects, activeProjectIdRef.current).then((idbRes) => {
+        if (!idbRes.ok && idbRes.message) {
+          setSaveError(idbRes.message);
+        }
+      });
+    }
+
+    // Compact localStorage mirror for instant sync boot & PreviewPage handoff
+    const res = savePageDocument(doc);
+    const siteRes = saveSiteDocument(nextSite);
     const projRes = persistProjectsToStorage(updatedProjects, activeProjectIdRef.current);
-    const errMsg = !res.ok
-      ? res.message
-      : !siteRes.ok
-        ? siteRes.message
-        : !projRes.ok && projRes.message
-          ? projRes.message
-          : null;
+    const errMsg = idbAvailable
+      ? null
+      : !res.ok
+        ? res.message
+        : !siteRes.ok
+          ? siteRes.message
+          : !projRes.ok && projRes.message
+            ? projRes.message
+            : null;
     if (errMsg) {
       setSaveError(errMsg);
       useCanvasStore.getState().showCanvasToast(errMsg, {
@@ -504,6 +526,59 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     [handleCanvasGoBack, handleSelectPage],
   );
 
+  const recordSiteHistory = useCallback(
+    (nextSite: SiteDocument, targetPageId: string, label: string, coalesce = false) => {
+      if (suppressHistoryRef.current) return;
+      useSiteHistoryStore.getState().record(nextSite, targetPageId, { label, coalesce });
+    },
+    [],
+  );
+
+  const applySiteHistoryEntry = useCallback(
+    (entry: { site: SiteDocument; activePageId: string; label: string }, direction: 'undo' | 'redo') => {
+      suppressHistoryRef.current = true;
+      try {
+        const normalized = normalizeSiteDocument(entry.site);
+        const targetPage =
+          normalized.pages.find((p) => p.id === entry.activePageId) ?? getSiteHomePage(normalized);
+        const pageChanged = targetPage.id !== activePageIdRef.current;
+        siteRef.current = normalized;
+        setSite(normalized);
+        activePageIdRef.current = targetPage.id;
+        setActivePageId(targetPage.id);
+        loadDocumentIntoStudio(targetPage.document, { remountCanvas: pageChanged });
+        persistDoc(targetPage.document, normalized);
+        useCanvasStore
+          .getState()
+          .showCanvasToast(
+            direction === 'undo'
+              ? `已撤销：${entry.label || '上一步操作'}`
+              : `已重做：${entry.label || '下一步操作'}`,
+            { tone: 'info', durationMs: 2200 },
+          );
+      } finally {
+        window.setTimeout(() => {
+          suppressHistoryRef.current = false;
+        }, 60);
+      }
+    },
+    [loadDocumentIntoStudio, persistDoc],
+  );
+
+  const handleSiteUndo = useCallback((): boolean => {
+    const entry = useSiteHistoryStore.getState().undo();
+    if (!entry) return false;
+    applySiteHistoryEntry(entry, 'undo');
+    return true;
+  }, [applySiteHistoryEntry]);
+
+  const handleSiteRedo = useCallback((): boolean => {
+    const entry = useSiteHistoryStore.getState().redo();
+    if (!entry) return false;
+    applySiteHistoryEntry(entry, 'redo');
+    return true;
+  }, [applySiteHistoryEntry]);
+
   const handleUpdateBlockLink = useCallback(
     (pageId: string, blockId: string, fieldPath: string, nextUrl: string) => {
       const prevSite = siteRef.current;
@@ -523,9 +598,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
           });
         }
       }
+      recordSiteHistory(nextSite, activePageIdRef.current, nextUrl ? '绑定路由连线' : '断开路由连线');
       persistDoc(updatedActive.document, nextSite);
     },
-    [persistDoc],
+    [persistDoc, recordSiteHistory],
   );
 
   const handleCreatePage = useCallback(
@@ -546,10 +622,11 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       setActivePageId(newPage.id);
       setCanvasNavHistory([]);
       loadDocumentIntoStudio(newPage.document, { remountCanvas: true });
+      recordSiteHistory(nextSite, newPage.id, `新建页面「${newPage.title}」`);
       flushPersistNow(newPage.document, nextSite);
       window.setTimeout(() => useCanvasStore.getState().requestFitView(), 60);
     },
-    [flushPersistNow, loadDocumentIntoStudio],
+    [flushPersistNow, loadDocumentIntoStudio, recordSiteHistory],
   );
 
   const handleDuplicatePage = useCallback(
@@ -586,9 +663,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       activePageIdRef.current = copyPage.id;
       setActivePageId(copyPage.id);
       loadDocumentIntoStudio(copyPage.document, { remountCanvas: true });
+      recordSiteHistory(nextSite, copyPage.id, `复制页面「${copyPage.title}」`);
       flushPersistNow(copyPage.document, nextSite);
     },
-    [flushPersistNow, loadDocumentIntoStudio],
+    [flushPersistNow, loadDocumentIntoStudio, recordSiteHistory],
   );
 
   const handleUpdatePageMeta = useCallback(
@@ -627,9 +705,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
           });
         }
       }
+      recordSiteHistory(nextSite, activePageIdRef.current, '更新页面信息');
       flushPersistNow(updatedActive.document, nextSite);
     },
-    [flushPersistNow],
+    [flushPersistNow, recordSiteHistory],
   );
 
   const handleSetHomePage = useCallback(
@@ -655,9 +734,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       };
       siteRef.current = nextSite;
       setSite(nextSite);
+      recordSiteHistory(nextSite, activePageIdRef.current, '切换站点主页');
       flushPersistNow(currentDocRef.current, nextSite);
     },
-    [flushPersistNow],
+    [flushPersistNow, recordSiteHistory],
   );
 
   const handleDeletePage = useCallback(
@@ -691,8 +771,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         setActivePageId(fallbackPage.id);
         setCanvasNavHistory([]);
         loadDocumentIntoStudio(fallbackPage.document, { remountCanvas: true });
+        recordSiteHistory(nextSite, fallbackPage.id, `删除页面「${deletedSnapshot.title}」`);
         flushPersistNow(fallbackPage.document, nextSite);
       } else {
+        recordSiteHistory(nextSite, activePageIdRef.current, `删除页面「${deletedSnapshot.title}」`);
         flushPersistNow(currentDocRef.current, nextSite);
       }
 
@@ -746,7 +828,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         },
       });
     },
-    [flushPersistNow, loadDocumentIntoStudio],
+    [flushPersistNow, loadDocumentIntoStudio, recordSiteHistory],
   );
 
   const handleSelectBlockById = useCallback(
@@ -833,10 +915,11 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       }
 
       if (options?.persist !== false) {
+        recordSiteHistory(normalized, targetPage.id, '更新站点结构');
         persistDoc(targetPage.document, normalized);
       }
     },
-    [persistDoc],
+    [persistDoc, recordSiteHistory],
   );
 
   const dispatchBrickNavigate = useCallback((target: BrickLinkTarget) => {
@@ -853,19 +936,55 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     window.addEventListener('brick:canvas-navigate', onCanvasNavigate);
     return () => window.removeEventListener('brick:canvas-navigate', onCanvasNavigate);
   }, [handleNavigateLink]);
+  // Seed site-level undo/redo baseline and hydrate projects + all-page blobs from IndexedDB on boot
   useEffect(() => {
+    useSiteHistoryStore.getState().reset(initialSite, initialHomePage.id, '打开项目');
     let active = true;
-    void hydrateDocumentBlobsFromIndexedDb(initialDoc).then((hydrated) => {
-      if (!active || hydrated === initialDoc) return;
-      setUploadedAssets(hydrated.assets);
-      setCurrentDoc(hydrated);
-      setPuckDataForMount(pageDocumentToPuckData(hydrated));
-      setPuckVersionKey((k) => k + 1);
-    });
+
+    void (async () => {
+      const idbBundle = await loadProjectsFromIndexedDb();
+      if (!active) return;
+
+      let targetSite = initialSite;
+      if (idbBundle && idbBundle.projects.length > 0) {
+        const activeProj =
+          idbBundle.projects.find((p) => p.id === idbBundle.activeId) ?? idbBundle.projects[0]!;
+        projectsRef.current = idbBundle.projects;
+        setProjects(idbBundle.projects);
+        activeProjectIdRef.current = activeProj.id;
+        setActiveProjectId(activeProj.id);
+        targetSite = getProjectSite(activeProj);
+        useCanvasStore
+          .getState()
+          .hydrateProjectCanvasState(activeProj.id, activeProj.canvasLayout);
+      } else {
+        // One-time seamless migration of legacy localStorage project library into IndexedDB
+        void saveProjectsToIndexedDb(initialProjectBundle.projects, initialProjectBundle.activeId);
+      }
+
+      const hydratedSite = await hydrateSiteBlobsFromIndexedDb(targetSite);
+      if (!active) return;
+
+      const hydratedHome = getSiteHomePage(hydratedSite);
+      const changedProjectOrBlobs = hydratedSite !== initialSite;
+      if (changedProjectOrBlobs) {
+        suppressHistoryRef.current = true;
+        siteRef.current = hydratedSite;
+        setSite(hydratedSite);
+        activePageIdRef.current = hydratedHome.id;
+        setActivePageId(hydratedHome.id);
+        loadDocumentIntoStudio(hydratedHome.document, { remountCanvas: true });
+        useSiteHistoryStore.getState().reset(hydratedSite, hydratedHome.id, '打开项目');
+        window.setTimeout(() => {
+          suppressHistoryRef.current = false;
+        }, 60);
+      }
+    })();
+
     return () => {
       active = false;
     };
-  }, [initialDoc]);
+  }, [initialHomePage.id, initialProjectBundle, initialSite, loadDocumentIntoStudio]);
 
   // Listen for 401 auth-required notifications from same-origin `/api/*` requests
   useEffect(() => {
@@ -937,6 +1056,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       title: synced.title || p.title,
       document: synced,
     }));
+    recordSiteHistory(nextSite, activePageIdRef.current, '编辑区块内容', true);
     persistDoc(synced, nextSite);
   };
 
@@ -957,9 +1077,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       };
       siteRef.current = nextSite;
       setSite(nextSite);
+      recordSiteHistory(nextSite, activePageIdRef.current, '切换品牌主题');
       persistDoc(updatedDoc, nextSite);
     },
-    [persistDoc],
+    [persistDoc, recordSiteHistory],
   );
 
   const handleAssetsChange = useCallback(
@@ -979,9 +1100,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       };
       siteRef.current = nextSite;
       setSite(nextSite);
+      recordSiteHistory(nextSite, activePageIdRef.current, '切换品牌主题');
       persistDoc(updatedDoc, nextSite);
     },
-    [persistDoc],
+    [persistDoc, recordSiteHistory],
   );
 
   const handleLinksChange = useCallback(
@@ -1157,10 +1279,16 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       setCanvasNavHistory([]);
       useCanvasStore.getState().hydrateProjectCanvasState(projectId, target.canvasLayout);
       saveProjectState(projectsRef.current, projectId, targetHome.document, undefined, targetSite);
+      void saveProjectsToIndexedDb(projectsRef.current, projectId);
+      useSiteHistoryStore.getState().reset(targetSite, targetHome.id, '切换项目');
       loadDocumentIntoStudio(targetHome.document, { remountCanvas: true });
-      void hydrateDocumentBlobsFromIndexedDb(targetHome.document).then((hydrated) => {
-        if (hydrated !== targetHome.document && activeProjectIdRef.current === projectId) {
-          loadDocumentIntoStudio(hydrated, { remountCanvas: true });
+      void hydrateSiteBlobsFromIndexedDb(targetSite).then((hydratedSite) => {
+        if (hydratedSite !== targetSite && activeProjectIdRef.current === projectId) {
+          const hydratedHome = getSiteHomePage(hydratedSite);
+          siteRef.current = hydratedSite;
+          setSite(hydratedSite);
+          useSiteHistoryStore.getState().reset(hydratedSite, hydratedHome.id, '切换项目');
+          loadDocumentIntoStudio(hydratedHome.document, { remountCanvas: true });
         }
       });
     },
@@ -1186,9 +1314,16 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       setActivePageId(createdHome.id);
       setCanvasNavHistory([]);
       useCanvasStore.getState().hydrateProjectCanvasState(created.id, created.canvasLayout);
-      setProjects(
-        saveProjectState(nextList, created.id, createdHome.document, created.canvasLayout, createdSite),
+      const savedProjects = saveProjectState(
+        nextList,
+        created.id,
+        createdHome.document,
+        created.canvasLayout,
+        createdSite,
       );
+      setProjects(savedProjects);
+      void saveProjectsToIndexedDb(savedProjects, created.id);
+      useSiteHistoryStore.getState().reset(createdSite, createdHome.id, '新建项目');
       loadDocumentIntoStudio(createdHome.document, { remountCanvas: true });
     },
     [flushLayoutNow, flushPersistNow, loadDocumentIntoStudio],
@@ -1215,7 +1350,9 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         ...(source.canvasLayout ? { canvasLayout: structuredClone(source.canvasLayout) } : {}),
       };
       const nextList = [copy, ...projectsRef.current];
-      setProjects(saveProjectState(nextList, activeProjectIdRef.current));
+      const savedProjects = saveProjectState(nextList, activeProjectIdRef.current);
+      setProjects(savedProjects);
+      void saveProjectsToIndexedDb(savedProjects, activeProjectIdRef.current);
     },
     [flushLayoutNow],
   );
@@ -1234,7 +1371,9 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
           site: nextSite,
         };
       });
-      setProjects(saveProjectState(nextList, activeProjectIdRef.current));
+      const savedProjects = saveProjectState(nextList, activeProjectIdRef.current);
+      setProjects(savedProjects);
+      void saveProjectsToIndexedDb(savedProjects, activeProjectIdRef.current);
       if (projectId === activeProjectIdRef.current) {
         const nextSite: SiteDocument = { ...siteRef.current, name: nextName };
         siteRef.current = nextSite;
@@ -1274,7 +1413,12 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
           .hydrateProjectCanvasState(nextActive, nextProject.canvasLayout);
         loadDocumentIntoStudio(nextDoc, { remountCanvas: true });
       }
-      setProjects(saveProjectState(nextList, nextActive, nextDoc, undefined, nextSiteToSave));
+      const savedProjects = saveProjectState(nextList, nextActive, nextDoc, undefined, nextSiteToSave);
+      setProjects(savedProjects);
+      void saveProjectsToIndexedDb(savedProjects, nextActive);
+      if (nextSiteToSave && nextDoc) {
+        useSiteHistoryStore.getState().reset(nextSiteToSave, getSiteHomePage(nextSiteToSave).id, '切换项目');
+      }
     },
     [loadDocumentIntoStudio],
   );
@@ -1307,7 +1451,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       setActivePageId(home.id);
       setCanvasNavHistory([]);
       useCanvasStore.getState().hydrateProjectCanvasState(created.id, defaultLayout);
-      setProjects(saveProjectState(nextList, created.id, home.document, defaultLayout, nextSite));
+      const savedProjects = saveProjectState(nextList, created.id, home.document, defaultLayout, nextSite);
+      setProjects(savedProjects);
+      void saveProjectsToIndexedDb(savedProjects, created.id);
+      useSiteHistoryStore.getState().reset(nextSite, home.id, '导入项目');
       loadDocumentIntoStudio(home.document, { remountCanvas: true });
     },
     [flushLayoutNow, flushPersistNow, loadDocumentIntoStudio],
@@ -1354,6 +1501,8 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       onNavigateLink: handleNavigateLink,
       canGoBackInCanvas: canvasNavHistory.length > 0,
       onCanvasGoBack: handleCanvasGoBack,
+      onSiteUndo: handleSiteUndo,
+      onSiteRedo: handleSiteRedo,
       currentDoc,
       brandTheme,
       onBrandThemeChange: handleBrandThemeChange,
@@ -1409,6 +1558,8 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       handleNavigateLink,
       canvasNavHistory.length,
       handleCanvasGoBack,
+      handleSiteUndo,
+      handleSiteRedo,
       currentDoc,
       brandTheme,
       handleBrandThemeChange,
