@@ -16,8 +16,9 @@ import {
   Unlock,
 } from 'lucide-react';
 import {
+  clampArtboardWidth,
+  resolveEffectiveArtboardWidth,
   useCanvasStore,
-  VIEWPORT_PRESET_WIDTH,
   type CanvasViewportPreset,
 } from './canvasStore.js';
 import type { ContextMenuState } from './CanvasContextMenu.js';
@@ -58,6 +59,9 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
     } = useStudioContext();
 
     const viewportPreset = useCanvasStore((s) => s.viewportPreset);
+    const customArtboardWidth = useCanvasStore((s) => s.customArtboardWidth);
+    const setCustomArtboardWidth = useCanvasStore((s) => s.setCustomArtboardWidth);
+    const zoomPercent = useCanvasStore((s) => s.zoomPercent);
     const primaryArtboardHeight = useCanvasStore((s) => s.primaryArtboardHeight);
     const setPrimaryArtboardHeight = useCanvasStore((s) => s.setPrimaryArtboardHeight);
     const handActive = useCanvasStore((s) => s.canvasTool === 'hand' || s.isSpacePressed);
@@ -113,10 +117,48 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
       }
     }, [activePage.id, activePage.title, draftTitle, onUpdatePageMeta]);
 
-    const width = VIEWPORT_PRESET_WIDTH[viewportPreset];
+    const width = resolveEffectiveArtboardWidth(viewportPreset, customArtboardWidth);
     const presetMeta = PRESET_LABEL[viewportPreset];
     const isMultiPage = site.pages.length > 1;
     const isHome = activePage.id === site.homePageId || activePage.isHome;
+    const [resizingEdge, setResizingEdge] = useState<'left' | 'right' | null>(null);
+
+    const startEdgeResize = useCallback(
+      (side: 'left' | 'right', e: React.PointerEvent) => {
+        if (e.button !== 0 || isLocked) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const startClientX = e.clientX;
+        const startWidth = width;
+        const zoom = Math.max(0.2, zoomPercent / 100);
+        setResizingEdge(side);
+        const prevCursor = document.body.style.cursor;
+        const prevSelect = document.body.style.userSelect;
+        document.body.style.cursor = 'ew-resize';
+        document.body.style.userSelect = 'none';
+
+        const onMove = (ev: PointerEvent) => {
+          const deltaFlowX = (ev.clientX - startClientX) / zoom;
+          const nextWidth =
+            side === 'right'
+              ? clampArtboardWidth(startWidth + deltaFlowX)
+              : clampArtboardWidth(startWidth - deltaFlowX);
+          setCustomArtboardWidth(nextWidth);
+        };
+
+        const onUp = () => {
+          setResizingEdge(null);
+          document.body.style.cursor = prevCursor;
+          document.body.style.userSelect = prevSelect;
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+        };
+
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+      },
+      [isLocked, setCustomArtboardWidth, width, zoomPercent],
+    );
 
     const getPrimaryIframe = useCallback(
       () => document.getElementById('preview-frame') as HTMLIFrameElement | null,
@@ -376,8 +418,23 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
               </span>
             </span>
 
-            <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-[#6e6e73]">
-              {width} × {primaryArtboardHeight}
+            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] font-medium tabular-nums text-[#6e6e73]">
+              <span>
+                {width} × {primaryArtboardHeight}
+              </span>
+              {customArtboardWidth !== null && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCustomArtboardWidth(null);
+                  }}
+                  title="当前为自由调宽尺寸，点击恢复预设宽度"
+                  className="nodrag cursor-pointer rounded-full bg-[#0071e3]/12 px-1.5 py-[1px] font-sans text-[9.5px] font-semibold text-[#0071e3] hover:bg-[#0071e3]/20"
+                >
+                  自定义 · 重置
+                </button>
+              )}
             </span>
           </div>
 
@@ -430,14 +487,15 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
           </div>
         </div>
 
-        {/* Artboard Frame */}
-        <div
-          ref={frameRef}
-          className={`nodrag nopan nowheel brick-primary-artboard relative overflow-hidden rounded-[20px] bg-white shadow-[0_28px_72px_-16px_rgba(15,23,42,0.16),0_6px_18px_-4px_rgba(15,23,42,0.06),0_0_0_1px_rgba(0,0,0,0.08)] ${
-            isMultiSelected ? 'ring-2 ring-[#0071e3] ring-offset-4 ring-offset-[#e9eaef]' : ''
-          }`}
-          style={{ width, height: primaryArtboardHeight }}
-        >
+        {/* Artboard Frame + Stepless Left/Right Width Resize Handles */}
+        <div className="group/artboard-frame relative">
+          <div
+            ref={frameRef}
+            className={`nodrag nopan nowheel brick-primary-artboard relative overflow-hidden rounded-[20px] bg-white shadow-[0_28px_72px_-16px_rgba(15,23,42,0.16),0_6px_18px_-4px_rgba(15,23,42,0.06),0_0_0_1px_rgba(0,0,0,0.08)] ${
+              isMultiSelected ? 'ring-2 ring-[#0071e3] ring-offset-4 ring-offset-[#e9eaef]' : ''
+            } ${resizingEdge ? 'ring-2 ring-[#0071e3]/75' : ''}`}
+            style={{ width, height: primaryArtboardHeight }}
+          >
           <Puck.Preview />
           {blockCount === 0 && canvasPreviewMode === 'edit' && !handActive && (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
@@ -547,6 +605,62 @@ export const PrimaryArtboardNode: React.FC<NodeProps<PrimaryArtboardNodeType>> =
               }}
               className={`absolute inset-0 z-20 ${isCanvasPanning ? 'cursor-grabbing' : 'cursor-grab'}`}
             />
+          )}
+          </div>
+
+          {/* Left / Right Stepless Edge Resize Handles (320px ~ 1920px; double-click resets preset) */}
+          {!isLocked && !handActive && (
+            <>
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="拖动左侧边缘无级调整画板宽度（双击恢复预设）"
+                title="左右拖动无级调宽（320~1920px）· 双击恢复预设宽度"
+                onPointerDown={(e) => startEdgeResize('left', e)}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  setCustomArtboardWidth(null);
+                }}
+                className="nodrag nopan group/resize-l absolute top-10 bottom-10 -left-3 z-30 flex w-4 cursor-ew-resize items-center justify-center"
+              >
+                <span
+                  className={`h-16 w-1 rounded-full transition-all ${
+                    resizingEdge === 'left'
+                      ? 'h-24 w-1.5 bg-[#0071e3] opacity-100 shadow-[0_0_12px_rgba(0,113,227,0.45)]'
+                      : 'bg-[#0071e3]/55 opacity-0 group-hover/artboard-frame:opacity-65 group-hover/resize-l:!opacity-100'
+                  }`}
+                />
+              </div>
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="拖动右侧边缘无级调整画板宽度（双击恢复预设）"
+                title="左右拖动无级调宽（320~1920px）· 双击恢复预设宽度"
+                onPointerDown={(e) => startEdgeResize('right', e)}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  setCustomArtboardWidth(null);
+                }}
+                className="nodrag nopan group/resize-r absolute top-10 bottom-10 -right-3 z-30 flex w-4 cursor-ew-resize items-center justify-center"
+              >
+                <span
+                  className={`h-16 w-1 rounded-full transition-all ${
+                    resizingEdge === 'right'
+                      ? 'h-24 w-1.5 bg-[#0071e3] opacity-100 shadow-[0_0_12px_rgba(0,113,227,0.45)]'
+                      : 'bg-[#0071e3]/55 opacity-0 group-hover/artboard-frame:opacity-65 group-hover/resize-r:!opacity-100'
+                  }`}
+                />
+              </div>
+            </>
+          )}
+
+          {resizingEdge && (
+            <div className="pointer-events-none fixed inset-0 z-40 cursor-ew-resize" />
+          )}
+          {resizingEdge && (
+            <div className="pointer-events-none absolute -top-9 left-1/2 z-50 -translate-x-1/2 rounded-full bg-[#0071e3] px-3 py-1 font-mono text-[11px] font-semibold tabular-nums text-white shadow-[0_4px_14px_rgba(0,113,227,0.4)]">
+              {width} px
+            </div>
           )}
         </div>
       </div>

@@ -39,7 +39,11 @@ import {
 } from './artboardLayout.js';
 import { AlignmentGuidesOverlay } from './AlignmentGuidesOverlay.js';
 import { CanvasContextMenu, type ContextMenuState } from './CanvasContextMenu.js';
-import { useCanvasStore, VIEWPORT_PRESET_WIDTH } from './canvasStore.js';
+import {
+  resolveEffectiveArtboardWidth,
+  useCanvasStore,
+  VIEWPORT_PRESET_WIDTH,
+} from './canvasStore.js';
 import type { ProjectArtboardPositions } from '../projects/projectStore.js';
 import { useStudioContext } from './StudioContext.js';
 import { useCanvasBlockShortcuts } from './useCanvasBlockShortcuts.js';
@@ -128,6 +132,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
 
   const activeProjectId = useCanvasStore((s) => s.activeProjectId);
   const viewportPreset = useCanvasStore((s) => s.viewportPreset);
+  const customArtboardWidth = useCanvasStore((s) => s.customArtboardWidth);
   const dualArtboard = useCanvasStore((s) => s.dualArtboard);
   const positions = useCanvasStore((s) => s.artboardPositions);
   const setPositions = useCanvasStore((s) => s.setArtboardPositions);
@@ -194,7 +199,7 @@ export const InfiniteCanvasWorkspace: React.FC = () => {
     rfRef.current = reactFlow;
   }, [reactFlow]);
 
-  const primaryWidth = VIEWPORT_PRESET_WIDTH[viewportPreset];
+  const primaryWidth = resolveEffectiveArtboardWidth(viewportPreset, customArtboardWidth);
   const companionPreset: 'h5' | 'pc' = viewportPreset === 'h5' ? 'pc' : 'h5';
   const companionWidth = VIEWPORT_PRESET_WIDTH[companionPreset];
 

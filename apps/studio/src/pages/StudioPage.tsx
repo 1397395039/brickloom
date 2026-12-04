@@ -324,6 +324,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     let prevSeq = useCanvasStore.getState().layoutHydrationSeq;
     let prevSnap = {
       viewportPreset: useCanvasStore.getState().viewportPreset,
+      customArtboardWidth: useCanvasStore.getState().customArtboardWidth,
       dualArtboard: useCanvasStore.getState().dualArtboard,
       artboardPositions: useCanvasStore.getState().artboardPositions,
     };
@@ -333,6 +334,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         prevSeq = state.layoutHydrationSeq;
         prevSnap = {
           viewportPreset: state.viewportPreset,
+          customArtboardWidth: state.customArtboardWidth,
           dualArtboard: state.dualArtboard,
           artboardPositions: state.artboardPositions,
         };
@@ -340,6 +342,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       }
       if (
         state.viewportPreset === prevSnap.viewportPreset &&
+        state.customArtboardWidth === prevSnap.customArtboardWidth &&
         state.dualArtboard === prevSnap.dualArtboard &&
         state.artboardPositions === prevSnap.artboardPositions
       ) {
@@ -347,6 +350,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       }
       prevSnap = {
         viewportPreset: state.viewportPreset,
+        customArtboardWidth: state.customArtboardWidth,
         dualArtboard: state.dualArtboard,
         artboardPositions: state.artboardPositions,
       };
@@ -355,6 +359,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         projectId: state.activeProjectId,
         layout: {
           viewportPreset: state.viewportPreset,
+          customWidth: state.customArtboardWidth,
           dualArtboard: state.dualArtboard,
           positions: {
             primary: { ...state.artboardPositions.primary },
@@ -1711,6 +1716,13 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
           document={currentDoc}
           site={site}
           onRestoreDocument={handleRestorePublishedDoc}
+          onChangeRoutingMode={(mode) => {
+            const nextSite: SiteDocument = { ...siteRef.current, routingMode: mode };
+            siteRef.current = nextSite;
+            setSite(nextSite);
+            recordSiteHistory(nextSite, activePageIdRef.current, `切换路由模式为 ${mode}`);
+            flushPersistNow(currentDocRef.current, nextSite);
+          }}
           onLocateIssue={(targetPageId, blockId) => {
             setPublishModalOpen(false);
             if (blockId) {

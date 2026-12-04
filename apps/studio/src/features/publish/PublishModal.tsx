@@ -29,6 +29,7 @@ import type {
   PreflightCategory,
   PreflightReport,
   SiteDocument,
+  SiteRoutingMode,
 } from '@brick/spec';
 import { QrCodeCanvas } from './QrCodeCanvas.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
@@ -39,6 +40,7 @@ interface PublishModalProps {
   document: PageDocument;
   site?: SiteDocument;
   onRestoreDocument: (doc: PageDocument, restoredSite?: SiteDocument) => void;
+  onChangeRoutingMode?: (mode: SiteRoutingMode) => void;
   onLocateIssue?: (pageId: string, blockId?: string) => void;
 }
 
@@ -56,6 +58,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   document: pageDoc,
   site: siteDoc,
   onRestoreDocument,
+  onChangeRoutingMode,
   onLocateIssue,
 }) => {
   const [activeTab, setActiveTab] = useState<'publish' | 'history'>('publish');
@@ -614,6 +617,41 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                     className="w-full rounded-md border border-[#e5e7eb] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#0052ff]"
                   />
                 </div>
+
+                {siteDoc && siteDoc.pages.length > 1 && onChangeRoutingMode && (
+                  <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#e5e7eb] pt-2.5">
+                    <div>
+                      <div className="font-medium text-[#1d1d1f]">多页路由模式（Routing Mode）</div>
+                      <div className="text-[10.5px] text-[#6b7280]">
+                        Hash 路由零配置兼容任意静态空间；Clean Path 支持服务端 SPA Rewrite 无 `#` 洁净路径
+                      </div>
+                    </div>
+                    <div className="flex rounded-lg bg-black/[0.05] p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => onChangeRoutingMode('hash')}
+                        className={`cursor-pointer rounded-md px-2.5 py-1 transition ${
+                          (siteDoc.routingMode ?? 'hash') === 'hash'
+                            ? 'bg-white font-semibold text-[#1d1d1f] shadow-xs'
+                            : 'text-[#6e6e73] hover:text-[#1d1d1f]'
+                        }`}
+                      >
+                        Hash (#/slug)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeRoutingMode('clean')}
+                        className={`cursor-pointer rounded-md px-2.5 py-1 transition ${
+                          siteDoc.routingMode === 'clean'
+                            ? 'bg-white font-semibold text-[#0071e3] shadow-xs'
+                            : 'text-[#6e6e73] hover:text-[#1d1d1f]'
+                        }`}
+                      >
+                        Clean Path (/slug)
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 

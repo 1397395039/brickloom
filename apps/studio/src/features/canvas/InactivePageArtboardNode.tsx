@@ -11,7 +11,7 @@ import {
   type SitePage,
   type SitePageSummary,
 } from '@brick/spec';
-import { useCanvasStore, VIEWPORT_PRESET_WIDTH } from './canvasStore.js';
+import { resolveEffectiveArtboardWidth, useCanvasStore } from './canvasStore.js';
 import type { ContextMenuState } from './CanvasContextMenu.js';
 import {
   DEFAULT_ARTBOARD_FRAME_OFFSET_Y,
@@ -281,6 +281,7 @@ export const InactivePageArtboardNode: React.FC<NodeProps<InactivePageArtboardNo
     } = useStudioContext();
 
     const viewportPreset = useCanvasStore((s) => s.viewportPreset);
+    const customArtboardWidth = useCanvasStore((s) => s.customArtboardWidth);
     const handActive = useCanvasStore((s) => s.canvasTool === 'hand' || s.isSpacePressed);
     const isCanvasPanning = useCanvasStore((s) => s.isCanvasPanning);
     const requestMiddlePan = useCanvasStore((s) => s.requestMiddlePan);
@@ -298,7 +299,7 @@ export const InactivePageArtboardNode: React.FC<NodeProps<InactivePageArtboardNo
       return () => window.clearTimeout(t);
     }, [clearRecentlyCreatedPage, isRecentlyCreated, page.id]);
 
-    const width = VIEWPORT_PRESET_WIDTH[viewportPreset];
+    const width = resolveEffectiveArtboardWidth(viewportPreset, customArtboardWidth);
     const [renaming, setRenaming] = useState(false);
     const [draftTitle, setDraftTitle] = useState(page.title);
     const renameInputRef = useRef<HTMLInputElement | null>(null);

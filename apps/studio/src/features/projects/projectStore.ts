@@ -34,6 +34,7 @@ export interface ProjectArtboardPositions {
 
 export interface ProjectCanvasLayout {
   viewportPreset: ProjectViewportPreset;
+  customWidth?: number | null;
   dualArtboard: boolean;
   positions: ProjectArtboardPositions;
 }
@@ -191,6 +192,13 @@ export function sanitizeCanvasLayout(raw: unknown): ProjectCanvasLayout | undefi
       ? obj.viewportPreset
       : 'pc';
   const dualArtboard = typeof obj.dualArtboard === 'boolean' ? obj.dualArtboard : false;
+  const customWidth =
+    typeof obj.customWidth === 'number' &&
+    Number.isFinite(obj.customWidth) &&
+    obj.customWidth >= 320 &&
+    obj.customWidth <= 1920
+      ? Math.round(obj.customWidth)
+      : null;
   const rawPositions =
     obj.positions && typeof obj.positions === 'object' ? (obj.positions as Record<string, unknown>) : null;
   const primary = isFinitePoint(rawPositions?.primary)
@@ -201,6 +209,7 @@ export function sanitizeCanvasLayout(raw: unknown): ProjectCanvasLayout | undefi
     : null;
   return {
     viewportPreset,
+    ...(customWidth !== null ? { customWidth } : {}),
     dualArtboard,
     positions: { primary, companion },
   };

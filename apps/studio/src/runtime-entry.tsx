@@ -37,6 +37,69 @@ declare global {
   }
 }
 
+function detectCleanBasePath(): string {
+  if (typeof window === 'undefined') return '/';
+  const assetBase = window.__BRICK_ASSET_BASE__;
+  if (assetBase && assetBase.startsWith('/')) {
+    return assetBase.endsWith('/') ? assetBase : `${assetBase}/`;
+  }
+  const baseElHref = document.querySelector('base')?.getAttribute('href') || '';
+  if (baseElHref.startsWith('/')) {
+    return baseElHref.endsWith('/') ? baseElHref : `${baseElHref}/`;
+  }
+  const pathname = window.location.pathname || '/';
+  const verMatch = /^(\/p\/[^/]+\/v\/[^/]+)(?:\/|$)/.exec(pathname);
+  if (verMatch?.[1]) return `${verMatch[1]}/`;
+  const slugMatch = /^(\/p\/[^/]+)(?:\/|$)/.exec(pathname);
+  if (slugMatch?.[1]) return `${slugMatch[1]}/`;
+  return '/';
+}
+
+function shouldUseCleanRouting(site: SiteDocument): boolean {
+  if (typeof window === 'undefined') return false;
+  if (site.routingMode !== 'clean') return false;
+  return window.location.protocol === 'http:' || window.location.protocol === 'https:';
+}
+
+function extractRouteSlugFromLocation(site: SiteDocument, locationKey: string): string {
+  const [pathnamePart, searchAndHash = ''] = locationKey.split('||');
+  const [searchPart = '', hashPart = ''] = searchAndHash.split('##');
+
+  // If an explicit hash route is present (e.g. legacy link `#/pricing`), honor it
+  if (hashPart && hashPart.startsWith('#/')) {
+    return hashPart.replace(/^#/, '').split('?')[0] || '/';
+  }
+  if (shouldUseCleanRouting(site)) {
+    const base = detectCleanBasePath();
+    const rawPath = pathnamePart || '/';
+    let rel = rawPath.startsWith(base) ? rawPath.slice(base.length) : rawPath.replace(/^\/+/, '');
+    rel = rel.replace(/^index\.html$/i, '').replace(/\/+$/, '');
+    return rel ? `/${rel}` : '/';
+  }
+  void searchPart;
+  return hashPart.replace(/^#/, '').split('?')[0] || '/';
+}
+
+function extractBlockIdFromLocation(locationKey: string): string | null {
+  const [, searchAndHash = ''] = locationKey.split('||');
+  const [searchPart = '', hashPart = ''] = searchAndHash.split('##');
+  if (searchPart) {
+    const fromSearch = new URLSearchParams(searchPart.replace(/^\?/, '')).get('block')?.trim();
+    if (fromSearch) return fromSearch;
+  }
+  const queryIdx = hashPart.indexOf('?');
+  if (queryIdx >= 0) {
+    const fromHash = new URLSearchParams(hashPart.slice(queryIdx + 1)).get('block')?.trim();
+    if (fromHash) return fromHash;
+  }
+  return null;
+}
+
+function readCurrentLocationKey(): string {
+  if (typeof window === 'undefined') return '/||##';
+  return `${window.location.pathname}||${window.location.search}##${window.location.hash}`;
+}
+
 function normalizeBootPayload(raw?: BrickRuntimeBootPayload | null): NormalizedRuntimePayload | null {
   if (!raw) return null;
   if (raw.site) {
@@ -56,22 +119,6 @@ function normalizeBootPayload(raw?: BrickRuntimeBootPayload | null): NormalizedR
   return null;
 }
 
-function resolvePageIdFromHash(site: SiteDocument, rawHash: string): string {
-  const cleaned = rawHash.replace(/^#/, '').split('?')[0] ?? '';
-  if (!cleaned || cleaned === '/') {
-    return getSiteHomePage(site).id;
-  }
-  const matched = resolveSitePageBySlug(site, cleaned);
-  return (matched ?? getSiteHomePage(site)).id;
-}
-
-function resolveBlockIdFromHash(rawHash: string): string | null {
-  const queryIdx = rawHash.indexOf('?');
-  if (queryIdx < 0) return null;
-  const params = new URLSearchParams(rawHash.slice(queryIdx + 1));
-  return params.get('block')?.trim() || null;
-}
-
 const StandaloneCampaignRuntime: React.FC = () => {
   const [payload, setPayload] = useState<NormalizedRuntimePayload | null>(() => {
     if (typeof window !== 'undefined') {
@@ -84,9 +131,7 @@ const StandaloneCampaignRuntime: React.FC = () => {
     return null;
   });
   const [loadError, setLoadError] = useState('');
-  const [hashSnapshot, setHashSnapshot] = useState<string>(() =>
-    typeof window !== 'undefined' ? window.location.hash : '',
-  );
+  const [locationKey, setLocationKey] = useState<string>(() => readCurrentLocationKey());
 
   useEffect(() => {
     if (payload) return;
@@ -110,27 +155,32 @@ const StandaloneCampaignRuntime: React.FC = () => {
   }, [payload]);
 
   useEffect(() => {
-    const onHashChange = () => {
-      const nextHash = window.location.hash;
-      const targetBlock = resolveBlockIdFromHash(nextHash);
-      setHashSnapshot(nextHash);
+    const syncLocation = () => {
+      const nextKey = readCurrentLocationKey();
+      const targetBlock = extractBlockIdFromLocation(nextKey);
+      setLocationKey(nextKey);
       if (!targetBlock) {
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('hashchange', syncLocation);
+    window.addEventListener('popstate', syncLocation);
+    return () => {
+      window.removeEventListener('hashchange', syncLocation);
+      window.removeEventListener('popstate', syncLocation);
+    };
   }, []);
 
   const activePage = useMemo(() => {
     if (!payload) return null;
-    const pageId = resolvePageIdFromHash(payload.site, hashSnapshot);
-    return payload.site.pages.find((p) => p.id === pageId) ?? getSiteHomePage(payload.site);
-  }, [hashSnapshot, payload]);
+    const slug = extractRouteSlugFromLocation(payload.site, locationKey);
+    const matched = !slug || slug === '/' ? getSiteHomePage(payload.site) : resolveSitePageBySlug(payload.site, slug);
+    return matched ?? getSiteHomePage(payload.site);
+  }, [locationKey, payload]);
 
   useEffect(() => {
     if (!activePage) return undefined;
-    const targetBlock = resolveBlockIdFromHash(hashSnapshot);
+    const targetBlock = extractBlockIdFromLocation(locationKey);
     if (!targetBlock) return undefined;
     let timerId = 0;
     const raf = window.requestAnimationFrame(() => {
@@ -144,7 +194,7 @@ const StandaloneCampaignRuntime: React.FC = () => {
       window.cancelAnimationFrame(raf);
       if (timerId) window.clearTimeout(timerId);
     };
-  }, [activePage, hashSnapshot]);
+  }, [activePage, locationKey]);
 
   useEffect(() => {
     if (!activePage || !payload) return;
@@ -153,6 +203,50 @@ const StandaloneCampaignRuntime: React.FC = () => {
 
   const sitePages = useMemo(
     () => (payload ? toSitePageSummaries(payload.site) : []),
+    [payload],
+  );
+
+  const navigateToDestination = useCallback(
+    (dest: SiteDocument['pages'][number], targetBlockId?: string) => {
+      if (!payload) return;
+      if (shouldUseCleanRouting(payload.site)) {
+        const base = detectCleanBasePath();
+        const sub = dest.slug === '/' ? '' : dest.slug.replace(/^\/+/, '');
+        const cleanUrl = `${base}${sub}${targetBlockId ? `?block=${encodeURIComponent(targetBlockId)}` : ''}`;
+        const currentUrl = `${window.location.pathname}${window.location.search}`;
+        if (currentUrl !== cleanUrl) {
+          window.history.pushState(null, '', cleanUrl);
+          setLocationKey(readCurrentLocationKey());
+          if (!targetBlockId) {
+            window.scrollTo({ top: 0, behavior: 'auto' });
+          }
+        } else if (targetBlockId) {
+          if (!scrollDocumentToBrickBlock(document, targetBlockId)) {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        } else {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        return;
+      }
+
+      const baseHash = dest.slug === '/' ? '#/' : `#${dest.slug}`;
+      const nextHash = targetBlockId
+        ? `${baseHash}?block=${encodeURIComponent(targetBlockId)}`
+        : baseHash;
+      if (window.location.hash !== nextHash) {
+        window.location.hash = nextHash;
+      } else {
+        setLocationKey(readCurrentLocationKey());
+        if (targetBlockId) {
+          if (!scrollDocumentToBrickBlock(document, targetBlockId)) {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        } else {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      }
+    },
     [payload],
   );
 
@@ -166,32 +260,16 @@ const StandaloneCampaignRuntime: React.FC = () => {
       if (target.kind === 'page') {
         const dest = payload.site.pages.find((p) => p.id === target.pageId);
         if (!dest) return;
-        const baseHash = dest.slug === '/' ? '#/' : `#${dest.slug}`;
-        const nextHash = target.targetBlockId
-          ? `${baseHash}?block=${encodeURIComponent(target.targetBlockId)}`
-          : baseHash;
-        if (window.location.hash !== nextHash) {
-          window.location.hash = nextHash;
-        } else {
-          setHashSnapshot(nextHash);
-          if (target.targetBlockId) {
-            if (!scrollDocumentToBrickBlock(document, target.targetBlockId)) {
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }
-          } else {
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }
-        }
+        navigateToDestination(dest, target.targetBlockId);
         return;
       }
       if (target.kind === 'path') {
         const dest = resolveSitePageBySlug(payload.site, target.path);
         if (!dest) return;
-        const nextHash = dest.slug === '/' ? '#/' : `#${dest.slug}`;
-        window.location.hash = nextHash;
+        navigateToDestination(dest);
       }
     },
-    [payload],
+    [navigateToDestination, payload],
   );
 
   const config = useMemo(() => {
