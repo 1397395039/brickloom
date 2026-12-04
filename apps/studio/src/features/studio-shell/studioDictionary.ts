@@ -1,4 +1,5 @@
 import type { Dictionary } from '@puckeditor/core';
+import type { StudioLocale } from '../../i18n/index.js';
 
 /**
  * 100% localized Chinese UI dictionary for @puckeditor/core v0.24.
@@ -52,6 +53,59 @@ export const STUDIO_DICTIONARY: Dictionary = {
   'layout-minimize': '收起面板',
   'loader-loading': '加载中…',
 };
+
+export const STUDIO_DICTIONARY_EN: Dictionary = {
+  'header-publish': 'Publish',
+  'header-undo': 'Undo',
+  'header-redo': 'Redo',
+  'header-toggle-leftsidebar': 'Toggle left sidebar',
+  'header-toggle-rightsidebar': 'Toggle right inspector',
+  'header-toggle-menubar': 'Toggle menu bar',
+  'action-selectparent': 'Select parent',
+  'action-drag': 'Drag to reorder',
+  'action-duplicate': 'Duplicate block',
+  'action-delete': 'Delete block',
+  'label-page': 'Page Settings',
+  'label-component': 'Block',
+  'outline-empty': 'No blocks yet — drag or click a brick from the left panel',
+  'outline-item-collapse': 'Collapse children',
+  'outline-item-expand': 'Expand children',
+  'outline-header-title': 'Layers',
+  'outline-header-collapseall': 'Collapse all',
+  'outline-item-duplicate': 'Duplicate',
+  'outline-item-delete': 'Delete',
+  'drawer-category-collapse': 'Collapse {title}',
+  'drawer-category-expand': 'Expand {title}',
+  'drawer-category-other': 'Other Bricks',
+  'canvas-noconfig': 'Missing configuration for {type}',
+  'field-readonly': 'Read-only',
+  'field-arrayitem-summary': 'Item #{index}',
+  'field-arrayitem-duplicate': 'Duplicate item',
+  'field-arrayitem-delete': 'Delete item',
+  'field-external-selectdata': 'Select data',
+  'field-external-search': 'Search',
+  'field-external-togglefilters': 'Toggle filters',
+  'field-external-item': 'External item',
+  'field-external-result-singular': '{count} result',
+  'field-external-result-plural': '{count} results',
+  'viewport-zoom-in': 'Zoom in',
+  'viewport-zoom-out': 'Zoom out',
+  'viewport-zoom-auto': '{zoom}% Auto',
+  'viewport-toggle-menu': 'Toggle viewport menu',
+  'viewport-switch': 'Switch to {label}',
+  'viewport-switch-default': 'Switch viewport',
+  'plugin-blocks': 'Bricks',
+  'plugin-outline': 'Outline',
+  'plugin-fields': 'Props',
+  'plugin-components': 'Library',
+  'layout-maximize': 'Expand panel',
+  'layout-minimize': 'Collapse panel',
+  'loader-loading': 'Loading…',
+};
+
+export function getStudioDictionary(locale: StudioLocale): Dictionary {
+  return locale === 'en-US' ? STUDIO_DICTIONARY_EN : STUDIO_DICTIONARY;
+}
 
 export type BrickIconKey =
   | 'navbar'

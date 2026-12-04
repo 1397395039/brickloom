@@ -46,6 +46,7 @@ import { deleteProjectCamera } from '../features/canvas/workspacePrefs.js';
 import { CustomBrickWorkbench } from '../features/custom-bricks/CustomBrickWorkbench.js';
 import { PageApiConfigModal } from '../features/data-source/PageApiConfigModal.js';
 import { downloadStandaloneHtml, downloadViteProjectZip } from '../features/exporter/exporters.js';
+import { MarketplaceModal } from '../features/marketplace/MarketplaceModal.js';
 import { ExternalPackagesModal } from '../features/npm-pool/ExternalPackagesModal.js';
 import { ProjectsModal } from '../features/projects/ProjectsModal.js';
 import {
@@ -77,7 +78,8 @@ import { StudioDrawerItem } from '../features/studio-shell/StudioDrawerItem.js';
 import { StudioHeader } from '../features/studio-shell/StudioHeader.js';
 import { StudioInspector } from '../features/studio-shell/StudioInspector.js';
 import { StudioSnackbar } from '../features/studio-shell/StudioSnackbar.js';
-import { STUDIO_DICTIONARY } from '../features/studio-shell/studioDictionary.js';
+import { getStudioDictionary } from '../features/studio-shell/studioDictionary.js';
+import { useLocaleStore } from '../i18n/index.js';
 
 interface StudioPageProps {
   onOpenPreview: () => void;
@@ -116,7 +118,9 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   );
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [workbenchSessionKey, setWorkbenchSessionKey] = useState(0);
+  const [marketplaceOpen, setMarketplaceOpen] = useState(false);
   const [externalPackagesOpen, setExternalPackagesOpen] = useState(false);
+  const studioLocale = useLocaleStore((s) => s.locale);
   const [ejectedCodeDraft, setEjectedCodeDraft] = useState<{
     schemaSource: string;
     componentSource: string;
@@ -1195,6 +1199,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     setWorkbenchSessionKey((k) => k + 1);
     setWorkbenchOpen(true);
   }, []);
+  const openMarketplace = useCallback(() => setMarketplaceOpen(true), []);
   const openExternalPackages = useCallback(() => setExternalPackagesOpen(true), []);
   const handleEjectToCodeWorkbench = useCallback(
     (draft: { schemaSource: string; componentSource: string }) => {
@@ -1522,6 +1527,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       liveApiResponse,
       onPageDataSourceChange: handleSaveApiConfig,
       onOpenBrickWorkbench: openWorkbench,
+      onOpenMarketplace: openMarketplace,
       onOpenExternalPackages: openExternalPackages,
       onOpenApiConfig: openApiConfig,
       onOpenProjects: openProjectsModal,
@@ -1579,6 +1585,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       liveApiResponse,
       handleSaveApiConfig,
       openWorkbench,
+      openMarketplace,
       openExternalPackages,
       openApiConfig,
       openProjectsModal,
@@ -1663,7 +1670,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
               data={puckDataForMount as any}
               height="100vh"
               onChange={handlePuckChange}
-              dictionary={STUDIO_DICTIONARY}
+              dictionary={getStudioDictionary(studioLocale)}
               overrides={puckOverrides}
             >
               <ReactFlowProvider>
@@ -1691,6 +1698,18 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         onInsertIntoCanvas={handleInsertCustomBrick}
         initialCodeDraft={ejectedCodeDraft}
       />
+
+      {marketplaceOpen && (
+        <MarketplaceModal
+          open={marketplaceOpen}
+          onClose={() => setMarketplaceOpen(false)}
+          customBricks={customBricks}
+          currentSite={site}
+          onSavedCustomBricks={handleCustomBricksChange}
+          onInsertIntoCanvas={handleInsertCustomBrick}
+          onImportSite={handleImportProjectDocument}
+        />
+      )}
 
       <ExternalPackagesModal
         open={externalPackagesOpen}

@@ -23,6 +23,7 @@ import {
   listCustomBricks,
   saveCustomBrick,
 } from '../store/custom-bricks.js';
+import { getStorageTelemetry } from '../store/storage-adapter.js';
 
 export const agentRoutes = new Hono();
 
@@ -31,6 +32,7 @@ agentRoutes.get('/health', (c) => {
     ok: true,
     service: 'brick-agent-server',
     gateway: getGatewayStatus(),
+    storage: getStorageTelemetry(),
   });
 });
 

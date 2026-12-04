@@ -51,6 +51,7 @@ export interface StudioContextValue {
   liveApiResponse: GoogleApiResponse | null;
   onPageDataSourceChange: (next: PageApiConfig, latestResponse?: GoogleApiResponse | null) => void;
   onOpenBrickWorkbench: () => void;
+  onOpenMarketplace: () => void;
   onOpenExternalPackages: () => void;
   onOpenApiConfig: () => void;
   onOpenProjects: () => void;
