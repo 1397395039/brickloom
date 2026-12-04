@@ -8,6 +8,7 @@ import {
   type CustomBrickSurface,
 } from '@brick/spec';
 import { ArtVisual } from '../art/ArtVisual.js';
+import { BrickLink } from '../runtime/NavigationContext.js';
 
 interface CustomBrickRendererProps extends CustomBrickProps {
   layout: CustomBrickLayout;
@@ -137,8 +138,10 @@ export const CustomBrickRenderer: React.FC<CustomBrickRendererProps> = ({
                   <p className="mt-3 text-sm leading-relaxed text-white/85 @2xl:text-base">{subheadline}</p>
                 )}
                 {ctaText && (
-                  <a
+                  <BrickLink
                     href={ctaUrl || '#lead-form'}
+                    linkFieldPath="ctaUrl"
+                    data-brick-cta="true"
                     className="mt-6 inline-flex items-center justify-center px-6 py-3 text-sm font-semibold transition-opacity hover:opacity-90"
                     style={{
                       backgroundColor: pal.ctaBg,
@@ -147,7 +150,7 @@ export const CustomBrickRenderer: React.FC<CustomBrickRendererProps> = ({
                     }}
                   >
                     {ctaText}
-                  </a>
+                  </BrickLink>
                 )}
               </div>
             </div>
@@ -200,8 +203,10 @@ export const CustomBrickRenderer: React.FC<CustomBrickRendererProps> = ({
               </div>
 
               {ctaText && (
-                <a
+                <BrickLink
                   href={ctaUrl || '#lead-form'}
+                  linkFieldPath="ctaUrl"
+                  data-brick-cta="true"
                   className="mt-7 inline-flex w-fit items-center justify-center px-6 py-3 text-sm font-semibold transition-opacity hover:opacity-90"
                   style={{
                     backgroundColor: pal.ctaBg,
@@ -210,7 +215,7 @@ export const CustomBrickRenderer: React.FC<CustomBrickRendererProps> = ({
                   }}
                 >
                   {ctaText}
-                </a>
+                </BrickLink>
               )}
             </div>
 
@@ -258,8 +263,10 @@ export const CustomBrickRenderer: React.FC<CustomBrickRendererProps> = ({
             </div>
 
             {ctaText && (
-              <a
+              <BrickLink
                 href={ctaUrl || '#lead-form'}
+                linkFieldPath="ctaUrl"
+                data-brick-cta="true"
                 className="inline-flex w-fit shrink-0 items-center justify-center px-5 py-2.5 text-xs font-semibold transition-opacity hover:opacity-90 @2xl:text-sm"
                 style={{
                   backgroundColor: pal.ctaBg,
@@ -268,7 +275,7 @@ export const CustomBrickRenderer: React.FC<CustomBrickRendererProps> = ({
                 }}
               >
                 {ctaText}
-              </a>
+              </BrickLink>
             )}
           </div>
 
@@ -380,8 +387,10 @@ export const CustomBrickRenderer: React.FC<CustomBrickRendererProps> = ({
           )}
 
           {ctaText && (
-            <a
+            <BrickLink
               href={ctaUrl || '#lead-form'}
+              linkFieldPath="ctaUrl"
+              data-brick-cta="true"
               className="mt-6 inline-flex items-center justify-center px-6 py-3 text-sm font-semibold transition-opacity hover:opacity-90"
               style={{
                 backgroundColor: pal.ctaBg,
@@ -390,7 +399,7 @@ export const CustomBrickRenderer: React.FC<CustomBrickRendererProps> = ({
               }}
             >
               {ctaText}
-            </a>
+            </BrickLink>
           )}
         </div>
 

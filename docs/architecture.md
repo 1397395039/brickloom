@@ -18,8 +18,8 @@ flowchart LR
   end
 
   subgraph Core["Shared Core Packages"]
-    Spec["packages/spec<br/>Brick Protocol / OKLCH / Validators / API Spec"]
-    Bricks["packages/bricks<br/>10+1 Bricks / Sandbox Host / Runtime Provider"]
+    Spec["packages/spec<br/>SiteDocument v2.0 / BrickLink / OKLCH / Validators"]
+    Bricks["packages/bricks<br/>11+1 Bricks / BrickLink / Sandbox Host / Data Provider"]
     Compiler["packages/compiler<br/>AST Audit / Oxlint / VM / esbuild + TW4"]
   end
 
@@ -48,13 +48,15 @@ flowchart LR
 
 ---
 
-## 2. Schema-First Protocol (`@brick/spec`)
+## 2. Schema-First Multi-Page Protocol (`@brick/spec`)
 
 - **Single Source of Truth**: Each brick declares a pure TypeScript/Zod `BrickCatalogEntry` (`meta`, `propsSchema`, `defaultProps`, optional `fieldHints`) with zero React/DOM dependencies so `@brick/bricks/catalog` can be imported directly in Node.js (`agent-server` and `mcp-server`).
+- **Multi-Page `SiteDocument v2.0` & `<BrickLink>`**: Sites bundle `pages[]`, `sharedTheme`, `sharedAssets`, and `routingMode` (`'hash' | 'clean'`). Unified `<BrickLink>` anchors resolve `page://<pageId>`, module-level `page://<pageId>#<blockId>`, `page://__back__`, `#<blockId>`, and safe external links across Studio edit/play mode, standalone runtime, offline HTML, and Vite ZIP exports.
+- **Studio Persistence & Site History**: `apps/studio` persists multi-page projects and full-site binary image assets in IndexedDB (`projectDb.ts` + `assetDb.ts`) with a compact `localStorage` boot mirror, stepless edge-dragged artboard widths (`320–1920px`), and a 50-step cross-page site Undo/Redo stack (`siteHistory.ts`).
 - **Thin Puck Adapter**: `puck-adapter.ts` converts Zod schemas to `@puckeditor/core` field definitions and maps bi-directionally between `PageDocument` and Puck editor state.
 - **Two-Layer Validation**:
   - **Layer 1 (Schema)**: Validates every block's props against its catalog Zod schema and strips hallucinated external image URLs (replacing them with uploaded `asset://` items or built-in `art://` tokens).
-  - **Layer 2 (Semantic Guardrails)**: Enforces marketing UX constraints such as `maxPerPage` (e.g. max 1 `HeroPromo`), `mustBeLast` (`StickyBottomCta`), headline length warnings for 375px viewports, and conversion block presence checks.
+  - **Layer 2 (Semantic Guardrails)**: Enforces marketing UX constraints such as `maxPerPage` (e.g. max 1 `SiteNavbar` / `HeroPromo`), `mustBeLast` (`StickyBottomCta`), headline length warnings for 375px viewports, and conversion block presence checks.
 
 ---
 
@@ -92,24 +94,28 @@ At runtime, `SandboxBrickHost` loads the pre-built sandbox vendor chunks (`core.
 
 ---
 
-## 5. Preflight Audit & Static Site Publishing
+## 5. Preflight Audit, Pluggable Storage & Static Site Publishing
 
-Before publishing any page via `/api/deploy/publish`:
+Before publishing any single-page or multi-page site via `/api/deploy/publish`:
 
-1. **Preflight Audit (`apps/agent-server/src/deploy/preflight.ts`)** evaluates 4 dimensions and computes a readiness score (blocking deployment if any `blocker` exists):
-   - **Schema & Code Bricks**: Validates `PageDocument` and confirms version-locked code brick bundles exist on disk.
+1. **5-Dimension Preflight Audit (`apps/agent-server/src/deploy/preflight.ts`)** evaluates 5 dimensions across every page and computes a readiness score (blocking deployment if any `blocker` exists, with one-click jump-to-issue in Studio):
+   - **Schema & Code Bricks**: Validates `SiteDocument` / `PageDocument` and confirms version-locked code brick bundles exist on disk.
+   - **Multi-Page Routing Topology**: Blocks dead `page://` links and duplicate page slugs; warns on orphan pages and deleted `#<blockId>` module targets.
    - **Assets & Links**: Checks `art://` tokens, inline image sizes, and probes external image/action URLs for reachability.
-   - **Google API Connectivity**: Validates configured page-level and component-level Google JSON Style Guide endpoints and bound field paths.
+   - **Multi-Protocol API Connectivity**: Validates configured page-level and component-level API endpoints and bound field paths.
    - **H5 & WCAG Contrast**: Audits theme and per-block button contrast ratios plus mobile visibility (`h5-only` / `all`).
-2. **Static Site Assembler (`apps/agent-server/src/deploy/assembler.ts`)**:
-   - Ensures the standalone C-end runtime shell (`apps/studio/dist-runtime`) is built.
+2. **Static Site Assembler & Credential Sanitizer (`assembler.ts` + `export-sanitizer.ts`)**:
+   - Strips private merchant credentials (`dataSource.headers`, per-block `apiBinding.headers`, `LeadForm.webhookUrl`) consistently across static hosting, offline HTML, and Vite ZIP exports.
+   - Ensures the dual-mode Hash & Clean Path C-end runtime shell (`apps/studio/dist-runtime`) is built.
    - Externalizes inline `data:image/*` Base64 uploads into content-hashed files under `assets/media/`.
    - Copies campaign photography assets under `assets/campaigns/` and rewrites `art://` paths cleanly.
    - Packages version-locked custom code brick artifacts (`bundle.mjs` + `style.css`) and required sandbox vendor chunks (`assets/sandbox/`).
-   - Injects flash-free SSR `--brick-*` CSS variables and `window.__BRICK_BOOT__` into `index.html`, and archives `page.schema.json` for rollback/restore.
-3. **Deploy Providers (`apps/agent-server/src/deploy/providers.ts`)**:
-   - Built-in **Local Static Host** (`/p/:slug/`, `/p/:slug/v/:versionId/`, `/s/:shortCode`, LAN QR URL, atomic rollback)
+   - Injects flash-free SSR `--brick-*` CSS variables and `window.__BRICK_BOOT__` into `index.html`, and archives full site snapshots for rollback/restore.
+3. **Deploy Providers & Clean Path SPA Hosting (`providers.ts` + `routes/deploy.ts`)**:
+   - Built-in **Local Static Host** (`/p/:slug/`, Clean Path SPA rewrite with `<base href>` injection, `/p/:slug/v/:versionId/`, `/s/:shortCode`, LAN QR URL, atomic rollback)
    - **Cloudflare Pages** (Direct Upload API)
    - **Vercel Static** (Deployments v13 API)
    - **Netlify Drop** (File Digest API)
    - **Aliyun OSS / S3-Compatible Object Storage**
+4. **Pluggable Multi-Tenant Storage (`apps/agent-server/src/store/storage-adapter.ts`)**:
+   - Unified `BrickStorageAdapter` supporting zero-config atomic JSON (`json`), Node built-in `node:sqlite` WAL storage (`sqlite`), and pluggable `pg.Pool` PostgreSQL (`postgres`), isolated by `X-Brick-Tenant` header for community marketplace & multi-tenant team persistence.

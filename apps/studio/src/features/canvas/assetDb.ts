@@ -1,4 +1,4 @@
-import type { PageDocument } from '@brick/spec';
+import type { PageDocument, SiteDocument } from '@brick/spec';
 
 const DB_NAME = 'brickloom_studio_assets_v1';
 const STORE_NAME = 'blobs';
@@ -177,5 +177,114 @@ export async function hydrateDocumentBlobsFromIndexedDb(doc: PageDocument): Prom
   return {
     ...(replaceRefs(doc) as PageDocument),
     assets: nextAssets,
+  };
+}
+
+/**
+ * Offloads large inline `data:image/*` blobs across `site.sharedAssets` AND every page inside a
+ * multi-page `SiteDocument`, preventing localStorage/JSON bloat and duplicate Base64 storage.
+ */
+export async function offloadSiteBlobsToIndexedDb(site: SiteDocument): Promise<SiteDocument> {
+  if (!isIndexedDbAvailable()) return site;
+  let changed = false;
+  const dataUrlToAssetRef = new Map<string, string>();
+
+  const nextSharedAssets = await Promise.all(
+    (site.sharedAssets ?? []).map(async (asset) => {
+      if (asset.dataUrl.startsWith('data:image/') && asset.dataUrl.length > 8_192) {
+        dataUrlToAssetRef.set(asset.dataUrl, `asset://${asset.id}`);
+        const ok = await putAssetBlobDataUrl(asset.id, asset.dataUrl);
+        if (ok) {
+          changed = true;
+          return { ...asset, dataUrl: `${IDB_REF_PREFIX}${asset.id}` };
+        }
+      }
+      return asset;
+    }),
+  );
+
+  const nextPages = await Promise.all(
+    site.pages.map(async (page) => {
+      const compactDoc = await offloadDocumentBlobsToIndexedDb(page.document);
+      if (compactDoc !== page.document) {
+        changed = true;
+        return { ...page, document: compactDoc };
+      }
+      return page;
+    }),
+  );
+
+  const slimSharedLogo =
+    site.sharedTheme.logoUrl && dataUrlToAssetRef.has(site.sharedTheme.logoUrl)
+      ? dataUrlToAssetRef.get(site.sharedTheme.logoUrl)!
+      : site.sharedTheme.logoUrl;
+  if (slimSharedLogo !== site.sharedTheme.logoUrl) {
+    changed = true;
+  }
+
+  if (!changed) return site;
+  return {
+    ...site,
+    sharedTheme:
+      slimSharedLogo !== site.sharedTheme.logoUrl
+        ? { ...site.sharedTheme, logoUrl: slimSharedLogo }
+        : site.sharedTheme,
+    sharedAssets: nextSharedAssets,
+    pages: nextPages,
+  };
+}
+
+/**
+ * Hydrates all `idb-asset://<id>` references across `site.sharedAssets`, `sharedTheme.logoUrl`,
+ * and every page in a multi-page `SiteDocument`.
+ */
+export async function hydrateSiteBlobsFromIndexedDb(site: SiteDocument): Promise<SiteDocument> {
+  if (!isIndexedDbAvailable()) return site;
+  let changed = false;
+  const sharedResolved = new Map<string, string>();
+
+  const nextSharedAssets = await Promise.all(
+    (site.sharedAssets ?? []).map(async (asset) => {
+      if (asset.dataUrl.startsWith(IDB_REF_PREFIX)) {
+        const id = asset.dataUrl.slice(IDB_REF_PREFIX.length);
+        const raw = await getAssetBlobDataUrl(id);
+        if (raw) {
+          changed = true;
+          sharedResolved.set(asset.dataUrl, raw);
+          return { ...asset, dataUrl: raw };
+        }
+      }
+      return asset;
+    }),
+  );
+
+  const nextPages = await Promise.all(
+    site.pages.map(async (page) => {
+      const hydrated = await hydrateDocumentBlobsFromIndexedDb(page.document);
+      if (hydrated !== page.document) {
+        changed = true;
+        return { ...page, document: hydrated };
+      }
+      return page;
+    }),
+  );
+
+  const hydratedSharedLogo =
+    site.sharedTheme.logoUrl && sharedResolved.has(site.sharedTheme.logoUrl)
+      ? sharedResolved.get(site.sharedTheme.logoUrl)!
+      : site.sharedTheme.logoUrl;
+  if (hydratedSharedLogo !== site.sharedTheme.logoUrl) {
+    changed = true;
+  }
+
+  if (!changed) return site;
+  return {
+    ...site,
+    sharedTheme:
+      hydratedSharedLogo !== site.sharedTheme.logoUrl
+        ? { ...site.sharedTheme, logoUrl: hydratedSharedLogo }
+        : site.sharedTheme,
+    sharedAssets: nextSharedAssets,
+    pages: nextPages,
   };
 }

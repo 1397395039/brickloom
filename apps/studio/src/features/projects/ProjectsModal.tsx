@@ -17,6 +17,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import {
   CAMPAIGN_TEMPLATES,
   downloadPageDocumentJson,
+  downloadSiteDocumentJson,
   parseImportedPageJson,
   type StudioProjectRecord,
 } from './projectStore.js';
@@ -27,6 +28,7 @@ interface ProjectsModalProps {
   projects: StudioProjectRecord[];
   activeProjectId: string;
   currentDocument: PageDocument;
+  currentSite?: SiteDocument;
   onSwitchProject: (projectId: string) => void;
   onCreateFromTemplate: (templateId: string) => void;
   onDuplicateProject: (projectId: string) => void;
@@ -42,6 +44,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
   projects,
   activeProjectId,
   currentDocument,
+  currentSite,
   onSwitchProject,
   onCreateFromTemplate,
   onDuplicateProject,
@@ -285,10 +288,15 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
                       <div className="flex w-full items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#1d1d1f]">
                           <span
-                            className="inline-block h-3 w-3 rounded-full"
+                            className="inline-block h-3 w-3 shrink-0 rounded-full"
                             style={{ backgroundColor: tpl.seedHex }}
                           />
-                          {tpl.name}
+                          <span>{tpl.name}</span>
+                          {tpl.pageCount && tpl.pageCount > 1 && (
+                            <span className="rounded-full bg-[#5856d6]/12 px-1.5 py-0.5 text-[10px] font-semibold text-[#5856d6]">
+                              {tpl.pageCount}页多页
+                            </span>
+                          )}
                         </span>
                         <span className="inline-flex items-center gap-1 rounded-md bg-[#0071e3]/10 px-2 py-0.5 text-[10.5px] font-semibold text-[#0071e3]">
                           <Plus className="h-3 w-3" />
@@ -322,11 +330,19 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => downloadPageDocumentJson(currentDocument)}
+                  onClick={() =>
+                    currentSite
+                      ? downloadSiteDocumentJson(currentSite)
+                      : downloadPageDocumentJson(currentDocument)
+                  }
                   className="liquid-glass-chip inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[11.5px] font-medium"
                 >
                   <Download className="h-3.5 w-3.5 text-[#6e6e73]" />
-                  <span>导出当前 Schema JSON</span>
+                  <span>
+                    {currentSite && currentSite.pages.length > 1
+                      ? `导出全站 Schema JSON (${currentSite.pages.length}页)`
+                      : '导出当前 Schema JSON'}
+                  </span>
                 </button>
               </div>
 

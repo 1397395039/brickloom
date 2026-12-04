@@ -15,6 +15,7 @@ import { deployApiRoutes, publicSiteRoutes } from './routes/deploy.js';
 import { exportRoutes } from './routes/export.js';
 import { googleApiRoutes } from './routes/google-api.js';
 import { leadsRoutes } from './routes/leads.js';
+import { marketplaceRoutes } from './routes/marketplace.js';
 import { npmPoolRoutes } from './routes/npm-pool.js';
 import {
   adminAuthMiddleware,
@@ -22,6 +23,7 @@ import {
   createRateLimitMiddleware,
   isOriginAllowed,
 } from './security/middleware.js';
+import { getStorageAdapter, getStorageTelemetry } from './store/storage-adapter.js';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: resolve(currentDir, '../.env') });
@@ -34,7 +36,7 @@ export function createAgentApp() {
     cors({
       origin: (origin) => isOriginAllowed(origin),
       allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Content-Type', 'Authorization', 'X-Brick-Token'],
+      allowHeaders: ['Content-Type', 'Authorization', 'X-Brick-Token', 'X-Brick-Tenant'],
     }),
   );
 
@@ -48,6 +50,7 @@ export function createAgentApp() {
   app.use('/api/custom-bricks/*', createBodySizeLimitMiddleware(5 * 1024 * 1024));
   app.use('/api/npm-pool/*', createBodySizeLimitMiddleware(2 * 1024 * 1024));
   app.use('/api/proxy/*', createBodySizeLimitMiddleware(2 * 1024 * 1024));
+  app.use('/api/marketplace/*', createBodySizeLimitMiddleware(5 * 1024 * 1024));
   app.use('/api/leads/*', createBodySizeLimitMiddleware(64 * 1024));
 
   // Enforce tiered per-IP rate limits (bypassed only when BRICK_DISABLE_RATE_LIMIT=1)
@@ -89,6 +92,10 @@ export function createAgentApp() {
       '/api/leads/submit',
       createRateLimitMiddleware({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'leads' }),
     );
+    app.use(
+      '/api/marketplace/*',
+      createRateLimitMiddleware({ windowMs: 60_000, maxRequests: 40, keyPrefix: 'marketplace' }),
+    );
   }
 
   app.route('/api', agentRoutes);
@@ -98,6 +105,7 @@ export function createAgentApp() {
   app.route('/api', exportRoutes);
   app.route('/api', googleApiRoutes);
   app.route('/api', leadsRoutes);
+  app.route('/api', marketplaceRoutes);
   app.route('/', publicSiteRoutes);
 
   const studioDistDir = resolve(currentDir, '../../studio/dist');
@@ -136,6 +144,7 @@ export function createAgentApp() {
         status: 'running',
         authEnabled: Boolean(process.env.BRICK_ADMIN_TOKEN?.trim()),
         gateway: getGatewayStatus(),
+        storage: getStorageTelemetry(),
       });
     });
   }
@@ -149,7 +158,7 @@ const isMainEntry =
   process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 function handleGracefulShutdown() {
-  void flushPendingVisits().finally(() => {
+  void Promise.allSettled([flushPendingVisits(), getStorageAdapter().close()]).finally(() => {
     process.exit(0);
   });
 }

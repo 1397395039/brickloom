@@ -2,11 +2,13 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { createUsePuck } from '@puckeditor/core';
 import { BRICK_CATALOG_MAP } from '@brick/bricks/catalog';
 import {
+  buildPageLinkUrl,
   createEmptyPageDocument,
   generateSafeThemeFromSeed,
   matchesBlockTarget,
   pageDocumentToPuckData,
   puckDataToPageDocument,
+  setSiteBlockLinkByFieldPath,
   THEME_PRESETS,
   type AgentGenerationScope,
   type AgentStreamEvent,
@@ -663,13 +665,76 @@ export function useAgentSession() {
             const act = ev.action;
             if (act.kind === 'add_subpage') {
               useCanvasStore.getState().markPageRecentlyCreated(act.page.id);
+              const newPageUrl = buildPageLinkUrl(act.page.id);
+              const existingPages = act.syncNavbars
+                ? workingSite.pages.map((p) => {
+                    let pageChanged = false;
+                    const nextBlocks = p.document.blocks.map((b) => {
+                      if (b.type !== 'SiteNavbar') return b;
+                      const links = Array.isArray((b.props as any)?.links)
+                        ? ([...(b.props as any).links] as Array<{ label: string; linkUrl: string }>)
+                        : [];
+                      if (links.some((l) => l.linkUrl === newPageUrl) || links.length >= 6) {
+                        return b;
+                      }
+                      pageChanged = true;
+                      return {
+                        ...b,
+                        props: {
+                          ...b.props,
+                          links: [...links, { label: act.page.title.slice(0, 10), linkUrl: newPageUrl }],
+                        },
+                      };
+                    });
+                    if (!pageChanged) return p;
+                    return { ...p, document: { ...p.document, blocks: nextBlocks } };
+                  })
+                : workingSite.pages;
+
               workingSite = {
                 ...workingSite,
-                pages: [...workingSite.pages, act.page],
+                pages: [...existingPages, act.page],
               };
+              const refreshedActive = workingSite.pages.find((p) => p.id === workingActivePageId);
+              if (refreshedActive) {
+                workingDoc = refreshedActive.document;
+                applyPuckUpdate(workingDoc);
+              }
               useCanvasStore.getState().setShowRouteEdges(true);
               onReplaceSite(workingSite, workingActivePageId, { remountCanvas: false, persist: true });
               window.setTimeout(() => useCanvasStore.getState().requestFitView(), 80);
+            } else if (act.kind === 'update_page_block_link') {
+              workingSite = setSiteBlockLinkByFieldPath(
+                workingSite,
+                act.pageId,
+                act.blockId,
+                act.fieldPath,
+                act.targetUrl,
+              );
+              if (act.ctaText && act.fieldPath === 'ctaUrl') {
+                workingSite = {
+                  ...workingSite,
+                  pages: workingSite.pages.map((p) =>
+                    p.id === act.pageId
+                      ? {
+                          ...p,
+                          document: {
+                            ...p.document,
+                            blocks: p.document.blocks.map((b) =>
+                              b.id === act.blockId ? { ...b, props: { ...b.props, ctaText: act.ctaText } } : b,
+                            ),
+                          },
+                        }
+                      : p,
+                  ),
+                };
+              }
+              const updatedActive = workingSite.pages.find((p) => p.id === workingActivePageId);
+              if (updatedActive && act.pageId === workingActivePageId) {
+                workingDoc = updatedActive.document;
+                applyPuckUpdate(workingDoc);
+              }
+              onReplaceSite(workingSite, workingActivePageId, { remountCanvas: false, persist: true });
             } else if (act.kind === 'update_page_block_props') {
               workingSite = {
                 ...workingSite,

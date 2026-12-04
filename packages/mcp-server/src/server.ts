@@ -4,7 +4,10 @@ import {
   BrickCategorySchema,
   BUILTIN_ART_TOKENS,
   DeployProviderIdSchema,
+  extractSiteRouteEdges,
+  normalizePageSlug,
   PageDocumentSchema,
+  SiteDocumentSchema,
   THEME_PRESETS,
   validatePageDocument,
 } from '@brick/spec';
@@ -36,7 +39,7 @@ import {
 export function createBrickMcpServer(workspaceRoot?: string) {
   const server = new McpServer({
     name: 'brick-mcp-server',
-    version: '0.0.5',
+    version: '0.0.6',
   });
 
   // --- 1. Builder / Live Discovery Side ---
@@ -140,6 +143,94 @@ export function createBrickMcpServer(workspaceRoot?: string) {
             text: JSON.stringify(
               {
                 ...report,
+                catalogInfo: {
+                  totalBricks: catalog.entries.length,
+                  customBricksLoaded: catalog.customCount,
+                  serverReachable: catalog.serverReachable,
+                },
+              },
+              null,
+              2,
+            ),
+          },
+        ],
+      };
+    },
+  );
+
+  server.tool(
+    'validate_site_document',
+    '对多页面站点 SiteDocument v2.0 执行全站 Schema 校验、逐页营销语义校验与多页路由拓扑检查（重复 slug、死链、目标模块缺失、孤儿页）',
+    {
+      site: z.record(z.unknown()).describe('待校验的 SiteDocument v2.0 JSON 对象'),
+      serverUrl: z.string().optional().describe('可选 Brick Server 地址，用于拉取实时自定义积木目录'),
+    },
+    async ({ site, serverUrl }) => {
+      const parsed = SiteDocumentSchema.safeParse(site);
+      if (!parsed.success) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({ valid: false, errors: parsed.error.issues }, null, 2),
+            },
+          ],
+        };
+      }
+      const catalog = await resolveLiveCatalog(serverUrl);
+      const siteDoc = parsed.data;
+      const pageReports = siteDoc.pages.map((page) => ({
+        pageId: page.id,
+        slug: page.slug,
+        title: page.title,
+        ...validatePageDocument(page.document, catalog.entries),
+      }));
+
+      const slugMap = new Map<string, string[]>();
+      for (const p of siteDoc.pages) {
+        const norm = normalizePageSlug(p.slug, p.id === siteDoc.homePageId || p.isHome).toLowerCase();
+        const arr = slugMap.get(norm) ?? [];
+        arr.push(p.id);
+        slugMap.set(norm, arr);
+      }
+      const duplicateSlugs = Array.from(slugMap.entries())
+        .filter(([, ids]) => ids.length > 1)
+        .map(([slug, pageIds]) => ({ slug, pageIds }));
+
+      const edges = extractSiteRouteEdges(siteDoc);
+      const brokenEdges = edges.filter((e) => e.broken);
+      const brokenBlockEdges = edges.filter((e) => !e.broken && e.brokenBlock);
+      const incoming = new Set(
+        edges
+          .filter((e) => !e.broken && !e.samePage && e.sourcePageId !== e.targetPageId)
+          .map((e) => e.targetPageId),
+      );
+      const orphanPages =
+        siteDoc.pages.length > 1
+          ? siteDoc.pages
+              .filter((p) => p.id !== siteDoc.homePageId && !p.isHome && !incoming.has(p.id))
+              .map((p) => ({ pageId: p.id, slug: p.slug, title: p.title }))
+          : [];
+
+      const valid =
+        pageReports.every((r) => r.valid) &&
+        duplicateSlugs.length === 0 &&
+        brokenEdges.length === 0;
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify(
+              {
+                valid,
+                pageCount: siteDoc.pages.length,
+                edgeCount: edges.length,
+                duplicateSlugs,
+                brokenEdges,
+                brokenBlockEdges,
+                orphanPages,
+                pageReports,
                 catalogInfo: {
                   totalBricks: catalog.entries.length,
                   customBricksLoaded: catalog.customCount,
@@ -276,9 +367,10 @@ export function createBrickMcpServer(workspaceRoot?: string) {
   // --- 3. Preflight & Multi-Cloud Deploy Side ---
   server.tool(
     'preflight_page_document',
-    '对 PageDocument 执行上线前 4 维度自动体检（Schema/自定义组件、素材外链可达性、Google API 连通性、H5/WCAG 对比度）',
+    '对单页 PageDocument 或多页 SiteDocument v2.0 执行上线前 5 维度自动体检（Schema/自定义组件、多页路由与死链/孤儿页、素材外链可达性、多协议 API 连通性、H5/WCAG 对比度）',
     {
-      document: z.record(z.unknown()).describe('待体检的 PageDocument JSON 对象'),
+      document: z.record(z.unknown()).optional().describe('待体检的单页 PageDocument JSON 对象（与 site 二选一）'),
+      site: z.record(z.unknown()).optional().describe('待体检的多页 SiteDocument v2.0 JSON 对象（与 document 二选一）'),
       provider: DeployProviderIdSchema.optional().describe('目标托管渠道，默认 local'),
       serverUrl: z.string().optional().describe('可选 Brick Server 地址'),
     },
@@ -292,9 +384,10 @@ export function createBrickMcpServer(workspaceRoot?: string) {
 
   server.tool(
     'deploy_page_document',
-    '将 PageDocument 打包并一键发布上线至本地托管或已配置的云渠道（Cloudflare Pages / Vercel / Netlify / OSS/S3），返回在线 URL、短链与二维码地址',
+    '将单页 PageDocument 或多页 SiteDocument v2.0 打包并一键发布上线至本地托管或已配置的云渠道（Cloudflare Pages / Vercel / Netlify / OSS/S3），返回在线 URL、短链与二维码地址',
     {
-      document: z.record(z.unknown()).describe('待发布的 PageDocument JSON 对象'),
+      document: z.record(z.unknown()).optional().describe('待发布的单页 PageDocument JSON 对象（与 site 二选一）'),
+      site: z.record(z.unknown()).optional().describe('待发布的多页 SiteDocument v2.0 JSON 对象（与 document 二选一）'),
       provider: DeployProviderIdSchema.optional().describe('目标托管渠道，默认 local'),
       siteId: z.string().optional().describe('迭代更新已有站点时传入原 siteId'),
       slug: z.string().optional().describe('新建站点时的自定义短路径 slug'),

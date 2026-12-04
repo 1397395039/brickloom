@@ -19,6 +19,10 @@ import {
 } from '@brick/spec';
 import { encodePackageCacheKey, readExternalPoolArtifact } from '../npm-pool/manager.js';
 import { getCodeBrickArtifact, listCustomBricks } from '../store/custom-bricks.js';
+import {
+  sanitizePageDocumentForPublic,
+  sanitizeSiteDocumentForPublic,
+} from './export-sanitizer.js';
 
 const execFileAsync = promisify(execFile);
 const currentDir = dirname(fileURLToPath(import.meta.url));
@@ -118,41 +122,6 @@ export interface AssembledSiteResult {
  * - Injects flash-free OKLCH CSS variables + `window.__BRICK_BOOT__` into `index.html`
  * - Archives original `page.schema.json` snapshot for instant rollback & restore-to-Studio
  */
-function sanitizeDocForPublicClient(doc: PageDocument): PageDocument {
-  const clean = structuredClone(doc);
-  // Strip private merchant API headers, webhook secrets, and already-externalized Base64 asset payloads
-  if (clean.dataSource) {
-    clean.dataSource = {
-      ...clean.dataSource,
-      headers: [],
-    };
-  }
-  clean.links = [];
-  clean.assets = [];
-  walkPageBlocks(clean, (block) => {
-    if (block.type === 'LeadForm' && block.props && 'webhookUrl' in block.props) {
-      block.props.webhookUrl = '';
-    }
-    if (block.props?.apiBinding && typeof block.props.apiBinding === 'object') {
-      const ab = block.props.apiBinding as Record<string, unknown>;
-      if ('headers' in ab) {
-        ab.headers = {};
-      }
-    }
-  });
-  return clean;
-}
-
-function sanitizeSiteForPublicClient(site: SiteDocument): SiteDocument {
-  const clean = structuredClone(site);
-  clean.sharedAssets = [];
-  clean.pages = clean.pages.map((p) => ({
-    ...p,
-    document: sanitizeDocForPublicClient(p.document),
-  }));
-  return clean;
-}
-
 export async function assembleStaticSite(params: {
   document?: PageDocument;
   site?: SiteDocument;
@@ -367,8 +336,8 @@ export async function assembleStaticSite(params: {
 
   // 6. Generate index.html from pre-built runtime.html template with SSR theme tokens & sanitized boot payload
   const templateHtml = await readFile(resolve(DIST_RUNTIME_DIR, 'runtime.html'), 'utf8');
-  const publicClientSite = sanitizeSiteForPublicClient(deploySite);
-  const publicClientDoc = sanitizeDocForPublicClient(deployHomeDoc);
+  const publicClientSite = sanitizeSiteDocumentForPublic(deploySite);
+  const publicClientDoc = sanitizePageDocumentForPublic(deployHomeDoc);
   const cssVars = themeToCssVariables(publicClientSite.sharedTheme);
   const cssVarsStr = Object.entries(cssVars)
     .map(([k, v]) => `${k}: ${v};`)

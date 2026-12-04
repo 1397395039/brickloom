@@ -52,6 +52,7 @@ export function getBrickSpecDocument(): string {
 - 根节点必须应用 \`visibilityClassName(props.visibility)\`，并推荐使用 \`@container\` 响应 H5 (375px) 与 PC (1280px)。
 - 严禁使用 \`eval\`、\`new Function\`、动态 \`import()\`、\`require()\`、\`Reflect\`、\`Proxy\`、\`globalThis\`、\`document.cookie\`、\`window.top\`、\`window.parent\`、\`localStorage\`、\`dangerouslySetInnerHTML\`、\`<script>\`、\`<iframe>\` 或 \`javascript:\` 伪协议。
 - **零裸 \`fetch\` 边界**：沙箱组件禁止直接调用 \`fetch\` / \`XMLHttpRequest\` / \`WebSocket\`，动态数据与点击交互由宿主 \`RuntimeBrickWrapper\` 通过组件级 \`apiBinding\` 协议统一注入与派发。
+- **多页面路由与原型连线契约**：含跳转链接的营销按钮支持使用统一协议 \`page://<pageId>\`（整页跳转）、\`page://<pageId>#<blockId>\`（跨页并平滑滚动到目标模块）、\`page://__back__\`（返回上一页）、\`#<blockId>\`（同页模块平滑滚动）或 \`https://...\`（外链）；内置与声明式积木统一经 \`<BrickLink linkFieldPath="ctaUrl">\` 输出 \`data-brick-link-field\` 以接入无限画布拖拽连线。
 - 内置可控视觉素材令牌：${BUILTIN_ART_TOKENS.join(', ')}。
 - 预设风格列表：${Object.keys(THEME_PRESETS).join(', ')}。
 
@@ -59,7 +60,7 @@ export function getBrickSpecDocument(): string {
 1. 调用 \`scaffold_brick_component\` 生成 \`basic\` 或 \`interactive\`（含 Base UI Dialog + CVA + twMerge）脚手架；
 2. 编写业务交互与视觉后，调用 \`validate_brick_component\` 运行完整编译与安全审计；
 3. 调用 \`publish_brick_component\` 推送至 Brick Studio 组件库，并通过 \`list_custom_bricks\` / \`rollback_custom_brick\` / \`delete_custom_brick\` 管理版本生命周期；
-4. 组装页面后调用 \`validate_page_document\`（自动包含实时已发布自定义积木）、\`preflight_page_document\` 与 \`deploy_page_document\` 完成上线。
+4. 组装单页或 \`SiteDocument v2.0\` 多页站点后，调用 \`validate_page_document\` / \`validate_site_document\`、\`preflight_page_document\`（5 维度含多页路由体检）与 \`deploy_page_document\` 完成上线。
 `;
 }
 
@@ -320,17 +321,22 @@ export async function deleteCustomBrickOnServer(params: {
 }
 
 export async function preflightPageDocumentOnServer(params: {
-  document: Record<string, unknown>;
+  document?: Record<string, unknown>;
+  site?: Record<string, unknown>;
   provider?: DeployProviderId;
   serverUrl?: string;
 }) {
+  if (!params.document && !params.site) {
+    return { ok: false, error: '请提供 document (PageDocument v1.0) 或 site (SiteDocument v2.0)' };
+  }
   const baseUrl = getBrickServerBaseUrl(params.serverUrl);
   try {
     const res = await fetch(`${baseUrl}/api/deploy/preflight`, {
       method: 'POST',
       headers: getBrickServerHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
-        document: params.document,
+        ...(params.document ? { document: params.document } : {}),
+        ...(params.site ? { site: params.site } : {}),
         provider: params.provider ?? 'local',
       }),
     });
@@ -355,7 +361,8 @@ export async function preflightPageDocumentOnServer(params: {
 }
 
 export async function deployPageDocumentOnServer(params: {
-  document: Record<string, unknown>;
+  document?: Record<string, unknown>;
+  site?: Record<string, unknown>;
   provider?: DeployProviderId;
   siteId?: string;
   slug?: string;
@@ -363,13 +370,17 @@ export async function deployPageDocumentOnServer(params: {
   allowWarnings?: boolean;
   serverUrl?: string;
 }) {
+  if (!params.document && !params.site) {
+    return { ok: false, error: '请提供 document (PageDocument v1.0) 或 site (SiteDocument v2.0)' };
+  }
   const baseUrl = getBrickServerBaseUrl(params.serverUrl);
   try {
     const res = await fetch(`${baseUrl}/api/deploy/publish`, {
       method: 'POST',
       headers: getBrickServerHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
-        document: params.document,
+        ...(params.document ? { document: params.document } : {}),
+        ...(params.site ? { site: params.site } : {}),
         provider: params.provider ?? 'local',
         siteId: params.siteId,
         slug: params.slug,

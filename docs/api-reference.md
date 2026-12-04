@@ -25,9 +25,18 @@ Template file: [apps/agent-server/.env.example](../apps/agent-server/.env.exampl
 | `PORT` | `8787` | Port for `@brick/agent-server` |
 | `PUBLIC_BASE_URL` | — | Optional public base URL for deployed links, short links, and QR codes (auto-detects LAN IP for QR codes when unset) |
 | `BRICK_SERVER_URL` | `http://localhost:8787` | Optional Vite dev proxy target for `apps/studio` |
-| `BRICK_ADMIN_TOKEN` | — | Optional admin Bearer / `X-Brick-Token` secret protecting management, compile, deploy, npm-pool, and leads export APIs |
-| `BRICK_CORS_ORIGINS` | `localhost` ports | Comma-separated allowed CORS origins |
+| `BRICK_ADMIN_TOKEN` | — | Optional admin Bearer / `X-Brick-Token` secret protecting management, compile, deploy, marketplace, npm-pool, and leads export APIs |
+| `BRICK_CORS_ORIGINS` | `localhost` ports | Comma-separated allowed CORS origins (allows `Authorization`, `X-Brick-Token`, and `X-Brick-Tenant`) |
+| `BRICK_TRUST_PROXY` | `0` | Set to `1` behind a trusted reverse proxy (Nginx / Cloudflare) for accurate per-IP rate limiting |
 | `BRICK_SERVE_STUDIO` | `0` | Set to `1` in Docker/production to serve built `apps/studio/dist` from the same `:8787` server |
+
+### Pluggable Multi-Tenant Storage Adapter
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `BRICK_STORAGE_DRIVER` | `json` | KV storage backend: `json` (atomic file store), `sqlite` (Node built-in `node:sqlite` WAL DB), or `postgres` (`pg.Pool`) |
+| `BRICK_SQLITE_PATH` | `data/brickloom.sqlite` | File path for SQLite storage when `BRICK_STORAGE_DRIVER=sqlite` |
+| `DATABASE_URL` | — | PostgreSQL connection string when `BRICK_STORAGE_DRIVER=postgres` |
+| `BRICK_DEFAULT_TENANT` | `default` | Fallback tenant namespace when `X-Brick-Tenant` request header is omitted |
 
 ### Optional Cloud Deploy Providers
 Leave blank to use the built-in **Local Static Host**.
@@ -46,10 +55,17 @@ Leave blank to use the built-in **Local Static Host**.
 ### Agent & Brick Catalog
 | Method & Path | Description |
 | :--- | :--- |
-| `GET /api/health` | Service health check and active LLM gateway status |
+| `GET /api/health` | Service health check, active LLM gateway status, and storage driver telemetry |
 | `GET /api/bricks?q=` | List built-in + persisted custom bricks and theme presets |
 | `POST /api/agent/recommend-bricks` | Recommend an ordered brick stack for a campaign goal & prompt |
-| `POST /api/agent/run` | SSE stream for two-stage page generation (`build`) or autonomous tool-calling edits (`patch`) |
+| `POST /api/agent/run` | SSE stream for single-page / multi-page generation (`build`) or cross-page autonomous tool-calling edits (`patch`) |
+
+### Community Brick & Multi-Page Template Marketplace
+| Method & Path | Description |
+| :--- | :--- |
+| `GET /api/marketplace/items?kind=all\|brick\|template&q=` | List curated official & tenant-scoped (`X-Brick-Tenant`) community bricks and multi-page templates |
+| `POST /api/marketplace/install-brick` | Install a community brick into the local custom brick catalog (`{ itemId }`) |
+| `POST /api/marketplace/publish` | Publish a custom brick or multi-page `SiteDocument` template to the current tenant's marketplace |
 
 ### Custom Bricks & Code Sandbox
 | Method & Path | Description |
@@ -85,8 +101,8 @@ Leave blank to use the built-in **Local Static Host**.
 | `POST /api/leads/submit` | Public C-end lead submission with server-side webhook relay & SSRF protection |
 | `GET /api/leads/:siteId` | List collected leads for a deployed site |
 | `GET /api/leads/:siteId/export.csv` | Export leads as formula-sanitized UTF-8 CSV |
-| `POST /api/export/standalone-html` | Build a 100% offline single-file HTML export |
-| `POST /api/export/vite-zip` | Export a standalone React + Vite source project bundle |
+| `POST /api/export/standalone-html` | Build a credential-sanitized, 100% offline single-file HTML export (single or multi-page `SiteDocument`) |
+| `POST /api/export/vite-zip` | Export a credential-sanitized React 19 + Vite source project bundle with multi-page `#blockId` routing & code bricks |
 
 ### Multi-Protocol Dynamic API Data Sources & Proxy
 | Method & Path | Description |
@@ -100,14 +116,14 @@ Leave blank to use the built-in **Local Static Host**.
 | Method & Path | Description |
 | :--- | :--- |
 | `GET /api/deploy/providers` | List all 5 deploy providers and whether their env vars are configured |
-| `POST /api/deploy/preflight` | Run 4-dimension preflight audit and return readiness score + blockers/warnings |
-| `POST /api/deploy/publish` | Assemble static site and publish to the selected provider |
+| `POST /api/deploy/preflight` | Run 5-dimension preflight audit (accepts `site` or `document`) and return readiness score + blockers/warnings |
+| `POST /api/deploy/publish` | Assemble static site (supports `routingMode: 'hash' \| 'clean'`) and publish to the selected provider |
 | `GET /api/deploy/sites` | List all deployed sites and version history |
-| `GET /api/deploy/sites/:siteId/versions/:versionId/schema` | Fetch archived `page.schema.json` snapshot for a specific release |
+| `GET /api/deploy/sites/:siteId/versions/:versionId/schema` | Fetch archived `SiteDocument` / `PageDocument` snapshot for a specific release |
 | `POST /api/deploy/sites/:siteId/rollback` | Atomically roll back a site to a previous version |
 | `DELETE /api/deploy/sites/:siteId` | Delete a deployed site |
-| `GET /p/:slug/*` | Serve the active version of a locally hosted static site |
-| `GET /p/:slug/v/:versionId/*` | Serve a specific historical version snapshot |
+| `GET /p/:slug/*` | Serve the active version of a locally hosted static site (supports Clean Path SPA rewrite with `<base href>` injection) |
+| `GET /p/:slug/v/:versionId/*` | Serve a specific historical version snapshot (with Clean Path SPA rewrite) |
 | `GET /s/:shortCode` | 302 short-link redirect (increments visit counter) |
 
 ---
@@ -161,10 +177,14 @@ Supported interaction actions: `setProp`, `setColor`, `toggleBlock`, `setAction`
 
 | Shortcut | Action |
 | :--- | :--- |
-| `⌘ \` | Toggle left navigator panel |
-| `⌘ .` | Toggle right inspector panel |
-| `⌘ K` | Focus brick library quick search |
+| `⌘ K` | Open Spotlight Command Palette (search bricks, jump pages/blocks, open Marketplace, switch language) |
+| `W` | Toggle Prototype Wire Mode (drag blue `+` anchors to bind buttons to pages or specific `#blockId` modules) |
 | `⌘ I` | Switch between canvas edit mode and interactive play mode |
-| `⌘ Z` / `⇧ ⌘ Z` | Undo / Redo canvas action |
-| `⌫` | Delete selected block |
-| `Esc` | Close modal or clear focus |
+| `⌘ Z` / `⇧ ⌘ Z` | Site-level 50-step Undo / Redo across pages, routes, and blocks |
+| `V` / `H` / `Space` | Select tool / Hand pan tool / Temporary pan |
+| `⌘ 0` / `⌘ 1` / `⇧ 1` / `⇧ 2` | Fit all artboards / Reset 100% zoom / Frame all / Frame selected page |
+| `⌘ C` / `⌘ V` / `⌘ D` | Cross-page block copy, paste, and duplicate |
+| `↑` / `↓` & `⌥ ↑` / `⌥ ↓` | Select sibling block / Reorder block up or down |
+| `⌫` | Delete selected block or selected route edge |
+| `⌘ /` | Open keyboard shortcuts reference dialog |
+| `Esc` | Exit wire mode, close modal, or clear selection |

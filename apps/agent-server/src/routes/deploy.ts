@@ -263,7 +263,25 @@ deployApiRoutes.delete('/deploy/sites/:siteId', async (c) => {
 // Public Static Site Hosting & Short-Link Gateway (`/p/:slug/*` & `/s/:code`)
 // ---------------------------------------------------------------------------
 
-async function serveStaticFromVersionDir(c: any, versionDir: string, rawSubPath: string) {
+const STATIC_ASSET_PREFIXES = ['assets/', 'custom-bricks/', 'external-packs/'];
+
+function isCleanPathSpaRoute(normalizedSubPath: string): boolean {
+  if (!normalizedSubPath || normalizedSubPath === 'index.html') return false;
+  if (STATIC_ASSET_PREFIXES.some((prefix) => normalizedSubPath.startsWith(prefix))) {
+    return false;
+  }
+  const clean = normalizedSubPath.replace(/\/+$/, '');
+  if (!clean) return true;
+  // Paths without a file extension (e.g. `pricing`, `products`, `about/team`) rewrite to index.html
+  return extname(clean) === '';
+}
+
+async function serveStaticFromVersionDir(
+  c: any,
+  versionDir: string,
+  rawSubPath: string,
+  baseHref?: string,
+) {
   const cleanSub = (rawSubPath || 'index.html').replace(/^\/+/, '') || 'index.html';
   const normalized = normalize(cleanSub);
   if (normalized.startsWith('..') || normalized.includes('..\\') || normalized.includes('../')) {
@@ -289,6 +307,28 @@ async function serveStaticFromVersionDir(c: any, versionDir: string, rawSubPath:
     );
     return c.body(data);
   } catch {
+    // Clean Path SPA Rewrite: serve index.html with `<base href>` so nested `/p/:slug/pricing`
+    // loads relative `./assets/*` cleanly with HTTP 200 instead of 404.
+    if (isCleanPathSpaRoute(normalized)) {
+      try {
+        let html = await readFile(resolve(versionDir, 'index.html'), 'utf8');
+        if (baseHref) {
+          const safeBase = baseHref.replace(/"/g, '&quot;');
+          if (!/<base\s/i.test(html)) {
+            html = html.replace(/<head([^>]*)>/i, `<head$1>\n  <base href="${safeBase}" />`);
+          }
+          html = html.replace(
+            'window.__BRICK_ASSET_BASE__="./";',
+            `window.__BRICK_ASSET_BASE__=${JSON.stringify(baseHref)};`,
+          );
+        }
+        c.header('Content-Type', 'text/html; charset=utf-8');
+        c.header('Cache-Control', 'no-cache, no-store, must-revalidate');
+        return c.body(html);
+      } catch {
+        return c.text('Not Found', 404);
+      }
+    }
     return c.text('Not Found', 404);
   }
 }
@@ -337,7 +377,7 @@ publicSiteRoutes.get('/p/:slug/v/:versionId/*', async (c) => {
   const subPath = rawPath.startsWith(prefix) ? safeDecodeSubPath(rawPath.slice(prefix.length)) : 'index.html';
   if (subPath === null) return c.text('Bad Request: invalid URL encoding', 400);
   const versionDir = getVersionOutputDir(site.siteId, versionId);
-  return await serveStaticFromVersionDir(c, versionDir, subPath);
+  return await serveStaticFromVersionDir(c, versionDir, subPath, prefix);
 });
 
 publicSiteRoutes.get('/p/:slug/*', async (c) => {
@@ -349,9 +389,9 @@ publicSiteRoutes.get('/p/:slug/*', async (c) => {
   const rawPath = new URL(c.req.url).pathname;
   const subPath = rawPath.startsWith(prefix) ? safeDecodeSubPath(rawPath.slice(prefix.length)) : 'index.html';
   if (subPath === null) return c.text('Bad Request: invalid URL encoding', 400);
-  if (!subPath || subPath === 'index.html') {
+  if (!subPath || subPath === 'index.html' || isCleanPathSpaRoute(normalize(subPath.replace(/^\/+/, '')))) {
     incrementSiteVisits(site.siteId);
   }
   const versionDir = getVersionOutputDir(site.siteId, site.activeVersionId);
-  return await serveStaticFromVersionDir(c, versionDir, subPath);
+  return await serveStaticFromVersionDir(c, versionDir, subPath, prefix);
 });

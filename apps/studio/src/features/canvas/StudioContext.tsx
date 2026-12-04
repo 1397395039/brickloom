@@ -35,6 +35,8 @@ export interface StudioContextValue {
   onNavigateLink: (target: BrickLinkTarget, rawHref: string) => void;
   canGoBackInCanvas: boolean;
   onCanvasGoBack: () => void;
+  onSiteUndo: () => boolean;
+  onSiteRedo: () => boolean;
   currentDoc: PageDocument;
   brandTheme: BrandThemeTokens;
   onBrandThemeChange: (next: BrandThemeTokens) => void;
@@ -49,12 +51,14 @@ export interface StudioContextValue {
   liveApiResponse: GoogleApiResponse | null;
   onPageDataSourceChange: (next: PageApiConfig, latestResponse?: GoogleApiResponse | null) => void;
   onOpenBrickWorkbench: () => void;
+  onOpenMarketplace: () => void;
   onOpenExternalPackages: () => void;
   onOpenApiConfig: () => void;
   onOpenProjects: () => void;
   onOpenPreview: () => void;
   onOpenPublish: () => void;
   onOpenShortcuts: () => void;
+  onOpenAdminAuth: () => void;
   onExportHtml: () => void;
   onExportZip: () => void;
   exportingZip: boolean;

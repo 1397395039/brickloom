@@ -39,11 +39,27 @@ export interface LiveCameraState {
 
 export { VIEWPORT_PRESET_WIDTH };
 
+export const ARTBOARD_MIN_WIDTH = 320;
+export const ARTBOARD_MAX_WIDTH = 1920;
+
+export function clampArtboardWidth(width: number): number {
+  if (!Number.isFinite(width)) return 1280;
+  return Math.round(Math.min(ARTBOARD_MAX_WIDTH, Math.max(ARTBOARD_MIN_WIDTH, width)));
+}
+
+export function resolveEffectiveArtboardWidth(
+  preset: CanvasViewportPreset,
+  customWidth: number | null,
+): number {
+  return customWidth !== null ? clampArtboardWidth(customWidth) : VIEWPORT_PRESET_WIDTH[preset];
+}
+
 const initialWorkspacePrefs = loadWorkspacePrefs();
 
 interface StudioCanvasState {
   activeProjectId: string;
   viewportPreset: CanvasViewportPreset;
+  customArtboardWidth: number | null;
   dualArtboard: boolean;
   artboardPositions: ProjectArtboardPositions;
   layoutHydrationSeq: number;
@@ -87,6 +103,7 @@ interface StudioCanvasState {
   setLiveCamera: (camera: LiveCameraState | null) => void;
   setArtboardPositions: (positions: ProjectArtboardPositions) => void;
   setViewportPreset: (preset: CanvasViewportPreset) => void;
+  setCustomArtboardWidth: (width: number | null) => void;
   setDualArtboard: (enabled: boolean) => void;
   toggleDualArtboard: () => void;
   setCanvasTool: (tool: CanvasToolMode) => void;
@@ -142,6 +159,7 @@ interface StudioCanvasState {
 export const useCanvasStore = create<StudioCanvasState>((set) => ({
   activeProjectId: '',
   viewportPreset: 'pc',
+  customArtboardWidth: null,
   dualArtboard: false,
   artboardPositions: { primary: { x: 0, y: 0 }, companion: null },
   layoutHydrationSeq: 0,
@@ -179,6 +197,8 @@ export const useCanvasStore = create<StudioCanvasState>((set) => ({
     set((s) => ({
       activeProjectId: projectId,
       viewportPreset: layout?.viewportPreset ?? 'pc',
+      customArtboardWidth:
+        typeof layout?.customWidth === 'number' ? clampArtboardWidth(layout.customWidth) : null,
       dualArtboard: layout?.dualArtboard ?? false,
       artboardPositions: layout?.positions
         ? {
@@ -193,7 +213,9 @@ export const useCanvasStore = create<StudioCanvasState>((set) => ({
   markHydrationApplied: (appliedHydrationSeq) => set({ appliedHydrationSeq }),
   setLiveCamera: (liveCamera) => set({ liveCamera }),
   setArtboardPositions: (artboardPositions) => set({ artboardPositions }),
-  setViewportPreset: (viewportPreset) => set({ viewportPreset }),
+  setViewportPreset: (viewportPreset) => set({ viewportPreset, customArtboardWidth: null }),
+  setCustomArtboardWidth: (width) =>
+    set({ customArtboardWidth: width === null ? null : clampArtboardWidth(width) }),
   setDualArtboard: (dualArtboard) => set({ dualArtboard }),
   toggleDualArtboard: () => set((s) => ({ dualArtboard: !s.dualArtboard })),
   setCanvasTool: (canvasTool) => set({ canvasTool }),
