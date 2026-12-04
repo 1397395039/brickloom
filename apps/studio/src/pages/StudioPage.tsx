@@ -38,7 +38,6 @@ import { useSiteHistoryStore } from '../features/canvas/siteHistory.js';
 import {
   loadCachedCustomBricks,
   saveCachedCustomBricks,
-  savePageDocument,
   saveSiteDocument,
 } from '../features/canvas/storage.js';
 import { StudioContext } from '../features/canvas/StudioContext.js';
@@ -50,7 +49,6 @@ import { MarketplaceModal } from '../features/marketplace/MarketplaceModal.js';
 import { ExternalPackagesModal } from '../features/npm-pool/ExternalPackagesModal.js';
 import { ProjectsModal } from '../features/projects/ProjectsModal.js';
 import {
-  isProjectIndexedDbAvailable,
   loadProjectsFromIndexedDb,
   saveProjectsToIndexedDb,
 } from '../features/projects/projectDb.js';
@@ -60,13 +58,11 @@ import {
   createSitePageFromPreset,
   getProjectSite,
   loadStudioProjects,
-  persistProjectsToStorage,
   saveProjectState,
-  updateProjectListInMemory,
-  type ProjectCanvasLayout,
   type StudioProjectRecord,
   type SubPagePresetId,
 } from '../features/projects/projectStore.js';
+import { useStudioPersistence } from './useStudioPersistence.js';
 import { PublishModal } from '../features/publish/PublishModal.js';
 import { AdminAuthModal } from '../features/studio-shell/AdminAuthModal.js';
 import { CanvasActionBar } from '../features/studio-shell/CanvasActionBar.js';
@@ -182,228 +178,22 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
     projectsRef.current = projects;
   }, [projects]);
 
-  const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const persistMaxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingDocToPersistRef = useRef<{ doc: PageDocument; site: SiteDocument } | null>(null);
-  const layoutPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingLayoutToPersistRef = useRef<{
-    projectId: string;
-    layout: ProjectCanvasLayout;
-  } | null>(null);
-
-  const flushLayoutNow = useCallback(() => {
-    if (layoutPersistTimerRef.current) {
-      clearTimeout(layoutPersistTimerRef.current);
-      layoutPersistTimerRef.current = null;
-    }
-    const pending = pendingLayoutToPersistRef.current;
-    if (!pending) return;
-    pendingLayoutToPersistRef.current = null;
-    const updatedProjects = updateProjectListInMemory(
-      projectsRef.current,
-      pending.projectId,
-      undefined,
-      pending.layout,
-    );
-    projectsRef.current = updatedProjects;
-    setProjects(updatedProjects);
-    void saveProjectsToIndexedDb(updatedProjects, activeProjectIdRef.current);
-    const projRes = persistProjectsToStorage(updatedProjects, activeProjectIdRef.current);
-    if (!projRes.ok && projRes.message && !isProjectIndexedDbAvailable()) {
-      setSaveError(projRes.message);
-    }
-  }, []);
-
-  const retrySaveRef = useRef<(() => void) | null>(null);
-
-  const flushPersistNow = useCallback((doc: PageDocument, overrideSite?: SiteDocument): boolean => {
-    if (persistTimerRef.current) {
-      clearTimeout(persistTimerRef.current);
-      persistTimerRef.current = null;
-    }
-    if (persistMaxTimerRef.current) {
-      clearTimeout(persistMaxTimerRef.current);
-      persistMaxTimerRef.current = null;
-    }
-    pendingDocToPersistRef.current = null;
-    const nextSite = overrideSite ?? siteRef.current;
-    const updatedProjects = updateProjectListInMemory(
-      projectsRef.current,
-      activeProjectIdRef.current,
-      doc,
-      undefined,
-      nextSite,
-    );
-    projectsRef.current = updatedProjects;
-    setProjects(updatedProjects);
-
-    // Primary persistence: IndexedDB (unbounded multi-page project library)
-    const idbAvailable = isProjectIndexedDbAvailable();
-    if (idbAvailable) {
-      void saveProjectsToIndexedDb(updatedProjects, activeProjectIdRef.current).then((idbRes) => {
-        if (!idbRes.ok && idbRes.message) {
-          setSaveError(idbRes.message);
-        }
-      });
-    }
-
-    // Compact localStorage mirror for instant sync boot & PreviewPage handoff
-    const res = savePageDocument(doc);
-    const siteRes = saveSiteDocument(nextSite);
-    const projRes = persistProjectsToStorage(updatedProjects, activeProjectIdRef.current);
-    const errMsg = idbAvailable
-      ? null
-      : !res.ok
-        ? res.message
-        : !siteRes.ok
-          ? siteRes.message
-          : !projRes.ok && projRes.message
-            ? projRes.message
-            : null;
-    if (errMsg) {
-      setSaveError(errMsg);
-      useCanvasStore.getState().showCanvasToast(errMsg, {
-        tone: 'warning',
-        durationMs: 6500,
-        action: {
-          label: '重试保存',
-          onAction: () => {
-            retrySaveRef.current?.();
-          },
-        },
-      });
-      return false;
-    }
-    setSaveError(null);
-    setLastSavedAt(Date.now());
-    return true;
-  }, []);
-
-  const handleRetrySave = useCallback(() => {
-    const ok = flushPersistNow(currentDocRef.current, siteRef.current);
-    if (ok) {
-      useCanvasStore.getState().showCanvasToast('本地草稿已重新保存', { tone: 'success' });
-    }
-  }, [flushPersistNow]);
-
-  useEffect(() => {
-    retrySaveRef.current = handleRetrySave;
-  }, [handleRetrySave]);
-
-  const persistDoc = useCallback(
-    (doc: PageDocument, overrideSite?: SiteDocument) => {
-      const targetSite = overrideSite ?? siteRef.current;
-      pendingDocToPersistRef.current = { doc, site: targetSite };
-      const totalBlocks = targetSite.pages.reduce((sum, p) => sum + p.document.blocks.length, 0);
-      const debounceMs = targetSite.pages.length > 2 || totalBlocks > 16 ? 600 : 280;
-
-      if (persistTimerRef.current) {
-        clearTimeout(persistTimerRef.current);
-      }
-      persistTimerRef.current = setTimeout(() => {
-        persistTimerRef.current = null;
-        if (pendingDocToPersistRef.current) {
-          const { doc: d, site: s } = pendingDocToPersistRef.current;
-          flushPersistNow(d, s);
-        }
-      }, debounceMs);
-
-      // Guarantee bounded save latency (maxWait: 1800ms) during continuous editing on large sites
-      if (!persistMaxTimerRef.current) {
-        persistMaxTimerRef.current = setTimeout(() => {
-          persistMaxTimerRef.current = null;
-          if (pendingDocToPersistRef.current) {
-            const { doc: d, site: s } = pendingDocToPersistRef.current;
-            flushPersistNow(d, s);
-          }
-        }, 1800);
-      }
-    },
-    [flushPersistNow],
-  );
-
-  // Persist document-level canvasLayout changes (`viewportPreset`, `dualArtboard`, `positions`)
-  // into `StudioProjectRecord` without polluting `PageDocument`.
-  useEffect(() => {
-    let prevSeq = useCanvasStore.getState().layoutHydrationSeq;
-    let prevSnap = {
-      viewportPreset: useCanvasStore.getState().viewportPreset,
-      customArtboardWidth: useCanvasStore.getState().customArtboardWidth,
-      dualArtboard: useCanvasStore.getState().dualArtboard,
-      artboardPositions: useCanvasStore.getState().artboardPositions,
-    };
-
-    const unsub = useCanvasStore.subscribe((state) => {
-      if (state.layoutHydrationSeq !== prevSeq) {
-        prevSeq = state.layoutHydrationSeq;
-        prevSnap = {
-          viewportPreset: state.viewportPreset,
-          customArtboardWidth: state.customArtboardWidth,
-          dualArtboard: state.dualArtboard,
-          artboardPositions: state.artboardPositions,
-        };
-        return;
-      }
-      if (
-        state.viewportPreset === prevSnap.viewportPreset &&
-        state.customArtboardWidth === prevSnap.customArtboardWidth &&
-        state.dualArtboard === prevSnap.dualArtboard &&
-        state.artboardPositions === prevSnap.artboardPositions
-      ) {
-        return;
-      }
-      prevSnap = {
-        viewportPreset: state.viewportPreset,
-        customArtboardWidth: state.customArtboardWidth,
-        dualArtboard: state.dualArtboard,
-        artboardPositions: state.artboardPositions,
-      };
-      if (!state.activeProjectId || state.activeProjectId !== activeProjectIdRef.current) return;
-      pendingLayoutToPersistRef.current = {
-        projectId: state.activeProjectId,
-        layout: {
-          viewportPreset: state.viewportPreset,
-          customWidth: state.customArtboardWidth,
-          dualArtboard: state.dualArtboard,
-          positions: {
-            primary: { ...state.artboardPositions.primary },
-            companion: state.artboardPositions.companion
-              ? { ...state.artboardPositions.companion }
-              : null,
-          },
-        },
-      };
-      if (layoutPersistTimerRef.current) {
-        clearTimeout(layoutPersistTimerRef.current);
-      }
-      layoutPersistTimerRef.current = setTimeout(() => {
-        layoutPersistTimerRef.current = null;
-        flushLayoutNow();
-      }, 220);
-    });
-
-    return () => {
-      unsub();
-      flushLayoutNow();
-    };
-  }, [flushLayoutNow]);
-
-  useEffect(() => {
-    const onBeforeUnload = () => {
-      if (pendingDocToPersistRef.current) {
-        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
-      }
-      flushLayoutNow();
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => {
-      window.removeEventListener('beforeunload', onBeforeUnload);
-      if (pendingDocToPersistRef.current) {
-        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
-      }
-      flushLayoutNow();
-    };
-  }, [flushLayoutNow, flushPersistNow]);
+  const {
+    flushPendingDocIfAny,
+    clearPendingLayoutForProject,
+    flushLayoutNow,
+    flushPersistNow,
+    persistDoc,
+    handleRetrySave,
+  } = useStudioPersistence({
+    projectsRef,
+    activeProjectIdRef,
+    siteRef,
+    currentDocRef,
+    setProjects,
+    setLastSavedAt,
+    setSaveError,
+  });
 
   const loadDocumentIntoStudio = useCallback(
     (doc: PageDocument, options?: { remountCanvas?: boolean; preserveInteractive?: boolean }) => {
@@ -452,9 +242,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
 
   const handleSelectPage = useCallback(
     (targetPageId: string, options?: { pushHistory?: boolean; preserveInteractive?: boolean }) => {
-      if (pendingDocToPersistRef.current) {
-        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
-      }
+      flushPendingDocIfAny();
       if (targetPageId === activePageIdRef.current) return;
       const target = siteRef.current.pages.find((p) => p.id === targetPageId);
       if (!target) return;
@@ -471,7 +259,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         preserveInteractive: options?.preserveInteractive,
       });
     },
-    [flushPersistNow, loadDocumentIntoStudio],
+    [flushPendingDocIfAny, loadDocumentIntoStudio],
   );
 
   const handleCanvasGoBack = useCallback(() => {
@@ -615,9 +403,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
 
   const handleCreatePage = useCallback(
     (preset: SubPagePresetId = 'blank') => {
-      if (pendingDocToPersistRef.current) {
-        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
-      }
+      flushPendingDocIfAny();
       const presetW = VIEWPORT_PRESET_WIDTH[useCanvasStore.getState().viewportPreset];
       const newPage = createSitePageFromPreset(siteRef.current, preset, presetW);
       useCanvasStore.getState().markPageRecentlyCreated(newPage.id);
@@ -635,14 +421,12 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       flushPersistNow(newPage.document, nextSite);
       window.setTimeout(() => useCanvasStore.getState().requestFitView(), 60);
     },
-    [flushPersistNow, loadDocumentIntoStudio, recordSiteHistory],
+    [flushPendingDocIfAny, flushPersistNow, loadDocumentIntoStudio, recordSiteHistory],
   );
 
   const handleDuplicatePage = useCallback(
     (pageId: string, positionOverride?: { x: number; y: number }) => {
-      if (pendingDocToPersistRef.current) {
-        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
-      }
+      flushPendingDocIfAny();
       const source = siteRef.current.pages.find((p) => p.id === pageId);
       if (!source) return;
       const presetW = VIEWPORT_PRESET_WIDTH[useCanvasStore.getState().viewportPreset];
@@ -675,7 +459,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       recordSiteHistory(nextSite, copyPage.id, `复制页面「${copyPage.title}」`);
       flushPersistNow(copyPage.document, nextSite);
     },
-    [flushPersistNow, loadDocumentIntoStudio, recordSiteHistory],
+    [flushPendingDocIfAny, flushPersistNow, loadDocumentIntoStudio, recordSiteHistory],
   );
 
   const handleUpdatePageMeta = useCallback(
@@ -1272,9 +1056,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
 
   const handleSwitchProject = useCallback(
     (projectId: string) => {
-      if (pendingDocToPersistRef.current) {
-        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
-      }
+      flushPendingDocIfAny();
       flushLayoutNow();
       const target = projectsRef.current.find((p) => p.id === projectId);
       if (!target) return;
@@ -1302,14 +1084,12 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         }
       });
     },
-    [flushLayoutNow, flushPersistNow, loadDocumentIntoStudio],
+    [flushLayoutNow, flushPendingDocIfAny, loadDocumentIntoStudio],
   );
 
   const handleCreateProjectFromTemplate = useCallback(
     (templateId: string) => {
-      if (pendingDocToPersistRef.current) {
-        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
-      }
+      flushPendingDocIfAny();
       flushLayoutNow();
       const created = createProjectRecord(templateId);
       created.canvasLayout = createDefaultCanvasLayout();
@@ -1336,7 +1116,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       useSiteHistoryStore.getState().reset(createdSite, createdHome.id, '新建项目');
       loadDocumentIntoStudio(createdHome.document, { remountCanvas: true });
     },
-    [flushLayoutNow, flushPersistNow, loadDocumentIntoStudio],
+    [flushLayoutNow, flushPendingDocIfAny, loadDocumentIntoStudio],
   );
 
   const handleDuplicateProject = useCallback(
@@ -1397,9 +1177,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
   const handleDeleteProject = useCallback(
     (projectId: string) => {
       if (projectsRef.current.length <= 1) return;
-      if (pendingLayoutToPersistRef.current?.projectId === projectId) {
-        pendingLayoutToPersistRef.current = null;
-      }
+      clearPendingLayoutForProject(projectId);
       deleteProjectCamera(projectId);
       const nextList = projectsRef.current.filter((p) => p.id !== projectId);
       let nextActive = activeProjectIdRef.current;
@@ -1430,14 +1208,12 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
         useSiteHistoryStore.getState().reset(nextSiteToSave, getSiteHomePage(nextSiteToSave).id, '切换项目');
       }
     },
-    [loadDocumentIntoStudio],
+    [clearPendingLayoutForProject, loadDocumentIntoStudio],
   );
 
   const handleImportProjectDocument = useCallback(
     (doc: PageDocument, importedSite?: SiteDocument) => {
-      if (pendingDocToPersistRef.current) {
-        flushPersistNow(pendingDocToPersistRef.current.doc, pendingDocToPersistRef.current.site);
-      }
+      flushPendingDocIfAny();
       flushLayoutNow();
       const now = new Date().toISOString();
       const defaultLayout = createDefaultCanvasLayout();
@@ -1467,7 +1243,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({ onOpenPreview }) => {
       useSiteHistoryStore.getState().reset(nextSite, home.id, '导入项目');
       loadDocumentIntoStudio(home.document, { remountCanvas: true });
     },
-    [flushLayoutNow, flushPersistNow, loadDocumentIntoStudio],
+    [flushLayoutNow, flushPendingDocIfAny, loadDocumentIntoStudio],
   );
 
   const handleResetCurrentCanvas = useCallback(() => {
